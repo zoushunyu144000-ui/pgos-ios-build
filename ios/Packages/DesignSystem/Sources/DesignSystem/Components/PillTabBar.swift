@@ -23,6 +23,7 @@ public struct PillTabBar<ID: Hashable>: View {
 
     @Namespace private var selectionNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     public static var aiTransitionID: String { "pg.ai.orb" }
 
@@ -62,8 +63,9 @@ public struct PillTabBar<ID: Hashable>: View {
         // 第 3 轮审核：衬底放在玻璃内部时玻璃会整块重绘，看不到滑动、0.5 秒后直接出现在终点。
         // 现在玻璃只做最底层的背景形状，衬底和图标都在玻璃之上，并给衬底单独的动画。
         .background(alignment: .leading) {
+            // 12-07 验收：深色下动态色被玻璃带成浅色，选中图标看不见；按当前深浅直接取固定色
             Capsule()
-                .fill(PGColor.surfaceMuted)
+                .fill(colorScheme == .dark ? Color(red: 0.24, green: 0.24, blue: 0.27) : PGColor.surfaceMuted)
                 .frame(width: PGLayout.tabItemWidth, height: PGLayout.tabBarHeight - 8)
                 .offset(x: CGFloat(selectedIndex) * PGLayout.tabItemWidth)
                 .animation(PGMotion.resolve(.smooth(duration: 0.32), reduceMotion: reduceMotion), value: selectedIndex)
@@ -91,7 +93,9 @@ public struct PillTabBar<ID: Hashable>: View {
             Image(systemName: item.systemImage)
                 .font(.system(size: 22, weight: isOn ? .medium : .regular))
                 .symbolVariant(isOn ? .fill : .none)
-                .foregroundStyle(isOn ? PGColor.textPrimary : PGColor.textSecondary.opacity(0.75))
+                .foregroundStyle(colorScheme == .dark
+                    ? (isOn ? Color.white : Color.white.opacity(0.62))
+                    : (isOn ? PGColor.textPrimary : PGColor.textSecondary.opacity(0.75)))
                 .frame(width: PGLayout.tabItemWidth, height: PGLayout.tabBarHeight - 8)
                 .contentShape(Capsule())
         }
