@@ -113,6 +113,8 @@ struct ListsView: View {
             let d = Cal.date(day)
             sub.append("排在\(Cal.key(d) == Cal.key(store.now) ? "今天" : "周" + Cal.dayNames[Cal.weekday(d)]) \(Cal.hm(s))")
         }
+        if let o = t.owner, !o.isEmpty, !done { sub.append("交给 \(o)") }
+        if let n = t.partNo, let c = t.partCount { sub.append("第 \(n)/\(c) 段") }
         if !t.why.isEmpty && sub.isEmpty { sub.append(t.why) }
         return HStack(spacing: 4) {
             CheckCircle(on: done) {

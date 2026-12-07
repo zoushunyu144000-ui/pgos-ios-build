@@ -11,6 +11,7 @@ struct AISheet: View {
     @State private var estimate = 30
     @State private var slot: (day: String, start: Int, end: Int)?
     @State private var noSlot = false
+    @State private var plan: (slots: [(day: String, start: Int, end: Int)], short: Int)?
     @State private var askUndo: ChangeSet?
     @FocusState private var typing: Bool
 
@@ -36,7 +37,31 @@ struct AISheet: View {
                     .font(V4Font.body)
                     .padding(14).v4Card(16)
 
-                    if let s = slot {
+                    if let p = plan {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("拆成 \(p.slots.count) 段，倒着排在截止前").font(V4Font.cap).foregroundStyle(V4.t2)
+                            ForEach(Array(p.slots.enumerated()), id: \.offset) { i, s in
+                                let d = Cal.date(s.day)
+                                HStack {
+                                    Text("\(i + 1)").font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.brandInk)
+                                        .frame(width: 24, height: 24).background(V4.brandSoft, in: Circle())
+                                    Text("周\(Cal.dayNames[Cal.weekday(d)]) \(Cal.md(d))  \(Cal.hm(s.start))–\(Cal.hm(s.end))")
+                                        .font(.system(size: 16, weight: .medium)).foregroundStyle(V4.ink)
+                                }
+                            }
+                            if p.short > 0 {
+                                Text("还有 \(Cal.dur(p.short)) 截止前没有空闲放下。可以放宽截止、减少内容，或在计划页腾出时间。")
+                                    .font(V4Font.meta).foregroundStyle(V4.warn)
+                            } else if hasDeadline {
+                                Text("截止前留了缓冲，每段都在空闲里，其他安排都不动。").font(V4Font.meta).foregroundStyle(V4.t2)
+                            }
+                            HStack(spacing: 10) {
+                                if !p.slots.isEmpty { PillButton(title: "确认排上") { addPlan(p) } }
+                                PillButton(title: "放进收集箱", kind: .secondary) { add(schedule: nil); plan = nil }
+                            }
+                        }
+                        .padding(14).v4Card(16)
+                    } else if let s = slot {
                         let d = Cal.date(s.day)
                         VStack(alignment: .leading, spacing: 10) {
                             Text("建议排在").font(V4Font.cap).foregroundStyle(V4.t2)
@@ -53,8 +78,13 @@ struct AISheet: View {
                         HStack(spacing: 10) {
                             PillButton(title: "放进收集箱", kind: .secondary) { add(schedule: nil) }
                             PillButton(title: "找空档排上") {
-                                slot = store.firstFreeSlot(minutes: estimate, before: hasDeadline ? deadline : nil)
-                                noSlot = slot == nil
+                                if estimate > 90 {
+                                    plan = store.planSteps(minutes: estimate, before: hasDeadline ? deadline : nil)
+                                    noSlot = false
+                                } else {
+                                    slot = store.firstFreeSlot(minutes: estimate, before: hasDeadline ? deadline : nil)
+                                    noSlot = slot == nil
+                                }
                             }
                         }
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -104,6 +134,15 @@ struct AISheet: View {
                 }
             }
         }
+    }
+
+    private func addPlan(_ p: (slots: [(day: String, start: Int, end: Int)], short: Int)) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !p.slots.isEmpty else { return }
+        store.savePlan(title: name, slots: p.slots, deadline: hasDeadline ? deadline : nil, estimate: estimate)
+        router.say("已拆成 \(p.slots.count) 段排上", store: store)
+        title = ""
+        plan = nil
     }
 
     private func add(schedule s: (day: String, start: Int, end: Int)?) {

@@ -52,8 +52,8 @@ struct GlassCircle<L: View>: View {
     var body: some View {
         Button(action: action) {
             content.frame(width: 46, height: 46)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.7), lineWidth: 0.8))
+                .background(V4.card, in: Circle())
+                .overlay(Circle().strokeBorder(V4.line, lineWidth: 0.8))
                 .modifier(ShadowMod(strong: false))
         }
         .buttonStyle(PressStyle())
@@ -359,9 +359,10 @@ struct BottomBar: View {
                 }
             }
             .padding(.horizontal, 5).frame(width: 268, height: 56)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.7), lineWidth: 0.8))
+            .background(V4.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(V4.line, lineWidth: 0.8))
             .modifier(ShadowMod(strong: true))
+            .sensoryFeedback(.selection, trigger: tab)
             Spacer()
             Button(action: onAI) {
                 Image(systemName: "sparkle").font(.system(size: 21, weight: .semibold)).foregroundStyle(.white)

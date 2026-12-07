@@ -182,6 +182,45 @@ struct StoreTests {
         }
     }
 
+    @Test func 大事拆段排期_每段在空闲里_不过截止_留缓冲() throws {
+        let s = sample()
+        let dl = try #require(Cal.cal.date(byAdding: .day, value: 6, to: now))
+        let p = s.planSteps(minutes: 240, before: dl)
+        #expect(p.slots.count >= 3)
+        #expect(p.slots.reduce(0) { $0 + $1.end - $1.start } + p.short == 240)
+        for slot in p.slots {
+            #expect(slot.end - slot.start <= 90)
+            #expect(slot.day < Cal.key(dl))
+            let items = s.day(Cal.date(slot.day)).items
+            #expect(!items.contains { $0.start < slot.end && slot.start < $0.end })
+        }
+        #expect(Set(p.slots.map(\.day)).count == p.slots.count)
+    }
+
+    @Test func 确认拆段排期一次写入_整体可撤销() throws {
+        let s = sample()
+        let dl = try #require(Cal.cal.date(byAdding: .day, value: 6, to: now))
+        let p = s.planSteps(minutes: 180, before: dl)
+        let before = s.data.tasks.count
+        s.savePlan(title: "回归-写报告", slots: p.slots, deadline: dl, estimate: 180)
+        #expect(s.data.tasks.count == before + p.slots.count)
+        #expect(s.data.tasks.filter { $0.partOf == "回归-写报告" }.allSatisfy { $0.deadline != nil && $0.day != nil })
+        s.undo(try #require(s.data.changes.first?.id))
+        #expect(s.data.tasks.count == before)
+    }
+
+    @Test func 交给别人和待自动化能存能读_老数据不受影响() throws {
+        let s = sample()
+        var a = TaskItem(title: "回归-交给小王", list: .waiting)
+        a.owner = "小王"
+        let b = TaskItem(title: "回归-以后自动化", list: .automate)
+        s.saveTask(a); s.saveTask(b)
+        let back = try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(s.data))
+        #expect(back.tasks.first { $0.id == a.id }?.owner == "小王")
+        #expect(back.tasks.first { $0.id == b.id }?.list == .automate)
+        #expect(back.goals.count == s.data.goals.count)
+    }
+
     @Test func 数据能存成文件再读回来() throws {
         let s = sample()
         let d = try JSONEncoder().encode(s.data)

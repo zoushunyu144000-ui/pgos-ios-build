@@ -74,13 +74,14 @@ struct Goal: Codable, Sendable, Identifiable, Hashable {
 }
 
 enum TaskList: String, Codable, Sendable, CaseIterable {
-    case inbox, next, waiting, someday
+    case inbox, next, waiting, someday, automate
     var title: String {
         switch self {
         case .inbox: "收集箱"
         case .next: "要做的事"
-        case .waiting: "等别人回复"
+        case .waiting: "交给别人"
         case .someday: "以后想做"
+        case .automate: "待自动化"
         }
     }
 }
@@ -98,6 +99,12 @@ struct TaskItem: Codable, Sendable, Identifiable, Hashable {
     var end: Int?
     var estimate: Int?
     var doneAt: Date?
+    /// 交给谁：人名，或 "AI"。只在「交给别人」里用
+    var owner: String?
+    /// 拆步排期时，属于哪件大事（用于显示「第 2/3 段」）
+    var partOf: String?
+    var partNo: Int?
+    var partCount: Int?
 }
 
 /// 一次完成（每日任务完成）。countsForOutcome 由用户确认，才计入本周成果。

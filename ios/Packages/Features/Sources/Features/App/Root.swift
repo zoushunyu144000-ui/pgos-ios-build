@@ -106,6 +106,8 @@ public struct AppRootView: View {
                 case .review: ReviewView()
                 }
             }
+            .id(router.tab)
+            .transition(.opacity.combined(with: .scale(scale: 0.985)))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             VStack(spacing: 10) {

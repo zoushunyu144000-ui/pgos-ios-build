@@ -50,8 +50,8 @@ struct TodayView: View {
                         .contentTransition(.numericText())
                 }
                 .padding(.leading, 8).padding(.trailing, 16).frame(height: 46)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.7), lineWidth: 0.8))
+                .background(V4.card, in: Capsule())
+                .overlay(Capsule().strokeBorder(V4.line, lineWidth: 0.8))
                 .modifier(ShadowMod(strong: false))
             }
             .buttonStyle(PressStyle())
@@ -69,8 +69,8 @@ struct TodayView: View {
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold)).foregroundStyle(V4.ink)
                     .frame(width: 46, height: 46)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.7), lineWidth: 0.8))
+                    .background(V4.card, in: Circle())
+                    .overlay(Circle().strokeBorder(V4.line, lineWidth: 0.8))
                     .modifier(ShadowMod(strong: false))
             }
             .accessibilityIdentifier("today.more")

@@ -85,6 +85,18 @@ struct TaskEditor: View {
                     Picker("放在", selection: $t.list) {
                         ForEach(TaskList.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
+                    if t.list == .waiting {
+                        TextField("交给谁（人名；交给 AI 就写 AI）", text: Binding(get: { t.owner ?? "" }, set: { t.owner = $0.isEmpty ? nil : $0 }))
+                        Button("复制交办单（发给对方或 AI）") {
+                            var s = "请帮我完成：\(t.title)"
+                            if !t.why.isEmpty { s += "\n为什么做：\(t.why)" }
+                            if let e = t.estimate { s += "\n预计用时：\(Cal.dur(e))" }
+                            if hasDeadline { s += "\n最晚完成：" + deadline.formatted(date: .abbreviated, time: .shortened) }
+                            s += "\n做完请回我一句结果。"
+                            UIPasteboard.general.string = s
+                            router.say("交办单已复制", store: store, undoable: false)
+                        }
+                    }
                     Stepper(value: Binding(get: { t.estimate ?? 0 }, set: { t.estimate = $0 == 0 ? nil : $0 }), in: 0...480, step: 5) {
                         Text(t.estimate.map { "大约要 \(Cal.dur($0))" } ?? "大约要多久（不填）")
                     }
