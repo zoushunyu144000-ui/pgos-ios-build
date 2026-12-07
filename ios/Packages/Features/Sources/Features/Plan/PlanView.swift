@@ -44,28 +44,30 @@ struct PlanView: View {
         let sign = weekOffset > 0 ? "+" : ""
         let weekTitle: String = weekOffset == 0 ? "本周" : weekOffset == 1 ? "下周" : weekOffset == -1 ? "上周" : "第 \(sign)\(weekOffset) 周"
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Button { weekOffset -= 1 } label: { Image(systemName: "chevron.left").frame(width: 36, height: 36) }.accessibilityLabel("上一周")
-                Spacer()
-                VStack(spacing: 1) {
-                    Text(weekTitle)
-                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(weekTitle).font(V4Font.title).foregroundStyle(V4.ink)
+                        .contentTransition(.numericText())
                     Text("\(Cal.md(mon)) – \(Cal.md(Cal.add(mon, days: 6)))").font(V4Font.meta).foregroundStyle(V4.t2)
                 }
                 Spacer()
-                Button { weekOffset += 1 } label: { Image(systemName: "chevron.right").frame(width: 36, height: 36) }.accessibilityLabel("下一周")
+                RoundButton(symbol: "chevron.left", label: "上一周") { withAnimation(.easeInOut(duration: 0.25)) { weekOffset -= 1 } }
+                RoundButton(symbol: "chevron.right", label: "下一周") { withAnimation(.easeInOut(duration: 0.25)) { weekOffset += 1 } }
             }
-            .font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
 
             if !issues.isEmpty {
                 Button { router.sheet = .issues(week.map { Cal.key($0.date) }.joined(separator: ",")) } label: {
-                    HStack(spacing: 8) {
-                        Circle().fill(V4.warnDot).frame(width: 7, height: 7)
-                        Text("这周 \(issues.count) 处安排需要处理").foregroundStyle(V4.ink)
+                    HStack(spacing: 12) {
+                        Text("⚠️").font(.system(size: 20))
+                            .frame(width: 40, height: 40).background(V4.soft, in: Circle())
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("这周 \(issues.count) 处安排需要处理").font(.system(size: 15.5, weight: .semibold)).foregroundStyle(V4.ink)
+                            Text("时间撞了或被挤掉，点开逐个处理").font(V4Font.meta).foregroundStyle(V4.t2)
+                        }
                         Spacer()
-                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(V4.t3)
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.t3)
                     }
-                    .font(.system(size: 14)).padding(.horizontal, 14).frame(height: 42).v4Card(14)
+                    .padding(.horizontal, 14).padding(.vertical, 12).v4Card(22)
                 }
                 .buttonStyle(.plain)
             }
@@ -118,11 +120,14 @@ struct WeekBoard: View {
                     let d = item.0
                     let isT = Cal.key(d) == today
                     Button { onDay(d) } label: {
-                        VStack(spacing: 1) {
+                        VStack(spacing: 3) {
                             Text(Cal.dayNames[Cal.weekday(d)]).font(.system(size: 11, weight: .medium)).foregroundStyle(V4.t3)
-                            Text("\(Cal.dayNumber(d))").font(.system(size: 14, weight: isT ? .bold : .medium)).foregroundStyle(isT ? V4.brandInk : V4.ink)
+                            Text("\(Cal.dayNumber(d))").font(.system(size: 14.5, weight: isT ? .semibold : .regular))
+                                .foregroundStyle(isT ? V4.card : V4.ink)
+                                .frame(width: 30, height: 30)
+                                .background(isT ? V4.ink : Color.clear, in: Circle())
                         }
-                        .frame(maxWidth: .infinity).frame(height: 36).contentShape(Rectangle())
+                        .frame(maxWidth: .infinity).frame(height: 50).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("放大周\(Cal.dayNames[Cal.weekday(d)])")
@@ -144,7 +149,7 @@ struct WeekBoard: View {
                             V4.todayCol.frame(width: colW, height: height).offset(x: x)
                         }
                         ForEach(Schedule.gaps(day.1, awake: store.awake, min: 60), id: \.0) { g in
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(V4.dash, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                                 .frame(width: colW - 4, height: max(4, CGFloat(g.1 - g.0) / 60 * hourH - 2))
                                 .offset(x: x + 2, y: CGFloat(g.0 - startH * 60) / 60 * hourH + 1)
@@ -166,8 +171,8 @@ struct WeekBoard: View {
             }
             .frame(height: height + 4)
         }
-        .padding(.vertical, 8).padding(.trailing, 6)
-        .v4Card(16)
+        .padding(.vertical, 10).padding(.trailing, 8)
+        .v4Card(24)
     }
 
     @ViewBuilder private func block(_ o: Occ, colW: CGFloat) -> some View {
@@ -177,7 +182,7 @@ struct WeekBoard: View {
         let life = o.kind == .life
         Button { onOcc(o) } label: {
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
                     .fill(life ? V4.lifeFill : p.blockColor())
                 if h >= 22 && w >= 20 && !life {
                     Text(shortName(o.title, h: h))
