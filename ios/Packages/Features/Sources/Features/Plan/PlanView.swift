@@ -171,7 +171,7 @@ struct WeekBoard: View {
             }
             .frame(height: height + 4)
         }
-        .padding(.vertical, 10).padding(.trailing, 8)
+        .padding(.vertical, 10).padding(.trailing, 6)
         .v4Card(24)
     }
 
@@ -187,8 +187,8 @@ struct WeekBoard: View {
                 if h >= 22 && w >= 20 && !life {
                     Text(shortName(o.title, h: h))
                         .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(p.inkColor())
-                        .lineLimit(h >= 34 ? 2 : 1).minimumScaleFactor(0.8)
-                        .padding(.horizontal, 3).padding(.top, 2)
+                        .lineLimit(h >= 34 ? 2 : 1).minimumScaleFactor(0.7)
+                        .padding(.horizontal, 2).padding(.top, 2)
                 }
                 if o.conflictWith != nil || o.trimmedBy != nil {
                     Circle().fill(V4.warnDot).frame(width: 6, height: 6).offset(x: w - 8, y: 2)
