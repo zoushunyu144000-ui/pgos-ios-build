@@ -347,8 +347,7 @@ struct BottomBar: View {
                             .background {
                                 if tab == t {
                                     // 12-07 验收：深色下白底配亮图标看不见，深色改成淡一层的灰
-                                    Capsule().fill(Color.white.opacity(scheme == .dark ? 0.16 : 0.85))
-                                        .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+                                    Capsule().fill(scheme == .dark ? Color.white.opacity(0.16) : Color(uiColor: UIColor(v4: 0xECEAF2, alpha: 1)))
                                         .matchedGeometryEffect(id: "sel", in: sel)
                                 }
                             }
