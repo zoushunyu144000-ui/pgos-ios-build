@@ -1,0 +1,331 @@
+import SwiftUI
+
+/// 目标页：长期方向 → 目标（阶段轨道 + 本周成果 + 每周时间）→ 人生领域 / 暂停的目标
+struct GoalsList: View {
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Button { router.sheet = .direction } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(String(store.data.direction.year)) 长期方向").font(V4Font.cap).foregroundStyle(V4.brandInk)
+                    Text(store.data.direction.text.isEmpty ? "写下你明年想成为的样子" : store.data.direction.text)
+                        .font(.system(size: 19, weight: .semibold)).foregroundStyle(store.data.direction.text.isEmpty ? V4.t3 : V4.ink)
+                        .multilineTextAlignment(.leading)
+                }
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                .background(V4.brandSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            if store.activeGoals.isEmpty {
+                Text("还没有进行中的目标。点右上角 ＋ 新建一个。").font(V4Font.meta).foregroundStyle(V4.t2)
+            }
+            ForEach(store.activeGoals) { g in
+                Button { router.sheet = .goal(g.id) } label: { GoalCard(goal: g) }.buttonStyle(PressStyle())
+            }
+
+            Group16 {
+                Button { router.sheet = .areas } label: {
+                    ListRow(title: "人生领域", trailing: "\(store.data.areas.count) 个")
+                }.buttonStyle(.plain)
+                Divider()
+                Button { router.sheet = .paused } label: {
+                    ListRow(title: "暂停的目标", trailing: "\(store.pausedGoals.count)")
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+struct GoalCard: View {
+    var goal: Goal
+    @Environment(AppStore.self) private var store
+    var body: some View {
+        let p = Palette.goal(goal.color)
+        let st = goal.activeStage
+        let idx = goal.stages.firstIndex { $0.status == .active }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Glyph(emoji: goal.emoji, tint: p.tintColor(), size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(goal.title).font(V4Font.cardTitle).foregroundStyle(V4.ink).lineLimit(2).multilineTextAlignment(.leading)
+                    Text([goal.area, goal.due].filter { !$0.isEmpty }.joined(separator: " · ")).font(V4Font.meta).foregroundStyle(V4.t2)
+                }
+                Spacer()
+            }
+            if !goal.stages.isEmpty {
+                StageTrack(stages: goal.stages, palette: p)
+                if let st, let idx {
+                    Text("阶段 \(idx + 1)/\(goal.stages.count) · \(st.title)").font(.system(size: 13.5, weight: .medium)).foregroundStyle(V4.ink)
+                }
+            }
+            HStack(spacing: 6) {
+                if let st, st.weeklyTarget > 0 {
+                    Text("本周 \(st.weeklyOutcome)").lineLimit(1)
+                    Text("\(store.outcomeCount(goal: goal))/\(st.weeklyTarget)").fontWeight(.semibold).foregroundStyle(p.inkColor())
+                    Text("·")
+                }
+                Text(store.whenText(goal.id)).lineLimit(1)
+            }
+            .font(V4Font.meta).foregroundStyle(V4.t2)
+        }
+        .padding(14).v4Card(18)
+    }
+}
+
+/// 分段进度：每一段 = 一个真实阶段
+struct StageTrack: View {
+    var stages: [Stage]
+    var palette: Palette
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(stages) { s in
+                Capsule()
+                    .fill(s.status == .accepted ? palette.dotColor() : s.status == .active ? palette.blockColor() : V4.soft)
+                    .overlay(s.status == .active ? Capsule().strokeBorder(palette.dotColor(), lineWidth: 1) : nil)
+                    .frame(height: 6)
+            }
+        }
+    }
+}
+
+struct GoalDetail: View {
+    var goalID: UUID
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+    @State private var askAccept = false
+    @State private var askDelete = false
+
+    var body: some View {
+        if let g = store.goal(goalID) {
+            let p = Palette.goal(g.color)
+            let statusText: String = g.status == .paused ? "已暂停" : g.status == .done ? "已完成" : ""
+            let headMeta: String = [g.area, g.due, statusText].filter { !$0.isEmpty }.joined(separator: " · ")
+            SheetFrame(title: "", trailing: ("编辑", { router.sheet = .editGoal(g) }, true)) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack(spacing: 12) {
+                            Glyph(emoji: g.emoji, tint: p.tintColor(), size: 48)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(g.title).font(V4Font.sheetTitle).foregroundStyle(V4.ink)
+                                Text(headMeta)
+                                    .font(V4Font.meta).foregroundStyle(V4.t2)
+                            }
+                        }
+                        if !g.why.isEmpty {
+                            Text("为什么：\(g.why)").font(V4Font.body).foregroundStyle(V4.t2)
+                        }
+
+                        if let st = g.activeStage {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("当前阶段").font(V4Font.cap).foregroundStyle(V4.t2)
+                                Text(st.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
+                                if st.weeklyTarget > 0 {
+                                    let n = store.outcomeCount(goal: g)
+                                    HStack {
+                                        Text("本周成果：\(st.weeklyOutcome)").font(V4Font.body).foregroundStyle(V4.ink)
+                                        Spacer()
+                                        Text("\(n)/\(st.weeklyTarget)").font(.system(size: 17, weight: .semibold)).foregroundStyle(p.inkColor())
+                                    }
+                                    HStack(spacing: 4) {
+                                        ForEach(0..<st.weeklyTarget, id: \.self) { i in
+                                            Capsule().fill(i < n ? p.dotColor() : V4.soft).frame(height: 6)
+                                        }
+                                    }
+                                    Button("记一次本周成果") {
+                                        store.addOutcomeManually(goal: g)
+                                        router.say("记了一次本周成果", store: store)
+                                    }
+                                    .font(.system(size: 14, weight: .semibold))
+                                    Text("本周成果达成不等于阶段完成，阶段要你自己验收。").font(V4Font.meta).foregroundStyle(V4.t3)
+                                }
+                                if !st.criteria.isEmpty {
+                                    Text("验收标准：\(st.criteria)").font(V4Font.meta).foregroundStyle(V4.t2)
+                                }
+                                PillButton(title: "验收这个阶段", kind: .secondary) { askAccept = true }
+                            }
+                            .padding(14).v4Card(16)
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("全部阶段").font(V4Font.cap).foregroundStyle(V4.t2)
+                            Group16 {
+                                ForEach(Array(g.stages.enumerated()), id: \.element.id) { i, s in
+                                    if i > 0 { Divider() }
+                                    let acceptedText: String = s.acceptedAt.map { "\(Cal.md($0))验收" } ?? "已验收"
+                                    let stateText: String = s.status == .accepted ? acceptedText : s.status == .active ? "进行中" : ""
+                                    let stageMeta: String = [s.months, stateText].filter { !$0.isEmpty }.joined(separator: " · ")
+                                    HStack(spacing: 10) {
+                                        Image(systemName: s.status == .accepted ? "checkmark.circle.fill" : s.status == .active ? "circle.circle" : "circle")
+                                            .foregroundStyle(s.status == .planned ? V4.t3 : p.dotColor())
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(s.title).font(.system(size: 15)).foregroundStyle(V4.ink)
+                                            Text(stageMeta)
+                                                .font(V4Font.meta).foregroundStyle(V4.t2)
+                                        }
+                                        Spacer()
+                                    }
+                                    .frame(minHeight: 50)
+                                }
+                                if g.stages.isEmpty { Text("还没有分阶段，点右上角编辑").font(V4Font.meta).foregroundStyle(V4.t2).frame(minHeight: 50) }
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("每周时间").font(V4Font.cap).foregroundStyle(V4.t2)
+                                Spacer()
+                                Text("共 \(Cal.dur(store.weeklyMinutes(g.id)))").font(V4Font.meta).foregroundStyle(V4.t2)
+                            }
+                            MiniWeek(goalID: g.id, palette: p)
+                            Group16 {
+                                ForEach(store.goalBlocks(g.id)) { b in
+                                    Button { router.sheet = .block(b) } label: {
+                                        ListRow(title: b.title, subtitle: "\(Cal.daysText(b.days)) \(Cal.hm(b.start))–\(Cal.hm(b.end))")
+                                    }.buttonStyle(.plain)
+                                    Divider()
+                                }
+                                Button {
+                                    router.sheet = .block(TemplateBlock(kind: .grow, title: g.title.count > 8 ? String(g.title.prefix(8)) : g.title, emoji: g.emoji,
+                                                                        days: [0, 1, 2, 3, 4], start: 7 * 60, end: 7 * 60 + 30, goalID: g.id))
+                                } label: {
+                                    HStack { Image(systemName: "plus"); Text("绑定每周时间"); Spacer() }
+                                        .font(.system(size: 15, weight: .medium)).foregroundStyle(V4.brandInk).frame(height: 48)
+                                }.buttonStyle(.plain)
+                            }
+                        }
+
+                        if g.status == .active {
+                            let act = store.activeGoals
+                            let i = act.firstIndex { $0.id == g.id } ?? 0
+                            HStack {
+                                Text("优先级：第 \(i + 1) / \(act.count)").font(V4Font.body).foregroundStyle(V4.ink)
+                                Spacer()
+                                Button { store.move(g, by: -1); router.say("优先级提前了", store: store) } label: { Image(systemName: "arrow.up").frame(width: 40, height: 36) }
+                                    .disabled(i == 0).accessibilityLabel("提前")
+                                Button { store.move(g, by: 1); router.say("优先级往后了", store: store) } label: { Image(systemName: "arrow.down").frame(width: 40, height: 36) }
+                                    .disabled(i >= act.count - 1).accessibilityLabel("往后")
+                            }
+                            .padding(.horizontal, 14).frame(height: 52).v4Card(16)
+                        }
+
+                        HStack(spacing: 12) {
+                            if g.status != .done {
+                                PillButton(title: g.status == .paused ? "恢复目标" : "暂停目标", kind: .secondary) {
+                                    store.setPaused(g, g.status != .paused)
+                                    router.say(g.status == .paused ? "已恢复，每周时间重新排上" : "已暂停，每周时间先空出来", store: store)
+                                }
+                            }
+                            PillButton(title: "删除", kind: .text) { askDelete = true }
+                        }
+                    }
+                    .padding(V4.pad)
+                }
+            }
+            .confirmationDialog("确认「\(g.activeStage?.title ?? "")」已经达到验收标准？", isPresented: $askAccept, titleVisibility: .visible) {
+                Button("确认验收，进入下一阶段") {
+                    store.acceptStage(g)
+                    router.say("阶段已验收", store: store)
+                }
+                Button("还没有", role: .cancel) {}
+            }
+            .confirmationDialog("删除这个目标和它绑定的每周时间？可以在 AI 页的最近修改里撤销。", isPresented: $askDelete, titleVisibility: .visible) {
+                Button("删除", role: .destructive) {
+                    store.deleteGoal(g)
+                    dismiss()
+                    router.say("已删除目标", store: store)
+                }
+            }
+        } else {
+            SheetFrame(title: "目标") { Text("这个目标已经不在了").foregroundStyle(V4.t2) }
+        }
+    }
+}
+
+/// 迷你周看板：这个目标一周的时间（其他安排淡显）
+struct MiniWeek: View {
+    var goalID: UUID
+    var palette: Palette
+    @Environment(AppStore.self) private var store
+    var body: some View {
+        let week = store.week(offset: 0)
+        let aw = store.awake
+        let span = CGFloat(max(60, aw.1 - aw.0))
+        HStack(spacing: 6) {
+            ForEach(Array(week.enumerated()), id: \.offset) { i, d in
+                VStack(spacing: 4) {
+                    GeometryReader { geo in
+                        ZStack(alignment: .top) {
+                            RoundedRectangle(cornerRadius: 5).fill(V4.soft)
+                            ForEach(d.items.filter { $0.kind != .life }) { o in
+                                let mine = o.goalID == goalID
+                                RoundedRectangle(cornerRadius: 3)
+                                    .fill(mine ? palette.blockColor() : V4.line)
+                                    .frame(height: max(2, CGFloat(o.minutes) / span * geo.size.height))
+                                    .offset(y: CGFloat(o.start - aw.0) / span * geo.size.height)
+                                    .padding(.horizontal, mine ? 2 : 6)
+                            }
+                        }
+                    }
+                    .frame(height: 70)
+                    Text(Cal.dayNames[i]).font(.system(size: 11)).foregroundStyle(V4.t3)
+                }
+            }
+        }
+        .padding(12).v4Card(16)
+    }
+}
+
+struct PausedGoalsSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    var body: some View {
+        SheetFrame(title: "暂停的目标") {
+            ScrollView {
+                VStack(spacing: 12) {
+                    if store.pausedGoals.isEmpty { Text("没有暂停的目标").font(V4Font.meta).foregroundStyle(V4.t2).padding(.top, 30) }
+                    ForEach(store.pausedGoals) { g in
+                        HStack(spacing: 10) {
+                            Glyph(emoji: g.emoji, tint: Palette.goal(g.color).tintColor(), size: 36)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(g.title).font(V4Font.cardTitle).foregroundStyle(V4.ink)
+                                Text(g.pausedNote.isEmpty ? "已暂停" : g.pausedNote).font(V4Font.meta).foregroundStyle(V4.t2)
+                            }
+                            Spacer()
+                            Button("恢复") { store.setPaused(g, false); router.say("已恢复「\(g.title)」", store: store) }
+                                .font(.system(size: 14, weight: .semibold))
+                        }
+                        .padding(14).v4Card(16)
+                        .onTapGesture { router.sheet = .goal(g.id) }
+                    }
+                }
+                .padding(V4.pad)
+            }
+        }
+    }
+}
+
+struct AreasSheet: View {
+    @Environment(AppStore.self) private var store
+    var body: some View {
+        SheetFrame(title: "人生领域") {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Group16 {
+                        ForEach(Array(store.data.areas.enumerated()), id: \.offset) { i, a in
+                            if i > 0 { Divider() }
+                            let gs = store.data.goals.filter { $0.area == a }
+                            ListRow(title: a, subtitle: gs.isEmpty ? "还没有目标" : gs.map(\.title).joined(separator: "、"),
+                                    trailing: "\(gs.count)", showChevron: false)
+                        }
+                    }
+                    Text("新建目标时选领域；领域列表第二版再支持编辑。").font(V4Font.meta).foregroundStyle(V4.t3)
+                }
+                .padding(V4.pad)
+            }
+        }
+    }
+}

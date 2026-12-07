@@ -1,0 +1,73 @@
+# XcodeGen 工程定义（Windows 上没有 Xcode，.xcodeproj 由 CI 用 xcodegen 现场生成，不提交）
+name: PersonalGrowthOS
+options:
+  bundleIdPrefix: com.logos.pgos
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.1"
+    CURRENT_PROJECT_VERSION: "2"
+packages:
+  DesignSystem:
+    path: Packages/DesignSystem
+  Features:
+    path: Packages/Features
+targets:
+  PersonalGrowthOS:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: DesignSystem
+      - package: Features
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.logos.pgos.app
+        PRODUCT_NAME: PersonalGrowthOS
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: 精进
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UIUserInterfaceStyle: Automatic
+        INFOPLIST_KEY_UIFileSharingEnabled: YES
+        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_PREVIEWS: YES
+  PersonalGrowthOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [AppTests]
+    dependencies:
+      - target: PersonalGrowthOS
+      - package: DesignSystem
+      - package: Features
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.logos.pgos.tests
+        GENERATE_INFOPLIST_FILE: YES
+  PersonalGrowthOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: PersonalGrowthOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.logos.pgos.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: PersonalGrowthOS
+schemes:
+  PersonalGrowthOS:
+    build:
+      targets:
+        PersonalGrowthOS: all
+        PersonalGrowthOSTests: [test]
+        PersonalGrowthOSUITests: [test]
+    test:
+      targets: [PersonalGrowthOSTests, PersonalGrowthOSUITests]

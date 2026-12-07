@@ -1,0 +1,134 @@
+name: ios-build
+
+# macOS 分钟贵（免费额度按 10 倍计）：
+# - 只有 main 上 iOS 相关文件变动才自动跑；功能分支一律手动触发（攒一批改动再跑）
+# - 同一分支新运行会取消旧运行
+# - 截图、真机包（未签名 IPA）只在需要时勾选
+on:
+  workflow_dispatch:
+    inputs:
+      screenshots:
+        description: "生成模拟器截图"
+        type: boolean
+        default: true
+      ipa:
+        description: "额外打一个未签名 IPA（给免费 Apple 账号侧载用）"
+        type: boolean
+        default: true
+      recordings:
+        description: "交互录屏 + 模拟器性能数据（约多 4 分钟）"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - "ios/App/**"
+      - "ios/AppTests/**"
+      - "ios/project.yml"
+      - "ios/Packages/DesignSystem/**"
+      - "ios/Packages/Features/**"
+      - ".github/workflows/ios-build.yml"
+      - "scripts/ci/**"
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 环境
+        run: |
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+
+      - name: 生成 Xcode 工程
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: 准备模拟器（iPhone 13 尺寸）
+        run: bash scripts/ci/pick-sim.sh
+
+      - name: 编译并运行单元测试
+        run: |
+          mkdir -p build
+          set +e
+          xcodebuild build-for-testing \
+            -project ios/PersonalGrowthOS.xcodeproj \
+            -scheme PersonalGrowthOS \
+            -destination "id=$SIM_ID" \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO \
+            > build/xcodebuild.log 2>&1
+          code=$?
+          if [ $code -eq 0 ]; then
+            xcodebuild test-without-building \
+              -project ios/PersonalGrowthOS.xcodeproj \
+              -scheme PersonalGrowthOS \
+              -destination "id=$SIM_ID" \
+              -derivedDataPath build/dd \
+              -only-testing:PersonalGrowthOSTests \
+              -resultBundlePath build/Tests.xcresult \
+              >> build/xcodebuild.log 2>&1
+            code=$?
+          fi
+          set -e
+          grep -E "error:|warning: .*\.swift|✔|✘|Test run|passed|failed|\*\* (TEST|BUILD)" build/xcodebuild.log | tail -120 || true
+          exit $code
+
+      - name: 测试摘要
+        if: always()
+        run: |
+          xcrun xcresulttool get test-results summary --path build/Tests.xcresult --compact || true
+          grep -E "error:" build/xcodebuild.log | head -40 || true
+
+      - name: 模拟器截图
+        if: success() && (github.event_name == 'push' || inputs.screenshots)
+        run: |
+          APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
+          bash scripts/ci/screenshots.sh "$APP" build/screenshots
+
+      - name: 全部页面演示录屏
+        if: success() && inputs.recordings
+        run: |
+          APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
+          xcrun simctl install "$SIM_ID" "$APP"
+          bash scripts/ci/record.sh build/recordings
+
+      - name: 未签名 IPA
+        if: success() && inputs.ipa
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ios/PersonalGrowthOS.xcodeproj \
+            -scheme PersonalGrowthOS \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/dd-device \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            -quiet
+          APP=$(find build/dd-device/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          (cd build/ipa && zip -qry PersonalGrowthOS-unsigned.ipa Payload)
+          ls -lh build/ipa/*.ipa
+
+      - name: 上传测试结果与截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-evidence-${{ github.run_number }}
+          retention-days: 14
+          path: |
+            build/screenshots
+            build/recordings
+            build/xcodebuild.log
+            build/perf.log
+            build/perf-metrics.json
+            build/rec-*.log
+            build/ipa/*.ipa
+          if-no-files-found: ignore

@@ -1,0 +1,197 @@
+import Foundation
+
+// 本地数据模型（第一阶段：一个 JSON 文件，原子写入）。字段含义与 docs/13-native-plan.md 3.1 对齐；
+// 第二阶段迁到 SwiftData / Domain 实体时按这里的字段搬。
+
+enum BlockKind: String, Codable, Sendable, CaseIterable {
+    case fixed, life, grow
+    var title: String {
+        switch self {
+        case .fixed: "固定行程"
+        case .life: "生活必需"
+        case .grow: "目标时间"
+        }
+    }
+}
+
+/// 固定周模板里的一段（每周沿用）
+struct TemplateBlock: Codable, Sendable, Identifiable, Hashable {
+    var id = UUID()
+    var kind: BlockKind
+    var title: String
+    var emoji: String = "📌"
+    /// 0 = 周一 … 6 = 周日
+    var days: [Int]
+    /// 当天第几分钟
+    var start: Int
+    var end: Int
+    var goalID: UUID?
+}
+
+/// 本周（或某一天）的外部约定，只放进那一天，不改模板
+struct Appointment: Codable, Sendable, Identifiable, Hashable {
+    var id = UUID()
+    var title: String
+    var emoji: String = "📍"
+    var day: String
+    var start: Int
+    var end: Int
+}
+
+enum StageStatus: String, Codable, Sendable { case planned, active, accepted }
+
+/// 月度阶段。本周成果（weeklyTarget 次）达成 ≠ 阶段验收；验收只能用户确认。
+struct Stage: Codable, Sendable, Identifiable, Hashable {
+    var id = UUID()
+    var title: String
+    var months: String = ""
+    var status: StageStatus = .planned
+    var weeklyOutcome: String = ""
+    var weeklyTarget: Int = 0
+    var criteria: String = ""
+    var acceptedAt: Date?
+}
+
+enum GoalStatus: String, Codable, Sendable { case active, paused, done }
+
+struct Goal: Codable, Sendable, Identifiable, Hashable {
+    var id = UUID()
+    var title: String
+    var area: String = "学习"
+    var due: String = ""
+    var why: String = ""
+    var emoji: String = "🎯"
+    var color: Int = 0
+    /// 数字越小越优先
+    var priority: Int = 0
+    var status: GoalStatus = .active
+    var pausedNote: String = ""
+    var stages: [Stage] = []
+    var practiceTheme: String = ""
+    var practiceRules: [String] = []
+
+    var activeStage: Stage? { stages.first { $0.status == .active } }
+}
+
+enum TaskList: String, Codable, Sendable, CaseIterable {
+    case inbox, next, waiting, someday
+    var title: String {
+        switch self {
+        case .inbox: "收集箱"
+        case .next: "要做的事"
+        case .waiting: "等别人回复"
+        case .someday: "以后想做"
+        }
+    }
+}
+
+/// 事项。截止日期（deadline）和执行时间（day + start/end）是两件事，互相独立。
+struct TaskItem: Codable, Sendable, Identifiable, Hashable {
+    var id = UUID()
+    var title: String
+    var why: String = ""
+    var emoji: String = "📝"
+    var list: TaskList = .inbox
+    var deadline: Date?
+    var day: String?
+    var start: Int?
+    var end: Int?
+    var estimate: Int?
+    var doneAt: Date?
+}
+
+/// 一次完成（每日任务完成）。countsForOutcome 由用户确认，才计入本周成果。
+struct Completion: Codable, Sendable, Identifiable, Hashable {
+    var id = UUID()
+    var key: String
+    var day: String
+    var title: String
+    var minutes: Int?
+    var plannedMinutes: Int
+    var goalID: UUID?
+    var stageID: UUID?
+    var countsForOutcome: Bool = false
+    var at = Date()
+}
+
+/// 计时记录（真实开始、结束）
+struct TimeEntry: Codable, Sendable, Identifiable, Hashable {
+    var id = UUID()
+    var key: String
+    var startedAt: Date
+    var endedAt: Date
+    var seconds: Int
+}
+
+/// 正在进行的专注（App 被杀掉后能接着计）
+struct RunningFocus: Codable, Sendable, Hashable {
+    var key: String
+    var title: String
+    var emoji: String
+    var day: String
+    var plannedStart: Int
+    var plannedMinutes: Int
+    var goalID: UUID?
+    var startedAt: Date
+    var pausedSeconds: Int = 0
+    var pausedAt: Date?
+}
+
+struct Direction: Codable, Sendable, Hashable {
+    var year: Int = 2027
+    var text: String = ""
+}
+
+/// 一条变更：原值 → 新值。撤销 = 把原值写回（原值为空表示新建，撤销即删除）。
+enum Entity: Codable, Sendable, Hashable {
+    case block(TemplateBlock)
+    case appointment(Appointment)
+    case goal(Goal)
+    case task(TaskItem)
+    case completion(Completion)
+    case entry(TimeEntry)
+    case direction(Direction)
+
+    var entityID: String {
+        switch self {
+        case .block(let x): "b:" + x.id.uuidString
+        case .appointment(let x): "a:" + x.id.uuidString
+        case .goal(let x): "g:" + x.id.uuidString
+        case .task(let x): "t:" + x.id.uuidString
+        case .completion(let x): "c:" + x.id.uuidString
+        case .entry(let x): "e:" + x.id.uuidString
+        case .direction: "d"
+        }
+    }
+}
+
+struct ChangeRecord: Codable, Sendable, Hashable {
+    var before: Entity?
+    var after: Entity?
+}
+
+struct ChangeSet: Codable, Sendable, Identifiable, Hashable {
+    var id = UUID()
+    var at = Date()
+    var title: String
+    var records: [ChangeRecord]
+    var undone = false
+}
+
+struct AppData: Codable, Sendable {
+    var version = 1
+    var direction = Direction()
+    var awakeStart = 7 * 60
+    var awakeEnd = 23 * 60
+    var areas: [String] = ["表达", "学习", "事业", "财务", "健康"]
+    var blocks: [TemplateBlock] = []
+    var appointments: [Appointment] = []
+    var goals: [Goal] = []
+    var tasks: [TaskItem] = []
+    var completions: [Completion] = []
+    var entries: [TimeEntry] = []
+    var changes: [ChangeSet] = []
+    var focus: RunningFocus?
+
+    var isEmpty: Bool { blocks.isEmpty && goals.isEmpty && tasks.isEmpty && appointments.isEmpty }
+}

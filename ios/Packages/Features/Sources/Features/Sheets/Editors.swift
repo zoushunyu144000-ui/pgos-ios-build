@@ -1,0 +1,394 @@
+import SwiftUI
+
+// MARK: 小工具
+
+/// 「当天第几分钟」⇄ 时间选择器
+func minuteBinding(_ b: Binding<Int>) -> Binding<Date> {
+    Binding(get: {
+        Cal.cal.date(bySettingHour: min(23, b.wrappedValue / 60), minute: b.wrappedValue % 60, second: 0, of: Date()) ?? Date()
+    }, set: { b.wrappedValue = Cal.minute($0) })
+}
+
+struct DayPicker: View {
+    @Binding var days: [Int]
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<7, id: \.self) { i in
+                let on = days.contains(i)
+                Button {
+                    if on { days.removeAll { $0 == i } } else { days.append(i); days.sort() }
+                } label: {
+                    Text(Cal.dayNames[i]).font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(on ? Color.white : V4.ink)
+                        .frame(width: 36, height: 36)
+                        .background(on ? V4.brand : V4.soft, in: Circle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+struct EmojiField: View {
+    @Binding var emoji: String
+    var body: some View {
+        TextField("📌", text: $emoji)
+            .font(.system(size: 22)).multilineTextAlignment(.center)
+            .frame(width: 52, height: 44).background(V4.soft, in: RoundedRectangle(cornerRadius: 12))
+            .onChange(of: emoji) { _, v in if v.count > 1 { emoji = String(v.suffix(1)) } }
+    }
+}
+
+extension View {
+    func v4Row() -> some View { listRowBackground(V4.card) }
+}
+
+// MARK: 事项
+
+struct TaskEditor: View {
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+    @State private var t: TaskItem
+    @State private var hasDeadline: Bool
+    @State private var deadline: Date
+    @State private var scheduled: Bool
+    @State private var day: Date
+    @State private var start: Int
+    @State private var end: Int
+    @State private var suggestion: (day: String, start: Int, end: Int)?
+    private let isNew: Bool
+
+    init(task: TaskItem) {
+        _t = State(initialValue: task)
+        isNew = task.title.isEmpty
+        _hasDeadline = State(initialValue: task.deadline != nil)
+        let d = task.deadline ?? Cal.cal.date(bySettingHour: 23, minute: 59, second: 0, of: Cal.add(Date(), days: 3)) ?? Date()
+        _deadline = State(initialValue: d)
+        _scheduled = State(initialValue: task.day != nil && task.start != nil)
+        _day = State(initialValue: task.day.map(Cal.date) ?? Date())
+        _start = State(initialValue: task.start ?? 20 * 60)
+        _end = State(initialValue: task.end ?? 20 * 60 + 30)
+    }
+
+    var body: some View {
+        SheetFrame(title: isNew ? "新事项" : "事项", trailing: ("保存", save, !t.title.trimmingCharacters(in: .whitespaces).isEmpty && (!scheduled || end > start))) {
+            Form {
+                Section {
+                    HStack(spacing: 10) {
+                        EmojiField(emoji: $t.emoji)
+                        TextField("要做什么", text: $t.title).font(.system(size: 17))
+                    }
+                    TextField("为什么做（可不填）", text: $t.why)
+                }.v4Row()
+                Section {
+                    Picker("放在", selection: $t.list) {
+                        ForEach(TaskList.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    Stepper(value: Binding(get: { t.estimate ?? 0 }, set: { t.estimate = $0 == 0 ? nil : $0 }), in: 0...480, step: 5) {
+                        Text(t.estimate.map { "大约要 \(Cal.dur($0))" } ?? "大约要多久（不填）")
+                    }
+                }.v4Row()
+                Section {
+                    Toggle("有截止日期", isOn: $hasDeadline.animation())
+                    if hasDeadline { DatePicker("截止", selection: $deadline) }
+                } footer: { Text("截止日期是最晚完成的时间；什么时候做在下面单独排。") }.v4Row()
+                Section {
+                    Toggle("排进日程", isOn: $scheduled.animation())
+                    if scheduled {
+                        DatePicker("哪天", selection: $day, displayedComponents: .date)
+                        DatePicker("开始", selection: minuteBinding($start), displayedComponents: .hourAndMinute)
+                        DatePicker("结束", selection: minuteBinding($end), displayedComponents: .hourAndMinute)
+                        if end <= start { Text("结束要晚于开始").font(V4Font.meta).foregroundStyle(V4.warn) }
+                    } else {
+                        Button("帮我找一段空闲") {
+                            suggestion = store.firstFreeSlot(minutes: max(15, t.estimate ?? 30), before: hasDeadline ? deadline : nil)
+                        }
+                        if let s = suggestion {
+                            let d = Cal.date(s.day)
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("空闲：周\(Cal.dayNames[Cal.weekday(d)]) \(Cal.md(d)) \(Cal.hm(s.start))–\(Cal.hm(s.end))").font(V4Font.body)
+                                Text("按你的日程空档算出来的，确认才会排上。").font(V4Font.meta).foregroundStyle(V4.t2)
+                                Button("就排这里") {
+                                    day = d; start = s.start; end = s.end
+                                    withAnimation { scheduled = true }
+                                    suggestion = nil
+                                }
+                                .fontWeight(.semibold)
+                            }
+                        }
+                    }
+                }.v4Row()
+                if !isNew {
+                    Section {
+                        if t.doneAt != nil {
+                            Button("标记为没做完") {
+                                store.uncomplete("t:" + t.id.uuidString)
+                                router.say("已取消完成", store: store)
+                                dismiss()
+                            }
+                        }
+                        Button("删除这件事", role: .destructive) {
+                            store.deleteTask(t)
+                            router.say("已删除", store: store)
+                            dismiss()
+                        }
+                    }.v4Row()
+                }
+            }
+        }
+    }
+
+    private func save() {
+        var x = t
+        x.title = x.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if x.emoji.isEmpty { x.emoji = "📝" }
+        x.deadline = hasDeadline ? deadline : nil
+        if scheduled {
+            x.day = Cal.key(day); x.start = start; x.end = end
+            if x.list == .inbox || x.list == .someday { x.list = .next }
+        } else {
+            x.day = nil; x.start = nil; x.end = nil
+        }
+        store.saveTask(x, title: (isNew ? "新事项：" : "修改事项：") + x.title)
+        router.say(scheduled ? "已排进 \(Cal.md(day)) \(Cal.hm(start))" : "已保存", store: store)
+        dismiss()
+    }
+}
+
+// MARK: 约定
+
+struct AppointmentEditor: View {
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+    @State private var a: Appointment
+    @State private var day: Date
+    private let isNew: Bool
+
+    init(appt: Appointment) {
+        _a = State(initialValue: appt)
+        _day = State(initialValue: Cal.date(appt.day))
+        isNew = appt.title.isEmpty
+    }
+
+    var body: some View {
+        SheetFrame(title: isNew ? "加一个约定" : "约定", trailing: ("保存", save, !a.title.trimmingCharacters(in: .whitespaces).isEmpty && a.end > a.start)) {
+            Form {
+                Section {
+                    HStack(spacing: 10) {
+                        EmojiField(emoji: $a.emoji)
+                        TextField("约了什么", text: $a.title).font(.system(size: 17))
+                    }
+                } footer: { Text("约定只放在这一天，不改正常周。和目标时间重叠时只占掉重叠的那一段。") }.v4Row()
+                Section {
+                    DatePicker("哪天", selection: $day, displayedComponents: .date)
+                    DatePicker("开始", selection: minuteBinding($a.start), displayedComponents: .hourAndMinute)
+                    DatePicker("结束", selection: minuteBinding($a.end), displayedComponents: .hourAndMinute)
+                    if a.end <= a.start { Text("结束要晚于开始").font(V4Font.meta).foregroundStyle(V4.warn) }
+                }.v4Row()
+                if !isNew {
+                    Section {
+                        Button("删除这个约定", role: .destructive) {
+                            store.deleteAppointment(a)
+                            router.say("已删除约定", store: store)
+                            dismiss()
+                        }
+                    }.v4Row()
+                }
+            }
+        }
+    }
+
+    private func save() {
+        var x = a
+        x.title = x.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if x.emoji.isEmpty { x.emoji = "📍" }
+        x.day = Cal.key(day)
+        store.saveAppointment(x)
+        let issues = store.day(day).issues.filter { $0.title.contains(x.title) }
+        router.say(issues.isEmpty ? "已加到 \(Cal.md(day))" : "已加上，\(issues.count) 处重叠，在计划页看", store: store)
+        dismiss()
+    }
+}
+
+// MARK: 正常周的一段
+
+struct BlockEditor: View {
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+    @State private var b: TemplateBlock
+    private let isNew: Bool
+
+    init(block: TemplateBlock) {
+        _b = State(initialValue: block)
+        isNew = block.title.isEmpty
+    }
+
+    private var isExisting: Bool { store.data.blocks.contains { $0.id == b.id } }
+
+    var body: some View {
+        SheetFrame(title: isExisting ? "修改正常周" : "加到正常周",
+                   trailing: ("保存", save, !b.title.trimmingCharacters(in: .whitespaces).isEmpty && b.end > b.start && !b.days.isEmpty && (b.kind != .grow || b.goalID != nil))) {
+            Form {
+                Section {
+                    Picker("类型", selection: $b.kind) {
+                        ForEach(BlockKind.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    HStack(spacing: 10) {
+                        EmojiField(emoji: $b.emoji)
+                        TextField("名称，例如 上班", text: $b.title).font(.system(size: 17))
+                    }
+                    if b.kind == .grow {
+                        Picker("属于哪个目标", selection: $b.goalID) {
+                            Text("选一个").tag(UUID?.none)
+                            ForEach(store.activeGoals) { g in Text(g.title).tag(UUID?.some(g.id)) }
+                        }
+                    }
+                } footer: {
+                    Text(b.kind == .fixed ? "固定行程：不会被自动挪走。" : b.kind == .life ? "生活必需：吃饭、通勤、休息，被占用会提醒你，不会被删掉。" : "目标时间：每周固定给这个目标的时间。")
+                }.v4Row()
+                Section("每周哪几天") {
+                    DayPicker(days: $b.days)
+                    HStack {
+                        Button("工作日") { b.days = [0, 1, 2, 3, 4] }
+                        Spacer()
+                        Button("周末") { b.days = [5, 6] }
+                        Spacer()
+                        Button("每天") { b.days = Array(0...6) }
+                    }
+                    .buttonStyle(.borderless).font(.system(size: 14))
+                }.v4Row()
+                Section {
+                    DatePicker("开始", selection: minuteBinding($b.start), displayedComponents: .hourAndMinute)
+                    DatePicker("结束", selection: minuteBinding($b.end), displayedComponents: .hourAndMinute)
+                    if b.end <= b.start { Text("结束要晚于开始（跨夜的睡眠不用加，清醒时间在设置里改）").font(V4Font.meta).foregroundStyle(V4.warn) }
+                }.v4Row()
+                if isExisting {
+                    Section {
+                        Button("从正常周删掉", role: .destructive) {
+                            store.deleteBlock(b)
+                            router.say("已删除", store: store)
+                            dismiss()
+                        }
+                    }.v4Row()
+                }
+            }
+        }
+    }
+
+    private func save() {
+        var x = b
+        x.title = x.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if x.emoji.isEmpty { x.emoji = x.kind == .grow ? (store.goal(x.goalID)?.emoji ?? "🎯") : "📌" }
+        if x.kind != .grow { x.goalID = nil }
+        store.saveBlock(x)
+        router.say("正常周已更新，以后每周都按这个排", store: store)
+        dismiss()
+    }
+}
+
+// MARK: 目标
+
+struct GoalEditor: View {
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+    @State private var g: Goal
+    @State private var rules: String
+
+    init(goal: Goal) {
+        _g = State(initialValue: goal)
+        _rules = State(initialValue: goal.practiceRules.joined(separator: "\n"))
+    }
+
+    private var isExisting: Bool { store.data.goals.contains { $0.id == g.id } }
+
+    var body: some View {
+        SheetFrame(title: isExisting ? "编辑目标" : "新目标", trailing: ("保存", save, !g.title.trimmingCharacters(in: .whitespaces).isEmpty)) {
+            Form {
+                Section {
+                    HStack(spacing: 10) {
+                        EmojiField(emoji: $g.emoji)
+                        TextField("一年后想做到什么", text: $g.title, axis: .vertical).font(.system(size: 17))
+                    }
+                    Picker("人生领域", selection: $g.area) {
+                        ForEach(store.data.areas, id: \.self) { Text($0).tag($0) }
+                    }
+                    TextField("什么时候前（例：明年年底前）", text: $g.due)
+                    TextField("为什么想做（可不填）", text: $g.why, axis: .vertical)
+                }.v4Row()
+
+                Section {
+                    ForEach($g.stages) { $s in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                TextField("阶段名称", text: $s.title).font(.system(size: 16, weight: .semibold))
+                                Text(s.status == .accepted ? "已验收" : s.status == .active ? "进行中" : "未开始").font(V4Font.meta).foregroundStyle(V4.t2)
+                            }
+                            TextField("时间（例：12 月）", text: $s.months).font(V4Font.meta)
+                            TextField("每周要做出的成果（例：录 5 段练习）", text: $s.weeklyOutcome).font(V4Font.meta)
+                            Stepper("每周 \(s.weeklyTarget) 次", value: $s.weeklyTarget, in: 0...21).font(V4Font.meta)
+                            TextField("验收标准（达到了才算这个阶段完成）", text: $s.criteria, axis: .vertical).font(V4Font.meta)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .onDelete { g.stages.remove(atOffsets: $0) }
+                    .onMove { g.stages.move(fromOffsets: $0, toOffset: $1) }
+                    Button { g.stages.append(Stage(title: "")) } label: { Label("加一个阶段", systemImage: "plus") }
+                } header: { Text("月度阶段") } footer: { Text("阶段只能由你验收。第一个没完成的阶段会自动变成「进行中」。") }.v4Row()
+
+                Section {
+                    TextField("精进主题（例：公开表达）", text: $g.practiceTheme)
+                    TextField("准则，每行一条", text: $rules, axis: .vertical).lineLimit(3...6)
+                } header: { Text("每日精进（可不填）") }.v4Row()
+            }
+        }
+    }
+
+    private func save() {
+        var x = g
+        x.title = x.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        x.stages = x.stages.filter { !$0.title.trimmingCharacters(in: .whitespaces).isEmpty }
+        x.practiceRules = rules.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let existed = isExisting
+        store.saveGoal(x)
+        dismiss()
+        if existed {
+            router.say("目标已保存", store: store)
+        } else {
+            router.say("目标已建好，去绑每周时间", store: store)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(450))
+                router.sheet = .goal(x.id)
+            }
+        }
+    }
+}
+
+// MARK: 长期方向
+
+struct DirectionEditor: View {
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+    @State private var d = Direction()
+
+    var body: some View {
+        SheetFrame(title: "长期方向", trailing: ("保存", {
+            store.saveDirection(Direction(year: d.year, text: d.text.trimmingCharacters(in: .whitespacesAndNewlines)))
+            router.say("长期方向已保存", store: store)
+            dismiss()
+        }, true)) {
+            Form {
+                Section {
+                    Stepper("\(String(d.year)) 年", value: $d.year, in: 2025...2040)
+                    TextField("想成为什么样的人，一句话", text: $d.text, axis: .vertical).lineLimit(2...4)
+                } footer: { Text("显示在今天页顶部和目标页最上面。") }.v4Row()
+            }
+        }
+        .onAppear { d = store.data.direction; if d.text.isEmpty { d.year = Cal.year(store.now) + 1 } }
+    }
+}

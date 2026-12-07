@@ -1,0 +1,193 @@
+import SwiftUI
+
+/// 全局界面状态：当前页、弹出的面板、提示条
+@MainActor
+@Observable
+final class Router {
+    var tab: AppTab
+    var sheet: SheetRoute?
+    var toast: ToastMsg?
+    var showFocus = false
+    var planGoals = false
+    /// 录屏演示用（-pg.tour）
+    var tourCaption: String?
+    var tourDark = false
+
+    init(tab: AppTab = .today) { self.tab = tab }
+
+    /// 提示刚做的修改，带「撤销」（撤销按变更记录还原）
+    func say(_ text: String, store: AppStore, undoable: Bool = true) {
+        toast = ToastMsg(text: text, undo: undoable ? store.data.changes.first?.id : nil)
+    }
+}
+
+struct ToastMsg: Identifiable, Equatable {
+    let id = UUID()
+    var text: String
+    var undo: UUID?
+}
+
+enum SheetRoute: Identifiable, Hashable {
+    case ai, settings, direction, template, issues(String)
+    case occ(Occ)
+    case task(TaskItem)
+    case block(TemplateBlock)
+    case appointment(Appointment)
+    case goal(UUID)
+    case editGoal(Goal)
+    case paused, areas
+    case finish(Occ)
+
+    var id: String {
+        switch self {
+        case .ai: "ai"
+        case .settings: "settings"
+        case .direction: "direction"
+        case .template: "template"
+        case .issues(let k): "issues" + k
+        case .occ(let o): "occ" + o.id
+        case .task(let t): "task" + t.id.uuidString
+        case .block(let b): "block" + b.id.uuidString
+        case .appointment(let a): "appt" + a.id.uuidString
+        case .goal(let g): "goal" + g.uuidString
+        case .editGoal(let g): "editGoal" + g.id.uuidString
+        case .paused: "paused"
+        case .areas: "areas"
+        case .finish(let o): "finish" + o.id
+        }
+    }
+}
+
+/// App 入口视图
+public struct AppRootView: View {
+    @State private var store: AppStore
+    @State private var router: Router
+    private let tour = ProcessInfo.processInfo.arguments.contains("-pg.tour")
+
+    public init() {
+        let args = ProcessInfo.processInfo.arguments
+        func arg(_ name: String) -> String? {
+            guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        let sample = args.contains("-pg.sample")
+        var fixed: Date?
+        if let s = arg("-pg.now") {
+            // 例：2026-12-09T07:12
+            let p = s.split(whereSeparator: { "-T:".contains($0) }).compactMap { Int($0) }
+            if p.count == 5 { fixed = Cal.cal.date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: p[3], minute: p[4])) }
+        }
+        let st = AppStore(ephemeral: sample, sample: sample, fixedNow: fixed)
+        let r = Router(tab: arg("-pg.tab").flatMap(AppTab.init(rawValue:)) ?? .today)
+        r.planGoals = arg("-pg.plan") == "goals"
+        switch arg("-pg.sheet") ?? "" {
+        case "ai": r.sheet = .ai
+        case "settings": r.sheet = .settings
+        case "template": r.sheet = .template
+        case "goal": if let g = st.activeGoals.first { r.sheet = .goal(g.id) }
+        default: break
+        }
+        if args.contains("-pg.focus"), let o = st.day(st.now).items.first(where: { $0.kind == .grow }) {
+            st.startFocus(o)
+            r.showFocus = true
+        }
+        _store = State(initialValue: st)
+        _router = State(initialValue: r)
+    }
+
+    public var body: some View {
+        ZStack(alignment: .bottom) {
+            V4.bg.ignoresSafeArea()
+            Group {
+                switch router.tab {
+                case .today: TodayView()
+                case .plan: PlanView()
+                case .lists: ListsView()
+                case .review: ReviewView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            VStack(spacing: 10) {
+                if let t = router.toast {
+                    ToastView(text: t.text, undo: t.undo.map { id in { store.undo(id); router.toast = ToastMsg(text: "已撤销", undo: nil) } })
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .task(id: t.id) {
+                            try? await Task.sleep(for: .seconds(4))
+                            if router.toast?.id == t.id { withAnimation { router.toast = nil } }
+                        }
+                }
+                BottomBar(tab: $router.tab, dayNumber: Cal.dayNumber(store.now)) { router.sheet = .ai }
+            }
+            .padding(.bottom, 6)
+            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: router.toast)
+        }
+        .modifier(TourCaption())
+        .environment(store)
+        .environment(router)
+        .tint(V4.brand)
+        .sheet(item: $router.sheet) { route in
+            SheetHost(route: route)
+                .modifier(TourCaption())
+                .environment(store)
+                .environment(router)
+                .tint(V4.brand)
+        }
+        .fullScreenCover(isPresented: Binding(get: { router.showFocus && store.data.focus != nil }, set: { router.showFocus = $0 })) {
+            FocusView().modifier(TourCaption()).environment(store).environment(router).tint(V4.brand)
+        }
+        .task { if tour { await Tour.run(store, router) } }
+        .alert("出错了", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
+            Button("知道了", role: .cancel) {}
+        } message: { Text(store.lastError ?? "") }
+    }
+}
+
+struct SheetHost: View {
+    var route: SheetRoute
+    var body: some View {
+        switch route {
+        case .ai: AISheet()
+        case .settings: SettingsSheet()
+        case .direction: DirectionEditor()
+        case .template: TemplateSheet()
+        case .issues(let k): IssuesSheet(dayKeys: k.split(separator: ",").map(String.init))
+        case .occ(let o): OccSheet(occ: o)
+        case .task(let t): TaskEditor(task: t)
+        case .block(let b): BlockEditor(block: b)
+        case .appointment(let a): AppointmentEditor(appt: a)
+        case .goal(let id): GoalDetail(goalID: id)
+        case .editGoal(let g): GoalEditor(goal: g)
+        case .paused: PausedGoalsSheet()
+        case .areas: AreasSheet()
+        case .finish(let o): FinishSheet(occ: o)
+        }
+    }
+}
+
+/// 面板通用外壳：标题 + 关闭，V4 背景
+struct SheetFrame<Content: View>: View {
+    var title: String
+    var trailing: (title: String, action: @MainActor () -> Void, enabled: Bool)?
+    @ViewBuilder var content: Content
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            content
+                .scrollContentBackground(.hidden)
+                .background(V4.bg)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("关闭")
+                    }
+                    if let t = trailing {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(t.title, action: t.action).fontWeight(.semibold).disabled(!t.enabled)
+                        }
+                    }
+                }
+        }
+    }
+}
