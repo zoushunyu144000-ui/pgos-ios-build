@@ -11,6 +11,6 @@ let package = Package(
         .package(path: "../DesignSystem")
     ],
     targets: [
-        .target(name: "Features", dependencies: ["DesignSystem"])
+        .target(name: "Features", dependencies: ["DesignSystem"], resources: [.copy("Resources/Emoji3D"), .copy("Resources/EMOJI-LICENSE.txt")])
     ]
 )

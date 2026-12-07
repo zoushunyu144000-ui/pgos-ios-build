@@ -44,6 +44,14 @@ enum V4 {
     static let pm = dyn(0xFCEAF1, 0x2E1F27)
     static let eve = dyn(0xEEEBFC, 0x251F3A)
     static let any = dyn(0xF1F0EE, 0x24242A)
+    // 第 8 版「今天」页
+    static let meta2 = dyn(0x3D3C42, 0xC9C7D0)
+    static let doneText = dyn(0xA9A7AD, 0x6E6C75)
+    static let cardLine = dyn(0xEFEEEC, 0x2C2C33)
+    static let deadline = dyn(0xD47A2C, 0xF0A35C)
+    static let pillInk = dyn(0x2E2D33, 0xE6E4EC)
+    static let weekNum = dyn(0x9C9AA0, 0x8E8C97)
+    static let weekSel = dyn(0xF0EFED, 0x26262C)
 
     static let pad: CGFloat = 20
     static let cardH: CGFloat = 58

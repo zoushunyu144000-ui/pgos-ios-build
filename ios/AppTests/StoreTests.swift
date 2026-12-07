@@ -126,6 +126,62 @@ struct StoreTests {
         #expect(s.data.changes.first?.title == "从备份恢复")
     }
 
+    // MARK: 回归：原有功能不能丢（12-07 验收）
+
+    @Test func 有截止的事项存盘读回后还在_并按截止先后排() throws {
+        let s = sample()
+        let late = TaskItem(title: "回归-晚截止", list: .next, deadline: Cal.cal.date(byAdding: .day, value: 9, to: now))
+        let soon = TaskItem(title: "回归-早截止", list: .inbox, deadline: Cal.cal.date(byAdding: .day, value: 1, to: now))
+        s.saveTask(late); s.saveTask(soon)
+        let back = try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(s.data))
+        #expect(back.tasks.first { $0.id == soon.id }?.deadline != nil)
+        let order = s.deadlineTasks.map(\.id)
+        let i = try #require(order.firstIndex(of: soon.id)), j = try #require(order.firstIndex(of: late.id))
+        #expect(i < j)
+        #expect(s.deadlineText(soon.deadline!).text == "明天截止")
+    }
+
+    @Test func 做完的截止事项不再挂着_撤销后回来() throws {
+        let s = sample()
+        let t = TaskItem(title: "回归-交表", list: .next, deadline: Cal.cal.date(byAdding: .day, value: 2, to: now))
+        s.saveTask(t)
+        s.complete(s.occ(for: t), minutes: nil, countsForOutcome: false)
+        #expect(!s.deadlineTasks.contains { $0.id == t.id })
+        s.undo(try #require(s.data.changes.first?.id))
+        #expect(s.deadlineTasks.contains { $0.id == t.id })
+    }
+
+    @Test func 收集箱和等别人回复的事项分开保存() throws {
+        let s = sample()
+        let a = TaskItem(title: "回归-随手记", list: .inbox)
+        let b = TaskItem(title: "回归-等小王回复", list: .waiting)
+        s.saveTask(a); s.saveTask(b)
+        let back = try JSONDecoder().decode(AppData.self, from: JSONEncoder().encode(s.data))
+        #expect(back.tasks.first { $0.id == a.id }?.list == .inbox)
+        #expect(back.tasks.first { $0.id == b.id }?.list == .waiting)
+        var moved = b; moved.list = .next
+        s.saveTask(moved)
+        #expect(s.data.tasks.first { $0.id == b.id }?.list == .next)
+    }
+
+    @Test func 周模板改了会反映到目标分配时长() {
+        let s = sample()
+        let g = s.activeGoals[0]
+        let before = s.weeklyMinutes(g.id)
+        let b = TemplateBlock(kind: .grow, title: "回归-周末练", days: [0, 6], start: 9 * 60, end: 10 * 60, goalID: g.id)
+        s.saveBlock(b)
+        #expect(s.weeklyMinutes(g.id) == before + 120)
+        #expect(s.data.blocks.contains { $0.id == b.id })
+    }
+
+    @Test func 帮我排时间不会排过截止日() throws {
+        let s = sample()
+        let dl = try #require(Cal.cal.date(byAdding: .day, value: 3, to: now))
+        if let slot = s.firstFreeSlot(minutes: 30, before: dl) {
+            #expect(slot.day <= Cal.key(dl))
+        }
+    }
+
     @Test func 数据能存成文件再读回来() throws {
         let s = sample()
         let d = try JSONEncoder().encode(s.data)

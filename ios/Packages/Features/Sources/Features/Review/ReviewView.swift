@@ -45,7 +45,7 @@ struct ReviewView: View {
                                 let p = Palette.goal(g.color)
                                 HStack(spacing: 10) {
                                     Text(g.emoji).font(.system(size: 15))
-                                    Text(g.title).font(.system(size: 14)).foregroundStyle(V4.ink).lineLimit(1)
+                                    Text(g.title).font(.system(size: 14)).foregroundStyle(V4.ink).lineLimit(2)
                                     Spacer(minLength: 6)
                                     HStack(spacing: 5) {
                                         ForEach(0..<7, id: \.self) { d in

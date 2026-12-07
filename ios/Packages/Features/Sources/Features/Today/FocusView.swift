@@ -29,37 +29,39 @@ struct FocusView: View {
                         }
                         .padding(.horizontal, 8)
 
-                        Spacer(minLength: 20)
-                        ZStack {
-                            Circle().fill(V4.card).padding(13).modifier(ShadowMod(strong: false))
-                            Circle().stroke(V4.brandSoft, lineWidth: 26)
-                            Circle().trim(from: 0, to: p)
-                                .stroke(V4.brand, style: StrokeStyle(lineWidth: 26, lineCap: .round))
-                                .rotationEffect(.degrees(-90))
-                                .animation(.linear(duration: 1), value: p)
-                            VStack(spacing: 8) {
-                                Glyph(emoji: f.emoji, tint: V4.brandSoft, size: 64)
-                                Text(clock(secs)).font(.system(size: 50, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(V4.ink)
-                                    .contentTransition(.numericText())
-                                Text(secs >= total ? "已到计划时间 · 超出 \(clock(secs - total))" : "计划 \(Cal.dur(f.plannedMinutes))")
-                                    .font(V4Font.meta).foregroundStyle(secs >= total ? V4.warn : V4.t2)
-                            }
-                        }
-                        .frame(width: 280, height: 280)
-                        Text(f.title).font(V4Font.h1).foregroundStyle(V4.ink).padding(.top, 26).multilineTextAlignment(.center)
+                        // 照 Tiimo 专注页：标题和时段在上，圆环里只放大图标，大号计时在圆环下
+                        Text(f.title).font(.system(size: 28, weight: .semibold)).foregroundStyle(V4.ink)
+                            .multilineTextAlignment(.center).padding(.top, 8)
                         if let g = store.goal(f.goalID) {
                             Text(g.activeStage.map { "\(g.title) · \($0.title)" } ?? g.title).font(V4Font.meta).foregroundStyle(V4.t2).padding(.top, 4)
-                            if !g.practiceRules.isEmpty {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ForEach(g.practiceRules, id: \.self) { r in
-                                        HStack(spacing: 8) { Circle().fill(V4.brand).frame(width: 5, height: 5); Text(r) }
-                                    }
+                        }
+                        Spacer(minLength: 16)
+                        ZStack {
+                            Circle().fill(V4.brandSoft.opacity(0.55)).padding(13)
+                            Circle().stroke(V4.brandSoft, lineWidth: 24)
+                            Circle().trim(from: 0, to: p)
+                                .stroke(V4.brand, style: StrokeStyle(lineWidth: 24, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                                .animation(.linear(duration: 1), value: p)
+                            Glyph(emoji: f.emoji, tint: V4.card, size: 112)
+                        }
+                        .frame(width: 250, height: 250)
+                        Text(clock(secs)).font(.system(size: 54, weight: .medium, design: .rounded)).monospacedDigit().foregroundStyle(V4.ink)
+                            .contentTransition(.numericText())
+                            .padding(.top, 22)
+                        Text(secs >= total ? "已到计划时间 · 超出 \(clock(secs - total))" : "计划 \(Cal.dur(f.plannedMinutes))")
+                            .font(V4Font.meta).foregroundStyle(secs >= total ? V4.warn : V4.t2)
+                        if let g = store.goal(f.goalID), !g.practiceRules.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(g.practiceRules, id: \.self) { r in
+                                    HStack(spacing: 8) { Circle().fill(V4.brand).frame(width: 5, height: 5); Text(r) }
                                 }
-                                .font(.system(size: 14)).foregroundStyle(V4.ink)
-                                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(V4.brandSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .padding(.horizontal, V4.pad).padding(.top, 18)
                             }
+                            .font(.system(size: 14)).foregroundStyle(V4.ink)
+                            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(V4.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .modifier(ShadowMod(strong: false))
+                            .padding(.horizontal, V4.pad).padding(.top, 16)
                         }
                         Spacer(minLength: 20)
 

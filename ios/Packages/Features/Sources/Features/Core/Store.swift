@@ -25,8 +25,16 @@ final class AppStore {
         self.fixedNow = fixedNow
         if sample {
             data = SampleData.make(now: fixedNow ?? Date())
-        } else if let d = try? Data(contentsOf: Self.fileURL), let x = try? JSONDecoder().decode(AppData.self, from: d) {
-            data = x
+        } else if let d = try? Data(contentsOf: Self.fileURL) {
+            if let x = try? JSONDecoder().decode(AppData.self, from: d) {
+                data = x
+            } else {
+                // 读不懂的旧文件先另存一份，不让下一次存盘把它盖掉
+                let keep = Self.fileURL.deletingLastPathComponent()
+                    .appendingPathComponent("pgos-data-读不出-\(Int(Date().timeIntervalSince1970)).json")
+                try? d.write(to: keep, options: .atomic)
+                lastError = "旧数据读不出，已另存一份，没有覆盖"
+            }
         }
     }
 

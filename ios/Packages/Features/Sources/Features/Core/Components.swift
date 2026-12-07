@@ -1,15 +1,63 @@
 import SwiftUI
 
-/// 活动图形：柔和色圆底 + 系统 emoji（docs/04 第 5 节）
+/// 第 8 版立体图标（Microsoft Fluent Emoji 3D，MIT）。常用 emoji 换成立体图，其余仍用系统 emoji。
+enum Emoji3D {
+    static let map: [String: String] = [
+        "🛏": "bed", "😴": "bed", "🚲": "bike", "🚴": "bike", "📖": "book", "📚": "book", "📝": "book",
+        "🧹": "broom", "🧺": "broom", "💡": "bulb", "📅": "calendar", "🗓": "calendar", "🛒": "cart",
+        "📊": "chart", "📈": "chart", "🙏": "hands", "⏳": "hourglass", "⌛": "hourglass", "📥": "inbox", "📦": "inbox",
+        "💻": "laptop", "🖥": "laptop", "🎤": "mic", "🎙": "mic", "🌙": "moon", "🌛": "moon", "🎵": "music", "🎶": "music",
+        "🎉": "party", "🥳": "party", "📷": "photo", "📸": "photo", "🖼": "photo", "📍": "pin", "📌": "pin",
+        "🤖": "robot", "🌸": "sakura", "🥗": "salad", "🍜": "salad", "🍲": "salad", "🍱": "salad",
+        "🏪": "shop", "🛍": "shop", "✨": "sparkles", "☀": "sun", "🌅": "sunrise", "🌄": "sunrise",
+        "🍵": "tea", "☕": "tea", "💼": "work", "⚡": "zap",
+    ]
+    nonisolated(unsafe) private static let cache = NSCache<NSString, UIImage>()
+
+    static func image(_ emoji: String) -> UIImage? {
+        let k = String(String.UnicodeScalarView(emoji.unicodeScalars.filter { $0.value != 0xFE0F }))
+        guard let name = map[k] else { return nil }
+        if let hit = cache.object(forKey: name as NSString) { return hit }
+        guard let url = Bundle.module.url(forResource: name, withExtension: "png", subdirectory: "Emoji3D"),
+              let img = UIImage(contentsOfFile: url.path) else { return nil }
+        cache.setObject(img, forKey: name as NSString)
+        return img
+    }
+}
+
+/// 活动图形：柔和色圆底 + 立体图标（没有立体图时用系统 emoji）
 struct Glyph: View {
     var emoji: String
     var tint: Color
     var size: CGFloat = V4.glyph
     var body: some View {
-        Text(emoji)
-            .font(.system(size: size * 0.55))
-            .frame(width: size, height: size)
-            .background(tint, in: Circle())
+        Group {
+            if let img = Emoji3D.image(emoji) {
+                Image(uiImage: img).resizable().interpolation(.high).scaledToFit()
+                    .frame(width: size * 0.66, height: size * 0.66)
+            } else {
+                Text(emoji).font(.system(size: size * 0.55))
+            }
+        }
+        .frame(width: size, height: size)
+        .background(tint, in: Circle())
+    }
+}
+
+/// 顶部浮动玻璃按钮（第 8 版：玻璃只用在按钮上）
+struct GlassCircle<L: View>: View {
+    var label: String
+    var action: () -> Void
+    @ViewBuilder var content: L
+    var body: some View {
+        Button(action: action) {
+            content.frame(width: 46, height: 46)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.7), lineWidth: 0.8))
+                .modifier(ShadowMod(strong: false))
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(label)
     }
 }
 
@@ -86,17 +134,42 @@ struct SectionPill: View {
     }
 }
 
+/// 第 8 版时段胶囊：图标 + 名字 +（数量）+ 会转的小箭头，点了收起 / 展开
+struct TimePill: View {
+    var symbol: String
+    var title: String
+    var count: Int
+    var fill: Color
+    var open: Bool
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
+                Text("\(title) (\(count))").font(.system(size: 13, weight: .semibold)).tracking(1.5)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+                    .rotationEffect(.degrees(open ? 0 : -90))
+            }
+            .foregroundStyle(V4.pillInk)
+            .padding(.horizontal, 13).frame(height: 30)
+            .background(fill, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+    }
+}
+
 struct CheckCircle: View {
     var on: Bool
     var action: () -> Void
     var body: some View {
         Button(action: action) {
             ZStack {
-                Circle().strokeBorder(on ? Color.clear : V4.t2, lineWidth: 1.5)
+                Circle().strokeBorder(V4.ink, lineWidth: 2)
                     .background(Circle().fill(on ? V4.ink : Color.clear))
-                if on { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(V4.bg) }
+                if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(V4.bg) }
             }
-            .frame(width: 22, height: 22)
+            .frame(width: 26, height: 26)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }
@@ -106,30 +179,48 @@ struct CheckCircle: View {
     }
 }
 
-/// 普通任务卡：图形 + 标题 + 时间 + 勾选圈（高 50）
+/// 第 8 版实色卡片：白底、圆角、1 像素淡边、很淡的阴影
+struct V8CardMod: ViewModifier {
+    var radius: CGFloat
+    var strong = false
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background(V4.card, in: shape)
+            .overlay(shape.strokeBorder(V4.cardLine, lineWidth: 1))
+            .modifier(ShadowMod(strong: strong))
+    }
+}
+
+/// 普通任务卡（第 8 版）：立体图标 + 粗标题 + 时间 / 截止 + 勾选圈（高 58）
 struct TaskCard: View {
     var emoji: String
     var tint: Color
     var title: String
     var subtitle: String
     var done: Bool
+    var accent: String? = nil
     var onCheck: (() -> Void)?
     var body: some View {
-        HStack(spacing: 10) {
-            Glyph(emoji: emoji, tint: tint).opacity(done ? 0.5 : 1)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(V4Font.cardTitle).foregroundStyle(done ? V4.t3 : V4.ink).strikethrough(done)
-                Text(subtitle).font(V4Font.meta).foregroundStyle(V4.t2)
+        HStack(spacing: 12) {
+            Glyph(emoji: emoji, tint: tint).opacity(done ? 0.55 : 1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 15.5, weight: .bold))
+                    .foregroundStyle(done ? V4.doneText : V4.ink).strikethrough(done, color: V4.doneText)
+                    .lineLimit(2)
+                Text("\(Text(subtitle).foregroundStyle(done ? V4.doneText : V4.meta2))\(Text(accent.map { "  ·  " + $0 } ?? "").foregroundStyle(V4.deadline).fontWeight(.medium))")
+                    .font(.system(size: 13)).lineLimit(1)
             }
             Spacer(minLength: 4)
-            if let onCheck { CheckCircle(on: done, action: onCheck).padding(.trailing, -10) }
+            if let onCheck { CheckCircle(on: done, action: onCheck).padding(.trailing, -9) }
         }
-        .padding(.leading, 10).padding(.trailing, 13).frame(minHeight: V4.cardH)
-        .v4Card(18)
+        .padding(.leading, 12).padding(.trailing, 14).padding(.vertical, 8).frame(minHeight: V4.cardH)
+        .modifier(V8CardMod(radius: 18))
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: done)
     }
 }
 
-/// 当前任务卡（高 68，左右外扩 8，底边紫色进度，右侧「专注」）
+/// 现在正在进行的卡（第 8 版）：更大、左右外扩、黑色「开始 ▶」、底部内嵌进度条
 struct NowCard: View {
     var emoji: String
     var tint: Color
@@ -138,29 +229,35 @@ struct NowCard: View {
     var progress: Double
     var onFocus: () -> Void
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Glyph(emoji: emoji, tint: tint, size: 46)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(V4Font.nowTitle).foregroundStyle(V4.ink)
-                Text(subtitle).font(.system(size: 13.5)).foregroundStyle(V4.t2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(V4.ink).lineLimit(2)
+                Text(subtitle).font(.system(size: 13.5)).foregroundStyle(V4.meta2).lineLimit(1)
             }
             Spacer(minLength: 4)
             Button(action: onFocus) {
-                HStack(spacing: 5) {
+                HStack(spacing: 6) {
+                    Text("开始").font(.system(size: 15, weight: .bold))
                     Image(systemName: "play.fill").font(.system(size: 11))
-                    Text("专注").font(.system(size: 14, weight: .semibold))
                 }
-                .foregroundStyle(.white).padding(.horizontal, 13).frame(height: 34).background(V4.brand, in: Capsule())
+                .foregroundStyle(V4.bg).padding(.horizontal, 16).frame(height: 34).background(V4.ink, in: Capsule())
             }
             .buttonStyle(PressStyle())
+            .accessibilityIdentifier("now.start")
         }
-        .padding(.horizontal, 12).frame(minHeight: V4.nowH)
-        .overlay(alignment: .bottomLeading) {
-            GeometryReader { g in V4.brand.frame(width: g.size.width * max(0, min(1, progress)), height: 3).frame(maxHeight: .infinity, alignment: .bottom) }
+        .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 16).frame(minHeight: V4.nowH)
+        .overlay(alignment: .bottom) {
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(V4.brandSoft)
+                    Capsule().fill(V4.brand).frame(width: g.size.width * max(0, min(1, progress)))
+                }
+            }
+            .frame(height: 3).padding(.horizontal, 16).padding(.bottom, 7)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .v4Card(22, strong: true)
-        .padding(.horizontal, -8)
+        .modifier(V8CardMod(radius: 24, strong: true))
+        .padding(.horizontal, -6)
     }
 }
 

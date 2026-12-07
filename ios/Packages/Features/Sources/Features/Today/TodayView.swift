@@ -85,7 +85,7 @@ struct TodayView: View {
                     VStack(spacing: 4) {
                         Text(Cal.dayNames[i]).font(.system(size: 11.5, weight: .medium)).foregroundStyle(V4.t3)
                         Text("\(Cal.dayNumber(d))").font(.system(size: 15, weight: sel ? .semibold : .regular))
-                            .foregroundStyle(sel ? Color.white : k == today ? V4.brandInk : V4.ink)
+                            .foregroundStyle(sel ? V4.card : k == today ? V4.brandInk : V4.ink)
                             .frame(width: 32, height: 32)
                             .background(sel ? V4.ink : Color.clear, in: Circle())
                     }
