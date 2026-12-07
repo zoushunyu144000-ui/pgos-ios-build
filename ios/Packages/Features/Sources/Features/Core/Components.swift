@@ -334,6 +334,7 @@ struct BottomBar: View {
     var dayNumber: Int
     var onAI: () -> Void
     @Namespace private var sel
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
         HStack {
             HStack(spacing: 0) {
@@ -345,7 +346,8 @@ struct BottomBar: View {
                             .frame(width: 62, height: 44)
                             .background {
                                 if tab == t {
-                                    Capsule().fill(Color.white.opacity(0.85))
+                                    // 12-07 验收：深色下白底配亮图标看不见，深色改成淡一层的灰
+                                    Capsule().fill(Color.white.opacity(scheme == .dark ? 0.16 : 0.85))
                                         .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
                                         .matchedGeometryEffect(id: "sel", in: sel)
                                 }
