@@ -1,18 +1,22 @@
 import SwiftUI
 
+/// 「今天」页 · 第 8 版（照 Tiimo）：玻璃小按钮 + 大号衬线星期 + 周条 + 随时 / 早上 / 白天 / 晚上 可收起分组。
+/// 有截止日期、还没排时间的事永远在最上面的「随时」里，不会丢。完成的事留在原位划掉。
 struct TodayView: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @State private var dayOffset = 0
-    @State private var showDone = false
-    @State private var showAnytime = false
+    @State private var shut: Set<String> = []
     @State private var showRules = false
+    @Namespace private var weekNS
 
     var body: some View {
         TimelineView(.everyMinute) { _ in
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    header
+                VStack(alignment: .leading, spacing: 16) {
+                    topBar
+                    titleRow
+                    weekStrip
                     if store.data.isEmpty {
                         EmptyStart()
                     } else {
@@ -20,7 +24,7 @@ struct TodayView: View {
                     }
                 }
                 .padding(.horizontal, V4.pad)
-                .padding(.top, 8)
+                .padding(.top, 6)
                 .padding(.bottom, 120)
             }
             .scrollIndicators(.hidden)
@@ -32,45 +36,62 @@ struct TodayView: View {
 
     // MARK: 顶部
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(isToday ? "今天" : "周" + Cal.dayNames[Cal.weekday(date)]).font(V4Font.title).foregroundStyle(V4.ink)
-                    Text(Cal.md(date) + " · 周" + Cal.dayNames[Cal.weekday(date)]).font(V4Font.meta).foregroundStyle(V4.t2)
+    private var doneCount: Int {
+        let k = Cal.key(date)
+        return store.data.completions.filter { $0.day == k }.count
+    }
+
+    private var topBar: some View {
+        HStack {
+            Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { router.tab = .review } } label: {
+                HStack(spacing: 6) {
+                    Glyph(emoji: "🎉", tint: .clear, size: 32)
+                    Text("\(doneCount)").font(.system(size: 18, weight: .semibold)).monospacedDigit().foregroundStyle(V4.ink)
+                        .contentTransition(.numericText())
                 }
-                Spacer()
-                RoundButton(symbol: "gearshape", label: "设置") { router.sheet = .settings }
+                .padding(.leading, 8).padding(.trailing, 16).frame(height: 46)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.7), lineWidth: 0.8))
+                .modifier(ShadowMod(strong: false))
             }
-            if !store.data.direction.text.isEmpty {
-                Button { router.sheet = .direction } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "scope").font(.system(size: 12, weight: .medium))
-                        Text("\(String(store.data.direction.year)) · \(store.data.direction.text)").lineLimit(1)
-                    }
-                    .font(.system(size: 13, weight: .medium)).foregroundStyle(V4.t2)
+            .buttonStyle(PressStyle())
+            .accessibilityIdentifier("today.done")
+            .accessibilityLabel("这一天完成了 \(doneCount) 件，去复盘")
+            Spacer()
+            Menu {
+                Button { router.sheet = .settings } label: { Label("设置", systemImage: "gearshape") }
+                if !store.data.direction.text.isEmpty {
+                    Button { router.sheet = .direction } label: { Label("今年方向：\(store.data.direction.text)", systemImage: "scope") }
                 }
-                .buttonStyle(.plain)
-            }
-            weekStrip
-            if let f = store.data.focus, !router.showFocus {
-                Button { router.showFocus = true } label: {
-                    HStack(spacing: 8) {
-                        Circle().fill(V4.brand).frame(width: 8, height: 8)
-                        Text("正在专注：\(f.title)").lineLimit(1)
-                        Spacer()
-                        Text("回到计时").fontWeight(.semibold).foregroundStyle(V4.brandInk)
-                    }
-                    .font(.system(size: 14)).foregroundStyle(V4.ink).padding(.horizontal, 14).frame(height: 44)
-                    .background(V4.brandSoft, in: Capsule())
+                if !isToday {
+                    Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { dayOffset = 0 } } label: { Label("回到今天", systemImage: "arrow.uturn.backward") }
                 }
-                .buttonStyle(.plain)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold)).foregroundStyle(V4.ink)
+                    .frame(width: 46, height: 46)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.7), lineWidth: 0.8))
+                    .modifier(ShadowMod(strong: false))
             }
+            .accessibilityIdentifier("today.more")
+            .accessibilityLabel("更多")
         }
     }
 
+    private var titleRow: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("周" + Cal.dayNames[Cal.weekday(date)])
+                .font(.system(size: 34, weight: .regular, design: .serif)).foregroundStyle(V4.ink)
+                .contentTransition(.opacity)
+            Spacer()
+            Text("\(String(Cal.year(date)))年\(Cal.month(date))月")
+                .font(.system(size: 14, weight: .medium)).tracking(2).foregroundStyle(V4.ink)
+        }
+        .padding(.top, 2)
+    }
+
     private var weekStrip: some View {
-        let mon = Cal.monday(of: store.now)
+        let mon = Cal.monday(of: date)
         let today = Cal.key(store.now)
         return HStack(spacing: 0) {
             ForEach(0..<7, id: \.self) { i in
@@ -78,39 +99,75 @@ struct TodayView: View {
                 let k = Cal.key(d)
                 let sel = k == Cal.key(date)
                 Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) {
                         dayOffset = Cal.cal.dateComponents([.day], from: Cal.cal.startOfDay(for: store.now), to: d).day ?? 0
                     }
                 } label: {
                     VStack(spacing: 4) {
-                        Text(Cal.dayNames[i]).font(.system(size: 11.5, weight: .medium)).foregroundStyle(V4.t3)
-                        Text("\(Cal.dayNumber(d))").font(.system(size: 15, weight: sel ? .semibold : .regular))
-                            .foregroundStyle(sel ? V4.card : k == today ? V4.brandInk : V4.ink)
-                            .frame(width: 32, height: 32)
-                            .background(sel ? V4.ink : Color.clear, in: Circle())
+                        Text(Cal.dayNames[i]).font(.system(size: 11, weight: .medium)).foregroundStyle(V4.t2)
+                        Text("\(Cal.dayNumber(d))").font(.system(size: 23, weight: .regular, design: .serif))
+                            .foregroundStyle(sel ? V4.ink : V4.weekNum)
+                        Circle().fill(k == today ? V4.brand : Color.clear).frame(width: 4, height: 4)
+                    }
+                    .frame(width: 50, height: 66)
+                    .background {
+                        if sel {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous).fill(V4.weekSel)
+                                .matchedGeometryEffect(id: "daySel", in: weekNS)
+                        }
                     }
                     .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("day.\(i)")
+                .accessibilityLabel("周\(Cal.dayNames[i]) \(Cal.dayNumber(d)) 日\(k == today ? "，今天" : "")")
             }
         }
+        .padding(.horizontal, -6)
     }
 
     // MARK: 内容
+
+    private struct Sec {
+        let id: String, title: String, symbol: String, fill: Color, from: Int, to: Int
+    }
+    private var secs: [Sec] {
+        [
+            Sec(id: "am", title: "早上", symbol: "sunrise", fill: V4.am, from: 0, to: 12 * 60),
+            Sec(id: "day", title: "白天", symbol: "sun.max", fill: V4.pm, from: 12 * 60, to: 18 * 60),
+            Sec(id: "eve", title: "晚上", symbol: "moon.stars", fill: V4.eve, from: 18 * 60, to: 24 * 60),
+        ]
+    }
+
+    /// 随时：没排进哪一天的「下一步」，以及所有有截止日期、还没排时间的事（截止早的在前）
+    private var anytime: [TaskItem] {
+        store.data.tasks
+            .filter { $0.day == nil && $0.doneAt == nil && ($0.list == .next || $0.deadline != nil) }
+            .sorted { ($0.deadline ?? .distantFuture) < ($1.deadline ?? .distantFuture) }
+    }
 
     @ViewBuilder private var content: some View {
         let r = store.day(date)
         let items = r.items
         let nowMin = Cal.minute(store.now)
         let key = Cal.key(date)
-        let open = items.filter { !store.isDone($0.key) }
-        let done = items.filter { $0.kind != .life && store.isDone($0.key) }
-        let current = isToday ? open.first { $0.kind != .life && $0.start <= nowMin && nowMin < $0.end } : nil
+        let current = isToday ? items.first { $0.kind != .life && !store.isDone($0.key) && $0.start <= nowMin && nowMin < $0.end } : nil
         let gaps = Schedule.gaps(items, awake: store.awake, min: 30)
-        let anytime = store.data.tasks.filter { $0.list == .next && $0.day == nil && $0.doneAt == nil }
+        let any = anytime
 
-        if let g = store.practiceGoal {
-            practice(g)
+        if let f = store.data.focus, !router.showFocus {
+            Button { router.showFocus = true } label: {
+                HStack(spacing: 8) {
+                    Circle().fill(V4.brand).frame(width: 8, height: 8)
+                    Text("正在专注：\(f.title)").lineLimit(1)
+                    Spacer()
+                    Text("回到计时").fontWeight(.semibold).foregroundStyle(V4.brandInk)
+                }
+                .font(.system(size: 14)).foregroundStyle(V4.ink).padding(.horizontal, 14).frame(height: 44)
+                .background(V4.brandSoft, in: Capsule())
+            }
+            .buttonStyle(PressStyle())
         }
         if !r.issues.isEmpty {
             Button { router.sheet = .issues(key) } label: {
@@ -120,37 +177,36 @@ struct TodayView: View {
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(V4.t3)
                 }
-                .font(.system(size: 14)).padding(.horizontal, 14).frame(height: 42).v4Card(14)
+                .font(.system(size: 14)).padding(.horizontal, 14).frame(height: 44).modifier(V8CardMod(radius: 16))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
+        }
+        if let g = store.practiceGoal { practice(g) }
+
+        if !any.isEmpty {
+            section(id: "any", title: "随时", symbol: "clock", fill: V4.any, count: any.count) {
+                ForEach(any) { t in
+                    let o = store.occ(for: t)
+                    TaskCard(emoji: t.emoji, tint: Palette.task.tintColor(), title: t.title,
+                             subtitle: t.estimate.map { "约 \(Cal.dur($0))" } ?? "没排时间",
+                             done: false,
+                             accent: t.deadline.map { store.deadlineText($0).text }) { check(o) }
+                        .contentShape(Rectangle())
+                        .onTapGesture { router.sheet = .task(t) }
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                }
+            }
         }
 
-        let sections: [(String, Color, Int, Int)] = [("上午", V4.am, 0, 12 * 60), ("下午", V4.pm, 12 * 60, 18 * 60), ("晚上", V4.eve, 18 * 60, 24 * 60)]
-        ForEach(sections, id: \.0) { s in
-            let its = open.filter { $0.start >= s.2 && $0.start < s.3 }
-            let fr = gaps.filter { $0.0 >= s.2 && $0.0 < s.3 && (!isToday || $0.1 > nowMin) }
+        ForEach(secs, id: \.id) { s in
+            let its = items.filter { $0.start >= s.from && $0.start < s.to }
+            let fr = gaps.filter { $0.0 >= s.from && $0.0 < s.to && (!isToday || $0.1 > nowMin) }
             if !its.isEmpty || !fr.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    SectionPill(title: s.0, fill: s.1)
+                section(id: s.id, title: s.title, symbol: s.symbol, fill: s.fill, count: its.filter { $0.kind != .life }.count) {
                     ForEach(rows(its, fr), id: \.id) { row in
                         switch row {
                         case .occ(let o):
-                            if o.kind == .life {
-                                LifeRow(time: Cal.hm(o.start), title: o.title + (o.conflictWith.map { " · 被\($0)占用" } ?? ""))
-                            } else if o.key == current?.key {
-                                NowCard(emoji: o.emoji, tint: store.palette(for: o).tintColor(), title: o.title,
-                                        subtitle: "\(Cal.hm(o.start))–\(Cal.hm(o.end)) · 还剩 \(Cal.dur(o.end - nowMin))",
-                                        progress: Double(nowMin - o.start) / Double(max(1, o.minutes))) {
-                                    store.startFocus(o)
-                                    router.showFocus = true
-                                }
-                                .onTapGesture { router.sheet = .occ(o) }
-                            } else {
-                                TaskCard(emoji: o.emoji, tint: store.palette(for: o).tintColor(), title: o.title,
-                                         subtitle: subtitle(o), done: false) { check(o) }
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { router.sheet = .occ(o) }
-                            }
+                            occRow(o, current: current, nowMin: nowMin)
                         case .free(let a, let b):
                             FreeRow(time: Cal.hm(a), minutes: b - a) {
                                 var t = TaskItem(title: "", list: .next)
@@ -165,32 +221,54 @@ struct TodayView: View {
             }
         }
 
-        if !anytime.isEmpty {
-            disclosure(title: "随时", count: anytime.count, open: $showAnytime, fill: V4.any) {
-                ForEach(anytime) { t in
-                    let o = store.occ(for: t)
-                    TaskCard(emoji: t.emoji, tint: Palette.task.tintColor(), title: t.title,
-                             subtitle: t.deadline.map { store.deadlineText($0).text } ?? (t.estimate.map { "约 \(Cal.dur($0))" } ?? "没排时间"),
-                             done: false) { check(o) }
-                        .contentShape(Rectangle())
-                        .onTapGesture { router.sheet = .task(t) }
-                }
-            }
-        }
-        if !done.isEmpty {
-            disclosure(title: "已完成", count: done.count, open: $showDone, fill: V4.any) {
-                ForEach(done) { o in
-                    TaskCard(emoji: o.emoji, tint: store.palette(for: o).tintColor(), title: o.title,
-                             subtitle: doneSubtitle(o), done: true) {
-                        store.uncomplete(o.key)
-                        router.say("已取消完成", store: store)
-                    }
-                }
-            }
-        }
-        if items.isEmpty && anytime.isEmpty {
+        if items.isEmpty && any.isEmpty {
             Text("这一天还没有安排。在「计划」里设好正常周，这里会自动出现。")
                 .font(V4Font.meta).foregroundStyle(V4.t2).padding(.top, 20)
+        }
+    }
+
+    @ViewBuilder private func occRow(_ o: Occ, current: Occ?, nowMin: Int) -> some View {
+        if o.kind == .life {
+            LifeRow(time: Cal.hm(o.start), title: o.title + (o.conflictWith.map { " · 被\($0)占用" } ?? ""))
+        } else if o.key == current?.key {
+            NowCard(emoji: o.emoji, tint: store.palette(for: o).tintColor(), title: o.title,
+                    subtitle: "\(Cal.hm(o.start)) → \(Cal.hm(o.end)) · 还剩 \(Cal.dur(o.end - nowMin))",
+                    progress: Double(nowMin - o.start) / Double(max(1, o.minutes))) {
+                store.startFocus(o)
+                router.showFocus = true
+            }
+            .onTapGesture { router.sheet = .occ(o) }
+        } else if store.isDone(o.key) {
+            TaskCard(emoji: o.emoji, tint: store.palette(for: o).tintColor(), title: o.title,
+                     subtitle: doneSubtitle(o), done: true) {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { store.uncomplete(o.key) }
+                router.say("已取消完成", store: store)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { router.sheet = .occ(o) }
+        } else {
+            let sub = subtitle(o)
+            TaskCard(emoji: o.emoji, tint: store.palette(for: o).tintColor(), title: o.title,
+                     subtitle: sub.0, done: false, accent: sub.1) { check(o) }
+                .contentShape(Rectangle())
+                .onTapGesture { router.sheet = .occ(o) }
+        }
+    }
+
+    /// 一个可收起的时段：胶囊标题 + 卡片
+    private func section<C: View>(id: String, title: String, symbol: String, fill: Color, count: Int, @ViewBuilder content: () -> C) -> some View {
+        let open = !shut.contains(id)
+        return VStack(alignment: .leading, spacing: 10) {
+            TimePill(symbol: symbol, title: title, count: count, fill: fill, open: open) {
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                    if open { shut.insert(id) } else { shut.remove(id) }
+                }
+            }
+            .accessibilityIdentifier("fold.\(id)")
+            if open {
+                VStack(spacing: 10) { content() }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
     }
 
@@ -215,23 +293,22 @@ struct TodayView: View {
         (its.map { Row.occ($0) } + fr.map { Row.free($0.0, $0.1) }).sorted { $0.start < $1.start }
     }
 
-    private func subtitle(_ o: Occ) -> String {
-        var s = "\(Cal.hm(o.start))–\(Cal.hm(o.end))"
+    /// 返回（灰色时间说明，橙色截止提醒）
+    private func subtitle(_ o: Occ) -> (String, String?) {
+        var s = "\(Cal.hm(o.start)) → \(Cal.hm(o.end))"
         if let by = o.trimmedBy { s += " · 被\(by)占了 \(Cal.dur(o.lostMinutes))" }
         else if let c = o.conflictWith { s += " · 和\(c)重叠" }
         else if o.kind == .grow, let g = store.goal(o.goalID), let st = g.activeStage, st.weeklyTarget > 0 {
             s += " · 本周 \(store.outcomeCount(goal: g))/\(st.weeklyTarget)"
         } else if o.kind == .task, let t = store.data.tasks.first(where: { $0.id == o.sourceID }), let d = t.deadline {
-            s += " · " + store.deadlineText(d).text
-        } else {
-            s += " · " + Cal.dur(o.minutes)
+            return (s, store.deadlineText(d).text)
         }
-        return s
+        return (s, nil)
     }
 
     private func doneSubtitle(_ o: Occ) -> String {
-        guard let c = store.completion(o.key) else { return Cal.hm(o.start) }
-        var s = c.minutes.map { "实际 \(Cal.dur($0))" } ?? "\(Cal.hm(o.start))–\(Cal.hm(o.end))"
+        guard let c = store.completion(o.key) else { return "\(Cal.hm(o.start)) → \(Cal.hm(o.end))" }
+        var s = c.minutes.map { "实际 \(Cal.dur($0))" } ?? "\(Cal.hm(o.start)) → \(Cal.hm(o.end))"
         if c.countsForOutcome { s += " · 算本周成果" }
         return s
     }
@@ -240,24 +317,28 @@ struct TodayView: View {
         if store.asksOutcome(o) {
             router.sheet = .finish(o)
         } else {
-            store.complete(o, minutes: nil, countsForOutcome: false)
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                store.complete(o, minutes: nil, countsForOutcome: false)
+            }
             router.say("完成了「\(o.title)」", store: store)
         }
     }
 
     private func practice(_ g: Goal) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button { withAnimation(.easeInOut(duration: 0.2)) { showRules.toggle() } } label: {
-                HStack(spacing: 8) {
-                    Text(g.emoji).font(.system(size: 14))
-                    Text("今日精进 · \(g.practiceTheme)").font(.system(size: 14, weight: .semibold)).foregroundStyle(V4.brandInk)
+        VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { showRules.toggle() } } label: {
+                HStack(spacing: 10) {
+                    Glyph(emoji: g.emoji, tint: V4.brandSoft, size: 32)
+                    Text("今日精进 · \(g.practiceTheme)").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(V4.ink).lineLimit(1)
                     Spacer()
-                    Image(systemName: showRules ? "chevron.up" : "chevron.down").font(.system(size: 12, weight: .semibold)).foregroundStyle(V4.brandInk)
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(V4.t2)
+                        .rotationEffect(.degrees(showRules ? 0 : -90))
                 }
-                .padding(.horizontal, 14).frame(height: 40)
+                .padding(.horizontal, 12).frame(height: 50)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("practice.rules")
             if showRules {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(g.practiceRules.enumerated()), id: \.offset) { i, r in
@@ -268,24 +349,10 @@ struct TodayView: View {
                     }
                 }
                 .padding(.horizontal, 14).padding(.bottom, 12)
+                .transition(.opacity)
             }
         }
-        .background(V4.brandSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-
-    private func disclosure<C: View>(title: String, count: Int, open: Binding<Bool>, fill: Color, @ViewBuilder content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { withAnimation(.easeInOut(duration: 0.2)) { open.wrappedValue.toggle() } } label: {
-                HStack(spacing: 6) {
-                    SectionPill(title: "\(title) \(count)", fill: fill)
-                    Image(systemName: open.wrappedValue ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(V4.t3)
-                    Spacer()
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if open.wrappedValue { content() }
-        }
+        .modifier(V8CardMod(radius: 18))
     }
 }
 
