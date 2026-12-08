@@ -96,7 +96,7 @@ jobs:
           bash scripts/ci/screenshots.sh "$APP" build/screenshots
 
       - name: 全部页面演示录屏
-        if: ${{ !cancelled() && steps.simulator_screenshots.outcome == 'success' && inputs.recordings }}
+        if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' && inputs.recordings }}
         run: |
           APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
           xcrun simctl install "$SIM_ID" "$APP"
