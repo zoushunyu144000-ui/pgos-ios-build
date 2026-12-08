@@ -51,7 +51,7 @@ struct GlassCircle<L: View>: View {
     @ViewBuilder var content: L
     var body: some View {
         Button(action: action) {
-            content.frame(width: 46, height: 46)
+            content.frame(width: V4.touchTarget, height: V4.touchTarget)
                 .background(V4.card, in: Circle())
                 .overlay(Circle().strokeBorder(V4.line, lineWidth: 0.8))
                 .modifier(ShadowMod(strong: false))
@@ -69,6 +69,7 @@ struct RoundButton: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(V4.ink)
                 .frame(width: 36, height: 36).v4Card(18)
+                .frame(width: V4.touchTarget, height: V4.touchTarget).contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(label)
@@ -151,7 +152,7 @@ struct TimePill: View {
                     .rotationEffect(.degrees(open ? 0 : -90))
             }
             .foregroundStyle(V4.pillInk)
-            .padding(.horizontal, 13).frame(height: 30)
+            .padding(.horizontal, 11).frame(height: V4.periodHeight)
             .background(fill, in: Capsule())
             .contentShape(Capsule())
         }
@@ -169,8 +170,8 @@ struct CheckCircle: View {
                     .background(Circle().fill(on ? V4.ink : Color.clear))
                 if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(V4.bg) }
             }
-            .frame(width: 26, height: 26)
-            .frame(width: 44, height: 44)
+            .frame(width: 22, height: 22)
+            .frame(width: V4.touchTarget, height: V4.touchTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -192,7 +193,7 @@ struct V8CardMod: ViewModifier {
     }
 }
 
-/// 普通任务卡（第 8 版）：立体图标 + 粗标题 + 时间 / 截止 + 勾选圈（高 58）
+/// 普通任务卡（第 8 版）：立体图标 + 粗标题 + 时间 / 截止 + 勾选圈
 struct TaskCard: View {
     var emoji: String
     var tint: Color
@@ -202,10 +203,10 @@ struct TaskCard: View {
     var accent: String? = nil
     var onCheck: (() -> Void)?
     var body: some View {
-        HStack(spacing: 12) {
-            Glyph(emoji: emoji, tint: tint).opacity(done ? 0.55 : 1)
+        HStack(spacing: 8) {
+            Glyph(emoji: emoji, tint: tint, size: V4.taskGlyph).opacity(done ? 0.55 : 1)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 15.5, weight: .bold))
+                Text(title).font(V4Font.cardTitle)
                     .foregroundStyle(done ? V4.doneText : V4.ink).strikethrough(done, color: V4.doneText)
                     .lineLimit(2)
                 Text("\(Text(subtitle).foregroundStyle(done ? V4.doneText : V4.meta2))\(Text(accent.map { "  ·  " + $0 } ?? "").foregroundStyle(V4.deadline).fontWeight(.medium))")
@@ -214,8 +215,8 @@ struct TaskCard: View {
             Spacer(minLength: 4)
             if let onCheck { CheckCircle(on: done, action: onCheck).padding(.trailing, -9) }
         }
-        .padding(.leading, 12).padding(.trailing, 14).padding(.vertical, 8).frame(minHeight: V4.cardH)
-        .modifier(V8CardMod(radius: 18))
+        .padding(.leading, 11).padding(.trailing, 11).padding(.vertical, 3).frame(minHeight: V4.cardH)
+        .modifier(V8CardMod(radius: 14))
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: done)
     }
 }
@@ -230,7 +231,7 @@ struct NowCard: View {
     var onFocus: () -> Void
     var body: some View {
         HStack(spacing: 12) {
-            Glyph(emoji: emoji, tint: tint, size: 46)
+            Glyph(emoji: emoji, tint: tint, size: V4.currentGlyph)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(V4.ink).lineLimit(2)
                 Text(subtitle).font(.system(size: 13.5)).foregroundStyle(V4.meta2).lineLimit(1)
@@ -241,12 +242,13 @@ struct NowCard: View {
                     Text("开始").font(.system(size: 15, weight: .bold))
                     Image(systemName: "play.fill").font(.system(size: 11))
                 }
-                .foregroundStyle(V4.bg).padding(.horizontal, 16).frame(height: 34).background(V4.ink, in: Capsule())
+                .foregroundStyle(V4.bg).padding(.horizontal, 12).frame(height: 32).background(V4.ink, in: Capsule())
+                .frame(minHeight: V4.touchTarget).contentShape(Rectangle())
             }
             .buttonStyle(PressStyle())
             .accessibilityIdentifier("now.start")
         }
-        .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 16).frame(minHeight: V4.nowH)
+        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 12).frame(minHeight: V4.nowH)
         .overlay(alignment: .bottom) {
             GeometryReader { g in
                 ZStack(alignment: .leading) {
@@ -256,7 +258,7 @@ struct NowCard: View {
             }
             .frame(height: 3).padding(.horizontal, 16).padding(.bottom, 7)
         }
-        .modifier(V8CardMod(radius: 24, strong: true))
+        .modifier(V8CardMod(radius: 18, strong: true))
         .padding(.horizontal, -6)
     }
 }
@@ -286,7 +288,7 @@ struct FreeRow: View {
                 Spacer()
                 Text("安排").fontWeight(.semibold).foregroundStyle(V4.brandInk)
             }
-            .font(.system(size: 13.5)).padding(.leading, 12).padding(.trailing, 13).frame(height: 38).contentShape(Rectangle())
+            .font(.system(size: 13.5)).padding(.leading, 12).padding(.trailing, 13).frame(minHeight: V4.touchTarget).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -334,45 +336,67 @@ struct BottomBar: View {
     var dayNumber: Int
     var onAI: () -> Void
     @Namespace private var sel
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        HStack {
-            HStack(spacing: 0) {
-                ForEach(AppTab.allCases, id: \.self) { t in
-                    Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = t } } label: {
-                        icon(t)
-                            .font(.system(size: 20, weight: .regular))
-                            .foregroundStyle(tab == t ? V4.ink : V4.t2)
-                            .frame(width: 62, height: 44)
-                            .background {
-                                if tab == t {
-                                    // 12-07 验收：深色下白底配亮图标看不见，深色改成淡一层的灰
-                                    Capsule().fill(scheme == .dark ? Color.white.opacity(0.16) : Color(uiColor: UIColor(v4: 0xECEAF2, alpha: 1)))
-                                        .matchedGeometryEffect(id: "sel", in: sel)
-                                }
-                            }
+        Group {
+            if #available(iOS 26, *) {
+                GlassEffectContainer(spacing: 0) {
+                    HStack {
+                        tabs.glassEffect(.regular, in: .capsule)
+                        Spacer(minLength: 12)
+                        ai.glassEffect(.regular.tint(V4.brand).interactive(), in: .circle)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(t.title)
-                    .frame(maxWidth: .infinity)
                 }
+            } else {
+                HStack {
+                    tabs.background(.regularMaterial, in: Capsule())
+                    Spacer(minLength: 12)
+                    ai.background(V4.brand.opacity(0.85), in: Circle())
+                        .background(.regularMaterial, in: Circle())
+                }
+                .modifier(ShadowMod(strong: true))
             }
-            .padding(.horizontal, 5).frame(width: 268, height: 56)
-            .background(V4.card, in: Capsule())
-            .overlay(Capsule().strokeBorder(V4.line, lineWidth: 0.8))
-            .modifier(ShadowMod(strong: true))
-            .sensoryFeedback(.selection, trigger: tab)
-            Spacer()
-            Button(action: onAI) {
-                Image(systemName: "sparkle").font(.system(size: 21, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 56, height: 56)
-                    .background(V4.brand, in: Circle())
-                    .shadow(color: Color(uiColor: UIColor(v4: 0x8C7BF3, alpha: 0.4)), radius: 12, y: 8)
-            }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("AI 与收集")
         }
         .padding(.horizontal, V4.pad)
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 0) {
+            ForEach(AppTab.allCases, id: \.self) { t in
+                Button {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.78)) { tab = t }
+                } label: {
+                    icon(t)
+                        .font(.system(size: 20))
+                        .foregroundStyle(tab == t ? V4.ink : V4.t2)
+                        .frame(width: V4.navigationItemWidth, height: V4.touchTarget)
+                        .background {
+                            if tab == t {
+                                Capsule().fill(V4.navigationSelection)
+                                    .matchedGeometryEffect(id: "sel", in: sel)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(t.title)
+                .accessibilityAddTraits(tab == t ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, V4.navigationInset)
+        .frame(height: V4.navigationHeight)
+        .sensoryFeedback(.selection, trigger: tab)
+    }
+
+    private var ai: some View {
+        Button(action: onAI) {
+            Image(systemName: "sparkle").font(.system(size: 21, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: V4.navigationHeight, height: V4.navigationHeight)
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("AI 与收集")
     }
 
     @ViewBuilder func icon(_ t: AppTab) -> some View {

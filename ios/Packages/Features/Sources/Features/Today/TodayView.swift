@@ -13,10 +13,11 @@ struct TodayView: View {
     var body: some View {
         TimelineView(.everyMinute) { _ in
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 12) {
                     topBar
                     titleRow
                     weekStrip
+                    if !store.data.direction.text.isEmpty { directionRow }
                     if store.data.isEmpty {
                         EmptyStart()
                     } else {
@@ -25,7 +26,7 @@ struct TodayView: View {
                 }
                 .padding(.horizontal, V4.pad)
                 .padding(.top, 6)
-                .padding(.bottom, 120)
+                .padding(.bottom, V4.navigationClearance)
             }
             .scrollIndicators(.hidden)
         }
@@ -45,11 +46,11 @@ struct TodayView: View {
         HStack {
             Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { router.tab = .review } } label: {
                 HStack(spacing: 6) {
-                    Glyph(emoji: "🎉", tint: .clear, size: 32)
+                    Glyph(emoji: "🎉", tint: .clear, size: V4.taskGlyph)
                     Text("\(doneCount)").font(.system(size: 18, weight: .semibold)).monospacedDigit().foregroundStyle(V4.ink)
                         .contentTransition(.numericText())
                 }
-                .padding(.leading, 8).padding(.trailing, 16).frame(height: 46)
+                .padding(.leading, 7).padding(.trailing, 12).frame(height: V4.touchTarget)
                 .background(V4.card, in: Capsule())
                 .overlay(Capsule().strokeBorder(V4.line, lineWidth: 0.8))
                 .modifier(ShadowMod(strong: false))
@@ -58,6 +59,9 @@ struct TodayView: View {
             .accessibilityIdentifier("today.done")
             .accessibilityLabel("这一天完成了 \(doneCount) 件，去复盘")
             Spacer()
+            RoundButton(symbol: "plus", label: "快速收集") {
+                router.sheet = .task(TaskItem(title: "", list: .inbox))
+            }
             Menu {
                 Button { router.sheet = .settings } label: { Label("设置", systemImage: "gearshape") }
                 if !store.data.direction.text.isEmpty {
@@ -68,7 +72,7 @@ struct TodayView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold)).foregroundStyle(V4.ink)
-                    .frame(width: 46, height: 46)
+                    .frame(width: V4.touchTarget, height: V4.touchTarget)
                     .background(V4.card, in: Circle())
                     .overlay(Circle().strokeBorder(V4.line, lineWidth: 0.8))
                     .modifier(ShadowMod(strong: false))
@@ -78,10 +82,26 @@ struct TodayView: View {
         }
     }
 
+    private var directionRow: some View {
+        Button { router.sheet = .direction } label: {
+            HStack(spacing: 8) {
+                Text(String(store.data.direction.year)).foregroundStyle(V4.brandInk)
+                Text(store.data.direction.text).foregroundStyle(V4.ink).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").foregroundStyle(V4.t2)
+            }
+            .font(V4Font.cardTitle)
+            .frame(minHeight: V4.touchTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("打开长期方向")
+    }
+
     private var titleRow: some View {
         HStack(alignment: .firstTextBaseline) {
             Text("周" + Cal.dayNames[Cal.weekday(date)])
-                .font(.system(size: 34, weight: .regular, design: .serif)).foregroundStyle(V4.ink)
+                .font(V4Font.title).foregroundStyle(V4.ink)
                 .contentTransition(.opacity)
             Spacer()
             Text("\(String(Cal.year(date)))年\(Cal.month(date))月")
@@ -105,11 +125,11 @@ struct TodayView: View {
                 } label: {
                     VStack(spacing: 4) {
                         Text(Cal.dayNames[i]).font(.system(size: 11, weight: .medium)).foregroundStyle(V4.t2)
-                        Text("\(Cal.dayNumber(d))").font(.system(size: 23, weight: .regular, design: .serif))
+                        Text("\(Cal.dayNumber(d))").font(.system(size: 18, weight: .regular, design: .serif))
                             .foregroundStyle(sel ? V4.ink : V4.weekNum)
                         Circle().fill(k == today ? V4.brand : Color.clear).frame(width: 4, height: 4)
                     }
-                    .frame(width: 50, height: 66)
+                    .frame(maxWidth: .infinity).frame(height: V4.dayCellHeight)
                     .background {
                         if sel {
                             RoundedRectangle(cornerRadius: 16, style: .continuous).fill(V4.weekSel)
@@ -124,7 +144,7 @@ struct TodayView: View {
                 .accessibilityLabel("周\(Cal.dayNames[i]) \(Cal.dayNumber(d)) 日\(k == today ? "，今天" : "")")
             }
         }
-        .padding(.horizontal, -6)
+        .padding(.horizontal, -2)
     }
 
     // MARK: 内容
@@ -140,10 +160,13 @@ struct TodayView: View {
         ]
     }
 
-    /// 随时：没排进哪一天的「下一步」，以及所有有截止日期、还没排时间的事（截止早的在前）
+    /// 只把缺少有效时段的本人事项和截止事项放进「随时」。
     private var anytime: [TaskItem] {
         store.data.tasks
-            .filter { $0.day == nil && $0.doneAt == nil && ($0.list == .next || $0.deadline != nil) }
+            .filter { t in
+                let scheduled = t.day != nil && (t.end ?? 0) > (t.start ?? Int.max)
+                return !scheduled && t.doneAt == nil && (t.list == .next || t.deadline != nil)
+            }
             .sorted { ($0.deadline ?? .distantFuture) < ($1.deadline ?? .distantFuture) }
     }
 
@@ -232,7 +255,7 @@ struct TodayView: View {
             LifeRow(time: Cal.hm(o.start), title: o.title + (o.conflictWith.map { " · 被\($0)占用" } ?? ""))
         } else if o.key == current?.key {
             NowCard(emoji: o.emoji, tint: store.palette(for: o).tintColor(), title: o.title,
-                    subtitle: "\(Cal.hm(o.start)) → \(Cal.hm(o.end)) · 还剩 \(Cal.dur(o.end - nowMin))",
+                    subtitle: currentSubtitle(o, nowMin: nowMin),
                     progress: Double(nowMin - o.start) / Double(max(1, o.minutes))) {
                 store.startFocus(o)
                 router.showFocus = true
@@ -293,6 +316,15 @@ struct TodayView: View {
         (its.map { Row.occ($0) } + fr.map { Row.free($0.0, $0.1) }).sorted { $0.start < $1.start }
     }
 
+    private func currentSubtitle(_ o: Occ, nowMin: Int) -> String {
+        if let outcome = store.goal(o.goalID)?.activeStage?.weeklyOutcome, !outcome.isEmpty { return outcome }
+        let time = "\(Cal.hm(o.start)) → \(Cal.hm(o.end))"
+        if o.kind == .task, let deadline = store.data.tasks.first(where: { $0.id == o.sourceID })?.deadline {
+            return store.deadlineText(deadline).text + " · " + time
+        }
+        return time + " · 还剩 " + Cal.dur(o.end - nowMin)
+    }
+
     /// 返回（灰色时间说明，橙色截止提醒）
     private func subtitle(_ o: Occ) -> (String, String?) {
         var s = "\(Cal.hm(o.start)) → \(Cal.hm(o.end))"
@@ -300,8 +332,10 @@ struct TodayView: View {
         else if let c = o.conflictWith { s += " · 和\(c)重叠" }
         else if o.kind == .grow, let g = store.goal(o.goalID), let st = g.activeStage, st.weeklyTarget > 0 {
             s += " · 本周 \(store.outcomeCount(goal: g))/\(st.weeklyTarget)"
-        } else if o.kind == .task, let t = store.data.tasks.first(where: { $0.id == o.sourceID }), let d = t.deadline {
-            return (s, store.deadlineText(d).text)
+        }
+        let deadline = o.kind == .task ? store.data.tasks.first(where: { $0.id == o.sourceID })?.deadline : nil
+        if let deadline {
+            return ("\(Cal.hm(o.start)) → \(Cal.hm(o.end))", store.deadlineText(deadline).text)
         }
         return (s, nil)
     }
@@ -328,13 +362,13 @@ struct TodayView: View {
         VStack(alignment: .leading, spacing: 8) {
             Button { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { showRules.toggle() } } label: {
                 HStack(spacing: 10) {
-                    Glyph(emoji: g.emoji, tint: V4.brandSoft, size: 32)
+                    Glyph(emoji: g.emoji, tint: V4.brandSoft, size: V4.taskGlyph)
                     Text("今日精进 · \(g.practiceTheme)").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(V4.ink).lineLimit(1)
                     Spacer()
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(V4.t2)
                         .rotationEffect(.degrees(showRules ? 0 : -90))
                 }
-                .padding(.horizontal, 12).frame(height: 50)
+                .padding(.horizontal, 11).frame(minHeight: V4.touchTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

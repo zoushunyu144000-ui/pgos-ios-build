@@ -54,9 +54,19 @@ enum V4 {
     static let weekSel = dyn(0xF0EFED, 0x26262C)
 
     static let pad: CGFloat = 20
-    static let cardH: CGFloat = 58
-    static let nowH: CGFloat = 74
+    static let cardH: CGFloat = 50
+    static let nowH: CGFloat = 68
+    static let taskGlyph: CGFloat = 30
+    static let currentGlyph: CGFloat = 40
     static let glyph: CGFloat = 38
+    static let touchTarget: CGFloat = 44
+    static let dayCellHeight: CGFloat = 48
+    static let periodHeight: CGFloat = 27
+    static let navigationHeight: CGFloat = 52
+    static let navigationItemWidth: CGFloat = 56
+    static let navigationInset: CGFloat = 6
+    static let navigationClearance: CGFloat = 88
+    static let navigationSelection = dyn(0xECEAF2, 0x393941)
 }
 
 struct ShadowMod: ViewModifier {

@@ -122,6 +122,10 @@ struct TaskEditor: View {
                                 Text("空闲：周\(Cal.dayNames[Cal.weekday(d)]) \(Cal.md(d)) \(Cal.hm(s.start))–\(Cal.hm(s.end))").font(V4Font.body)
                                 Text("按你的日程空档算出来的，确认才会排上。").font(V4Font.meta).foregroundStyle(V4.t2)
                                 Button("就排这里") {
+                                    guard store.canSchedule(s, before: hasDeadline ? deadline : nil) else {
+                                        suggestion = nil
+                                        return
+                                    }
                                     day = d; start = s.start; end = s.end
                                     withAnimation { scheduled = true }
                                     suggestion = nil
@@ -149,6 +153,9 @@ struct TaskEditor: View {
                 }
             }
         }
+        .onChange(of: hasDeadline) { suggestion = nil }
+        .onChange(of: deadline) { suggestion = nil }
+        .onChange(of: t.estimate) { suggestion = nil }
     }
 
     private func save() {

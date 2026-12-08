@@ -71,7 +71,7 @@ jobs:
               -scheme PersonalGrowthOS \
               -destination "id=$SIM_ID" \
               -derivedDataPath build/dd \
-              -only-testing:PersonalGrowthOSTests \
+              -only-testing:PersonalGrowthOSTests -only-testing:PersonalGrowthOSUITests/TakeoverFlows \
               -resultBundlePath build/Tests.xcresult \
               >> build/xcodebuild.log 2>&1
             code=$?

@@ -160,9 +160,11 @@ enum Schedule {
 
     /// 空闲：清醒时间里没有任何安排（生活必需也不算空闲）
     static func gaps(_ items: [Occ], awake: (Int, Int), min: Int = 15) -> [(Int, Int)] {
+        guard awake.0 < awake.1 else { return [] }
         var c = awake.0
         var g: [(Int, Int)] = []
         for x in items.sorted(by: { $0.start < $1.start }) {
+            if x.start >= awake.1 { break }
             if x.start - c >= min { g.append((c, x.start)) }
             c = max(c, x.end)
         }

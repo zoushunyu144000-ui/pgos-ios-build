@@ -182,6 +182,37 @@ struct StoreTests {
         }
     }
 
+    @Test func 当天截止和已过截止限制排期钟点() throws {
+        let s = AppStore(ephemeral: true, fixedNow: now)
+        let deadline = try #require(Cal.cal.date(bySettingHour: 8, minute: 0, second: 0, of: now))
+        let day = Cal.key(now)
+        s.saveAppointment(Appointment(title: "回归-截止后的安排", day: day, start: 10 * 60, end: 11 * 60))
+
+        #expect(s.firstFreeSlot(minutes: 60, before: deadline) == nil)
+        let short = try #require(s.firstFreeSlot(minutes: 30, before: deadline))
+        #expect(short.day == day && short.end <= 8 * 60)
+        #expect(s.planSteps(minutes: 120, before: deadline).short == 120)
+        #expect(s.planSteps(minutes: 120, before: now).slots.isEmpty)
+        #expect(!s.canSchedule((day, 8 * 60, 8 * 60 + 15), before: deadline))
+    }
+
+    @Test func 部分排期保留截止与剩余工时并可撤销() throws {
+        let s = AppStore(ephemeral: true, fixedNow: now)
+        let day = Cal.key(now)
+        let deadline = try #require(Cal.cal.date(bySettingHour: 8, minute: 0, second: 0, of: now))
+        let slot = (day: day, start: 7 * 60 + 30, end: 8 * 60)
+        #expect(s.savePlan(title: "回归-部分排期", slots: [slot], deadline: deadline, estimate: 120))
+        #expect(s.data.tasks.count == 2)
+        let remaining = try #require(s.data.tasks.first { $0.list == .inbox })
+        #expect(remaining.estimate == 90)
+        #expect(remaining.deadline == deadline)
+        #expect(s.deadlineTasks.count == 2)
+        #expect(s.day(now).items.filter { $0.kind == .task }.count == 1)
+        #expect(!s.savePlan(title: "回归-已占用", slots: [slot], deadline: deadline, estimate: 30))
+        s.undo(try #require(s.data.changes.first?.id))
+        #expect(s.data.tasks.isEmpty)
+    }
+
     @Test func 大事拆段排期_每段在空闲里_不过截止_留缓冲() throws {
         let s = sample()
         let dl = try #require(Cal.cal.date(byAdding: .day, value: 6, to: now))

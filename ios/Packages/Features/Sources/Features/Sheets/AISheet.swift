@@ -39,7 +39,7 @@ struct AISheet: View {
 
                     if let p = plan {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("拆成 \(p.slots.count) 段，倒着排在截止前").font(V4Font.cap).foregroundStyle(V4.t2)
+                            Text(p.slots.isEmpty ? "截止前没有合适空档" : hasDeadline ? "截止前可安排 \(p.slots.count) 段" : "可安排 \(p.slots.count) 段").font(V4Font.cap).foregroundStyle(V4.t2)
                             ForEach(Array(p.slots.enumerated()), id: \.offset) { i, s in
                                 let d = Cal.date(s.day)
                                 HStack {
@@ -50,10 +50,10 @@ struct AISheet: View {
                                 }
                             }
                             if p.short > 0 {
-                                Text("还有 \(Cal.dur(p.short)) 截止前没有空闲放下。可以放宽截止、减少内容，或在计划页腾出时间。")
+                                Text("还有 \(Cal.dur(p.short)) 未排。确认后，剩余工作会保留在收集箱。")
                                     .font(V4Font.meta).foregroundStyle(V4.warn)
                             } else if hasDeadline {
-                                Text("截止前留了缓冲，每段都在空闲里，其他安排都不动。").font(V4Font.meta).foregroundStyle(V4.t2)
+                                Text("每段都在截止前的空闲里，原有安排不变。").font(V4Font.meta).foregroundStyle(V4.t2)
                             }
                             HStack(spacing: 10) {
                                 if !p.slots.isEmpty { PillButton(title: "确认排上") { addPlan(p) } }
@@ -128,6 +128,10 @@ struct AISheet: View {
                 .padding(V4.pad)
             }
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: title) { clearProposal() }
+            .onChange(of: estimate) { clearProposal() }
+            .onChange(of: hasDeadline) { clearProposal() }
+            .onChange(of: deadline) { clearProposal() }
             .confirmationDialog("这一条之后又改过，撤销会把它改回修改前的样子。", isPresented: Binding(get: { askUndo != nil }, set: { if !$0 { askUndo = nil } }), titleVisibility: .visible) {
                 Button("仍然撤销", role: .destructive) {
                     if let c = askUndo { store.undo(c.id); router.say("已撤销「\(c.title)」", store: store, undoable: false) }
@@ -139,8 +143,11 @@ struct AISheet: View {
     private func addPlan(_ p: (slots: [(day: String, start: Int, end: Int)], short: Int)) {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !p.slots.isEmpty else { return }
-        store.savePlan(title: name, slots: p.slots, deadline: hasDeadline ? deadline : nil, estimate: estimate)
-        router.say("已拆成 \(p.slots.count) 段排上", store: store)
+        guard store.savePlan(title: name, slots: p.slots, deadline: hasDeadline ? deadline : nil, estimate: estimate) else {
+            expiredProposal()
+            return
+        }
+        router.say(p.short > 0 ? "已排上 \(p.slots.count) 段，剩余放进收集箱" : "已排上 \(p.slots.count) 段", store: store)
         title = ""
         plan = nil
     }
@@ -151,11 +158,25 @@ struct AISheet: View {
         var t = TaskItem(title: name, list: s == nil ? .inbox : .next)
         t.deadline = hasDeadline ? deadline : nil
         t.estimate = estimate
-        if let s { t.day = s.day; t.start = s.start; t.end = s.end }
+        if let s {
+            guard store.canSchedule(s, before: t.deadline) else { expiredProposal(); return }
+            t.day = s.day; t.start = s.start; t.end = s.end
+        }
         store.saveTask(t, title: s == nil ? "收集：\(name)" : "排期：\(name)")
-        router.say(s == nil ? "已放进收集箱" : "已排上 \(Cal.md(Cal.date(s!.day))) \(Cal.hm(s!.start))", store: store)
+        let message = s.map { "已排上 \(Cal.md(Cal.date($0.day))) \(Cal.hm($0.start))" } ?? "已放进收集箱"
+        router.say(message, store: store)
         title = ""
+        clearProposal()
+    }
+
+    private func clearProposal() {
         slot = nil
+        plan = nil
         noSlot = false
+    }
+
+    private func expiredProposal() {
+        clearProposal()
+        router.say("空档已经变化，请重新找时间", store: store, undoable: false)
     }
 }

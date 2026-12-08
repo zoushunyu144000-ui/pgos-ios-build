@@ -16,90 +16,113 @@ extension AppStore {
         return s.weeklyTarget > 0
     }
 
-    /// 在截止前找第一段放得下的空闲（规则计算，不是 AI；要用户确认才写入）
+    private func schedulingGaps(on date: Date, before deadline: Date?, fromNow: Bool) -> [(Int, Int)] {
+        let calendar = Cal.cal
+        let today = calendar.startOfDay(for: now)
+        let deadlineDay = deadline.map { calendar.startOfDay(for: $0) }
+        if let deadlineDay, date > deadlineDay { return [] }
+        let start = fromNow && date == today ? ((Cal.minute(now) + 14) / 15) * 15 : awake.0
+        let end = date == deadlineDay ? deadline.map(Cal.minute) ?? awake.1 : awake.1
+        return Schedule.gaps(day(date).items, awake: (max(awake.0, start), min(awake.1, end)), min: 1)
+    }
+
     func firstFreeSlot(minutes: Int, before deadline: Date?, fromNow: Bool = true) -> (day: String, start: Int, end: Int)? {
+        guard minutes > 0, deadline.map({ $0 > now || !fromNow }) ?? true else { return nil }
         let today = Cal.cal.startOfDay(for: now)
-        for i in 0..<21 {
-            let d = Cal.add(today, days: i)
-            if let dl = deadline, d > dl { break }
-            let items = day(d).items
-            for g in Schedule.gaps(items, awake: awake, min: minutes) {
-                var s = g.0
-                if i == 0 && fromNow {
-                    let n = Cal.minute(now)
-                    let r = ((n + 14) / 15) * 15
-                    if g.1 <= r { continue }
-                    s = max(s, r)
-                }
-                if g.1 - s >= minutes { return (Cal.key(d), s, s + minutes) }
+        for offset in 0..<21 {
+            let date = Cal.add(today, days: offset)
+            if let deadline, date > deadline { break }
+            if let gap = schedulingGaps(on: date, before: deadline, fromNow: fromNow).first(where: { $0.1 - $0.0 >= minutes }) {
+                return (Cal.key(date), gap.0, gap.0 + minutes)
             }
         }
         return nil
     }
 
-    /// 把一件大事拆成几段，倒着排进截止前的空闲：
-    /// 每段最长 `chunk` 分钟；优先每天只放一段（不挤成一整块）；截止前留一天缓冲（天数够才留）；
-    /// 放不下的分钟数放在 short 里，由用户决定取舍。规则计算，不写入，确认后才写。
+    /// 有截止时从最晚的合适空档倒推；优先每天一段。空档不足时保留未排分钟。
     func planSteps(minutes: Int, before deadline: Date?, chunk: Int = 90) -> (slots: [(day: String, start: Int, end: Int)], short: Int) {
-        guard minutes > 0 else { return ([], 0) }
-        let n = max(1, Int((Double(minutes) / Double(chunk)).rounded(.up)))
-        let size = max(15, Int((Double(minutes) / Double(n) / 5).rounded(.up)) * 5)
-        var parts: [Int] = []
-        var left = minutes
-        while left > 0 { let p = min(size, left); parts.append(p); left -= p }
-
+        guard minutes > 0, chunk > 0 else { return ([], max(0, minutes)) }
+        guard deadline.map({ $0 > now }) ?? true else { return ([], minutes) }
         let today = Cal.cal.startOfDay(for: now)
-        var limit = 20
-        if let dl = deadline {
-            let dd = Cal.cal.dateComponents([.day], from: today, to: Cal.cal.startOfDay(for: dl)).day ?? 0
-            limit = min(20, dd >= 2 ? dd - 1 : max(0, dd))
-        }
+        let limit = min(20, deadline.map {
+            Cal.cal.dateComponents([.day], from: today, to: Cal.cal.startOfDay(for: $0)).day ?? 0
+        } ?? 20)
+        let bufferedLimit = limit >= 2 && deadline != nil ? limit - 1 : limit
+        let offsets = deadline == nil ? Array(0...limit) : Array((0...limit).reversed())
+        let preferred = offsets.filter { $0 <= bufferedLimit }
+        let reserve = offsets.filter { $0 > bufferedLimit }
+        let count = Int((Double(minutes) / Double(chunk)).rounded(.up))
+        let size = min(chunk, max(1, Int((Double(minutes) / Double(count) / 5).rounded(.up)) * 5))
+        var remaining = minutes
         var placed: [(day: String, start: Int, end: Int)] = []
 
-        func gapsOn(_ i: Int, need: Int) -> [(Int, Int)] {
-            let d = Cal.add(today, days: i)
-            let k = Cal.key(d)
-            let cuts = placed.filter { $0.day == k }.map { ($0.start, $0.end) }
-            var out: [(Int, Int)] = []
-            for g in Schedule.gaps(day(d).items, awake: awake, min: need) {
-                for s in Schedule.subtract(g.0, g.1, cuts) {
-                    var a = s.0
-                    if i == 0 { a = max(a, ((Cal.minute(now) + 14) / 15) * 15) }
-                    if s.1 - a >= need { out.append((a, s.1)) }
+        func place(on offsets: [Int], multiple: Bool) {
+            for offset in offsets where remaining > 0 {
+                let date = Cal.add(today, days: offset)
+                let key = Cal.key(date)
+                let cuts = placed.filter { $0.day == key }.map { ($0.start, $0.end) }
+                let gaps = schedulingGaps(on: date, before: deadline, fromNow: true)
+                    .flatMap { Schedule.subtract($0.0, $0.1, cuts) }
+                let ordered = deadline == nil ? gaps : Array(gaps.reversed())
+                for gap in ordered where remaining > 0 {
+                    var low = gap.0
+                    var high = gap.1
+                    while remaining > 0 && high - low >= min(size, remaining) {
+                        let need = min(size, remaining)
+                        let start = deadline == nil ? low : high - need
+                        placed.append((key, start, start + need))
+                        remaining -= need
+                        if deadline == nil { low += need } else { high -= need }
+                        if !multiple { break }
+                    }
+                    if !multiple && placed.contains(where: { $0.day == key }) { break }
                 }
             }
-            return out
         }
 
-        var remaining = parts
-        for pass in 0..<2 {
-            guard limit >= 0 else { break }
-            for i in 0...limit where !remaining.isEmpty {
-                let k = Cal.key(Cal.add(today, days: i))
-                if pass == 0 && placed.contains(where: { $0.day == k }) { continue }
-                while let need = remaining.first, let g = gapsOn(i, need: need).first {
-                    placed.append((k, g.0, g.0 + need))
-                    remaining.removeFirst()
-                    if pass == 0 { break }
-                }
-            }
-        }
+        place(on: preferred, multiple: false)
+        place(on: preferred, multiple: true)
+        place(on: reserve, multiple: true)
         placed.sort { $0.day != $1.day ? $0.day < $1.day : $0.start < $1.start }
-        return (placed, remaining.reduce(0, +))
+        return (placed, remaining)
     }
 
-    /// 确认后一次写入所有分段（一条变更记录，可整体撤销）
-    func savePlan(title: String, slots: [(day: String, start: Int, end: Int)], deadline: Date?, estimate: Int) {
+    func canSchedule(_ slot: (day: String, start: Int, end: Int), before deadline: Date?) -> Bool {
+        let date = Cal.date(slot.day)
+        return slot.day == Cal.key(date) && date >= Cal.cal.startOfDay(for: now) && slot.end > slot.start
+            && (deadline.map { $0 > now } ?? true)
+            && schedulingGaps(on: date, before: deadline, fromNow: true).contains { $0.0 <= slot.start && slot.end <= $0.1 }
+    }
+
+    /// 一次写入确认过的时段和未排余量，整笔可撤销。
+    @discardableResult
+    func savePlan(title: String, slots: [(day: String, start: Int, end: Int)], deadline: Date?, estimate: Int) -> Bool {
+        guard !slots.isEmpty, slots.allSatisfy({ canSchedule($0, before: deadline) }) else { return false }
+        let ordered = slots.sorted { $0.day != $1.day ? $0.day < $1.day : $0.start < $1.start }
+        guard zip(ordered, ordered.dropFirst()).allSatisfy({ pair in
+            pair.0.day != pair.1.day || pair.0.end <= pair.1.start
+        }) else { return false }
+        let remaining = estimate - ordered.reduce(0) { $0 + $1.end - $1.start }
+        guard remaining >= 0 else { return false }
+        let total = ordered.count + (remaining > 0 ? 1 : 0)
         var items: [Entity] = []
-        for (i, s) in slots.enumerated() {
-            var t = TaskItem(title: slots.count > 1 ? "\(title)（\(i + 1)/\(slots.count)）" : title, list: .next)
-            t.deadline = deadline
-            t.estimate = s.end - s.start
-            t.day = s.day; t.start = s.start; t.end = s.end
-            if slots.count > 1 { t.partOf = title; t.partNo = i + 1; t.partCount = slots.count }
-            items.append(.task(t))
+        for (i, slot) in ordered.enumerated() {
+            var task = TaskItem(title: total > 1 ? "\(title)（\(i + 1)/\(total)）" : title, list: .next)
+            task.deadline = deadline
+            task.estimate = slot.end - slot.start
+            task.day = slot.day; task.start = slot.start; task.end = slot.end
+            if total > 1 { task.partOf = title; task.partNo = i + 1; task.partCount = total }
+            items.append(.task(task))
         }
-        _ = commit("排期：\(title)（\(slots.count) 段）", upserts: items)
+        if remaining > 0 {
+            var task = TaskItem(title: "\(title)（待排剩余）", list: .inbox)
+            task.deadline = deadline
+            task.estimate = remaining
+            task.partOf = title; task.partNo = total; task.partCount = total
+            items.append(.task(task))
+        }
+        _ = commit("排期：\(title)（\(ordered.count) 段）", upserts: items)
+        return true
     }
 
     var deadlineTasks: [TaskItem] {

@@ -1,0 +1,47 @@
+import XCTest
+
+final class TakeoverFlows: XCTestCase {
+    private func launch(tab: String = "today") -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-pg.sample", "-pg.now", "2026-12-09T07:12", "-pg.tab", tab]
+        app.launch()
+        return app
+    }
+
+    func testCaptureDeadlineShowsInTodayAndLists() {
+        let app = launch()
+        let name = "回归-准备资料"
+        let capture = app.buttons["快速收集"]
+        XCTAssertTrue(capture.waitForExistence(timeout: 10))
+        capture.tap()
+
+        let title = app.textFields["要做什么"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText("T1208 due")
+        let deadline = app.switches["有截止日期"]
+        if !deadline.isHittable { app.swipeUp() }
+        XCTAssertTrue(deadline.exists)
+        deadline.tap()
+        app.buttons["保存"].tap()
+
+        let task = app.staticTexts["T1208 due"].firstMatch
+        XCTAssertTrue(task.waitForExistence(timeout: 8), name)
+        app.buttons["清单"].tap()
+        XCTAssertTrue(app.staticTexts["有截止的"].waitForExistence(timeout: 8))
+        XCTAssertTrue(task.exists)
+    }
+
+    func testViewedWeekOpensSelectedDayList() {
+        let app = launch(tab: "plan")
+        let next = app.buttons["下一周"]
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        next.tap()
+        app.buttons["放大周一"].tap()
+        let list = app.buttons["列表"]
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        list.tap()
+        XCTAssertTrue(app.buttons["时间轴"].exists)
+        XCTAssertTrue(app.staticTexts["上班"].exists)
+    }
+}
