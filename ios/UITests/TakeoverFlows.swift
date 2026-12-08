@@ -22,7 +22,8 @@ final class TakeoverFlows: XCTestCase {
         let deadline = app.switches["有截止日期"]
         if !deadline.isHittable { app.swipeUp() }
         XCTAssertTrue(deadline.exists)
-        deadline.tap()
+        deadline.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertEqual(deadline.value as? String, "1", "截止开关没打开")
         app.buttons["保存"].tap()
 
         let card = app.descendants(matching: .any)
