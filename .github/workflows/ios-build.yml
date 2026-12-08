@@ -54,6 +54,7 @@ jobs:
         run: bash scripts/ci/pick-sim.sh
 
       - name: 编译并运行单元测试
+        id: simulator_tests
         run: |
           mkdir -p build
           set +e
@@ -66,6 +67,7 @@ jobs:
             > build/xcodebuild.log 2>&1
           code=$?
           if [ $code -eq 0 ]; then
+            echo "built=true" >> "$GITHUB_OUTPUT"
             xcodebuild test-without-building \
               -project ios/PersonalGrowthOS.xcodeproj \
               -scheme PersonalGrowthOS \
@@ -87,13 +89,14 @@ jobs:
           grep -E "error:" build/xcodebuild.log | head -40 || true
 
       - name: 模拟器截图
-        if: success() && (github.event_name == 'push' || inputs.screenshots)
+        id: simulator_screenshots
+        if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' && (github.event_name == 'push' || inputs.screenshots) }}
         run: |
           APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
           bash scripts/ci/screenshots.sh "$APP" build/screenshots
 
       - name: 全部页面演示录屏
-        if: success() && inputs.recordings
+        if: ${{ !cancelled() && steps.simulator_screenshots.outcome == 'success' && inputs.recordings }}
         run: |
           APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
           xcrun simctl install "$SIM_ID" "$APP"
@@ -127,6 +130,7 @@ jobs:
             build/screenshots
             build/recordings
             build/xcodebuild.log
+            build/Tests.xcresult
             build/perf.log
             build/perf-metrics.json
             build/rec-*.log

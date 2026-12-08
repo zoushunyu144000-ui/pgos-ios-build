@@ -25,7 +25,7 @@ final class AppStore {
         self.fixedNow = fixedNow
         if sample {
             data = SampleData.make(now: fixedNow ?? Date())
-        } else if let d = try? Data(contentsOf: Self.fileURL) {
+        } else if !ephemeral, let d = try? Data(contentsOf: Self.fileURL) {
             if let x = try? JSONDecoder().decode(AppData.self, from: d) {
                 data = x
             } else {

@@ -216,6 +216,9 @@ struct TodayView: View {
                              accent: t.deadline.map { store.deadlineText($0).text }) { check(o) }
                         .contentShape(Rectangle())
                         .onTapGesture { router.sheet = .task(t) }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel(t.title)
+                        .accessibilityIdentifier("today.unscheduledTask")
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
             }

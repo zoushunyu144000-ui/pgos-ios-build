@@ -10,7 +10,7 @@ final class TakeoverFlows: XCTestCase {
 
     func testCaptureDeadlineShowsInTodayAndLists() {
         let app = launch()
-        let name = "回归-准备资料"
+        let name = "T1208 due"
         let capture = app.buttons["快速收集"]
         XCTAssertTrue(capture.waitForExistence(timeout: 10))
         capture.tap()
@@ -18,18 +18,20 @@ final class TakeoverFlows: XCTestCase {
         let title = app.textFields["要做什么"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         title.tap()
-        title.typeText("T1208 due")
+        title.typeText(name)
         let deadline = app.switches["有截止日期"]
         if !deadline.isHittable { app.swipeUp() }
         XCTAssertTrue(deadline.exists)
         deadline.tap()
         app.buttons["保存"].tap()
 
-        let task = app.staticTexts["T1208 due"].firstMatch
-        XCTAssertTrue(task.waitForExistence(timeout: 8), name)
+        let card = app.descendants(matching: .any)
+            .matching(identifier: "today.unscheduledTask")
+            .matching(NSPredicate(format: "label == %@", name)).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
         app.buttons["清单"].tap()
         XCTAssertTrue(app.staticTexts["有截止的"].waitForExistence(timeout: 8))
-        XCTAssertTrue(task.exists)
+        XCTAssertTrue(app.staticTexts[name].firstMatch.exists)
     }
 
     func testViewedWeekOpensSelectedDayList() {
