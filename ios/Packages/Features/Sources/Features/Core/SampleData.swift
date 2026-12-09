@@ -60,7 +60,7 @@ enum SampleData {
             TaskItem(title: "取快递", emoji: "📦", list: .next, estimate: 5),
             TaskItem(title: "周末去看展", emoji: "🖼️", list: .inbox),
             TaskItem(title: "房东：维修时间", emoji: "🔧", list: .waiting),
-            TaskItem(title: "学摄影", emoji: "📷", list: .someday),
+            TaskItem(title: "学摄影", emoji: "📷", list: .inbox),
         ]
         return d
     }

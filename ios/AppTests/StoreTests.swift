@@ -467,10 +467,10 @@ struct StoreTests {
         let listID = try #require(s.personalLists.first?.id)
         var task = TaskItem(title: "读《原则》", list: .someday, estimate: 30, personalListID: listID)
         s.saveTask(task)
-        #expect(s.scheduleTask(task, day: Cal.key(now), start: 21 * 60, minutes: 30))
+        #expect(s.scheduleTask(task, day: Cal.key(now), start: 20 * 60 + 30, minutes: 30))
         let scheduled = try #require(s.data.tasks.first { $0.id == task.id })
         #expect(scheduled.personalListID == listID)
-        #expect(scheduled.day == Cal.key(now) && scheduled.start == 21 * 60)
+        #expect(scheduled.day == Cal.key(now) && scheduled.start == 20 * 60 + 30)
         #expect(s.data.tasks.filter { $0.id == task.id }.count == 1)
         s.undo(try #require(s.data.changes.first?.id))
         let restored = try #require(s.data.tasks.first { $0.id == task.id })
@@ -480,9 +480,9 @@ struct StoreTests {
     @Test func 空档插入不会挤占已有安排或超过可用时长() throws {
         let s = sample()
         let task = TaskItem(title: "看书", list: .next)
-        // 当天 19:00 起已有牙医复查；18:30 只剩 30 分钟。
-        #expect(!s.scheduleTask(task, day: Cal.key(now), start: 18 * 60 + 30, minutes: 45))
+        // 当天 19:00 起已有牙医复查；20:30 到 21:00 的待办前只剩 30 分钟。
+        #expect(!s.scheduleTask(task, day: Cal.key(now), start: 20 * 60 + 30, minutes: 45))
         #expect(!s.scheduleTask(task, day: Cal.key(now), start: 19 * 60, minutes: 15))
-        #expect(s.scheduleTask(task, day: Cal.key(now), start: 18 * 60 + 30, minutes: 30))
+        #expect(s.scheduleTask(task, day: Cal.key(now), start: 20 * 60 + 30, minutes: 30))
     }
 }

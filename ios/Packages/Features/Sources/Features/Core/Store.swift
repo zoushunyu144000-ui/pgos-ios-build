@@ -57,6 +57,7 @@ final class AppStore {
             data.updatedAt = now
             data.revision = (data.revision ?? 0) + 1
             data.deletions = data.deletions ?? []
+            data.personalLists = data.personalLists ?? []
             let enc = JSONEncoder()
             enc.outputFormatting = [.sortedKeys]
             let bytes = try enc.encode(data)
