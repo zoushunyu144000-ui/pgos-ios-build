@@ -25,6 +25,6 @@ struct Collapsible<Content: View>: View {
 }
 
 private struct CollapsibleHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
+    static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
