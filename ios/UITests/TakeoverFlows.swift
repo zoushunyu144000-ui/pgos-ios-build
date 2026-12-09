@@ -50,7 +50,12 @@ final class TakeoverFlows: XCTestCase {
         win.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.45)).tap()
 
         let title = app.textFields["quickadd.title"]
-        XCTAssertTrue(title.waitForExistence(timeout: 5), "点空白后没有弹出新增面板 " + app.debugDescription)
+        // 面板打开后，「做什么」在清单挑选区下面，列表懒加载，要往上翻才出现
+        let sheetUp = app.buttons["保存"].waitForExistence(timeout: 5)
+        var tries = 0
+        while sheetUp && !title.exists && tries < 6 { app.swipeUp(); tries += 1 }
+        let ids = app.descendants(matching: .any).allElementsBoundByIndex.prefix(40).map { $0.identifier + "/" + $0.label }.joined(separator: " | ")
+        XCTAssertTrue(title.waitForExistence(timeout: 3), "点空白后没有弹出新增面板 保存按钮=\(sheetUp) " + ids)
         title.typeText("T1209 空白新增")
         let hour = app.buttons["quickadd.dur.60"]
         XCTAssertTrue(hour.exists)
