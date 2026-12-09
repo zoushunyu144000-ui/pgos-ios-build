@@ -54,7 +54,7 @@ final class TakeoverFlows: XCTestCase {
         // 竖向翻到傍晚（周末晚上是空的），再点最右一列
         for _ in 0..<2 { win.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.7)).press(forDuration: 0.05, thenDragTo: win.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.15))) }
         Self.dump(app, "1-before-tap")
-        win.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.125)).tap()
+        win.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.33)).tap()
         Self.dump(app, "2-after-tap")
 
         let title = app.textFields["quickadd.title"]
