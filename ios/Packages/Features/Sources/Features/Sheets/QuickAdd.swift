@@ -74,11 +74,9 @@ struct QuickAddSheet: View {
     private var date: Date { Cal.date(slot.day) }
     private var end: Int { min(24 * 60, start + minutes) }
     private var clashes: [Occ] { SlotMath.overlaps(store.day(date).items, start: start, end: end) }
-    private var hardClashes: [Occ] { clashes.filter { $0.kind == .fixed || $0.kind == .appt } }
     /// 这个空档能用多久：从开始点到后面第一个已有安排；后面没安排就到睡前
     private var freeMinutes: Int {
-        let next = store.day(date).items.filter { $0.start >= start }.map(\.start).min() ?? store.data.awakeEnd
-        return max(0, next - start)
+        store.freeMinutes(day: slot.day, start: start, excluding: picked?.id)
     }
     /// 清单里还没排、没做完、自己能做的条目，合适的排前面
     private var candidates: [TaskItem] {
@@ -103,10 +101,15 @@ struct QuickAddSheet: View {
             + store.personalLists.map { ($0.id.uuidString, $0.name) }
     }
     private var hasPickable: Bool { !store.data.tasks.filter { $0.doneAt == nil && $0.day == nil }.isEmpty }
-    private var canSave: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty && end > start }
+    private var canSave: Bool {
+        !title.trimmingCharacters(in: .whitespaces).isEmpty
+            && end > start
+            && minutes <= freeMinutes
+            && clashes.filter { $0.sourceID != picked?.id }.isEmpty
+    }
 
     var body: some View {
-        SheetFrame(title: "\(Cal.md(date)) 周\(Cal.dayNames[Cal.weekday(date)])", trailing: (hardClashes.isEmpty ? "保存" : "仍然保存", save, canSave)) {
+        SheetFrame(title: "\(Cal.md(date)) 周\(Cal.dayNames[Cal.weekday(date)])", trailing: ("保存", save, canSave)) {
             Form {
                 if hasPickable {
                     Section {
@@ -191,6 +194,19 @@ struct QuickAddSheet: View {
                         Text(Cal.hm(end)).monospacedDigit().foregroundStyle(V4.t2)
                     }
                 }.v4Row()
+                Section {
+                    Button {
+                        saveRest()
+                    } label: {
+                        Label("把这段留作休息", systemImage: "cup.and.saucer")
+                            .frame(minHeight: V4.touchTarget)
+                    }
+                    .disabled(minutes > freeMinutes || !clashes.isEmpty)
+                    Button("保持空闲") { dismiss() }
+                        .frame(minHeight: V4.touchTarget)
+                } footer: {
+                    Text("保持空闲不会写入任何数据；休息会作为这一天的一次安排，可撤销。")
+                }.v4Row()
                 if !clashes.isEmpty {
                     Section {
                         ForEach(clashes) { o in
@@ -201,9 +217,14 @@ struct QuickAddSheet: View {
                             }
                         }
                     } footer: {
-                        Text(hardClashes.isEmpty ? "只和生活或目标时间重叠，会占掉重叠的那一段。" : "不会覆盖原来的安排，两个都保留，重叠处在计划页标出来。")
+                        Text("这段时间已有安排，请缩短时长或换一个起点；原安排不会被覆盖。")
                     }.v4Row()
                     .accessibilityIdentifier("quickadd.conflict")
+                } else if minutes > freeMinutes {
+                    Section {
+                        Text("需要 \(Cal.dur(minutes))，这段空闲只有 \(Cal.dur(freeMinutes))。请缩短时长或换一个起点。")
+                            .font(V4Font.meta).foregroundStyle(V4.warn)
+                    }.v4Row()
                 }
             }
         }
@@ -221,21 +242,25 @@ struct QuickAddSheet: View {
     private func save() {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, end > start else { return }
-        if var p = picked, p.title == name {
+        if let p = picked, p.title == name {
             // 把清单里原来的条目排进来，不新建一条
-            p.day = slot.day; p.start = start; p.end = end
-            if p.personalListID == nil && (p.list == .inbox || p.list == .someday) { p.list = .next }
-            store.saveTask(p, title: "排进：\(name)")
+            guard store.scheduleTask(p, day: slot.day, start: start, minutes: end - start) else { return }
         } else if asTask {
             var t = TaskItem(title: name)
             t.list = .next
-            t.day = slot.day; t.start = start; t.end = end
             t.estimate = end - start
-            store.saveTask(t, title: "新事项：\(name)")
+            guard store.scheduleTask(t, day: slot.day, start: start, minutes: end - start) else { return }
         } else {
-            store.saveAppointment(Appointment(title: name, day: slot.day, start: start, end: end))
+            guard store.scheduleAppointment(Appointment(title: name, day: slot.day, start: start, end: end)) else { return }
         }
-        router.say(clashes.isEmpty ? "已加到 \(Cal.md(date)) \(Cal.hm(start))" : "已加上，\(clashes.count) 处重叠，在计划页看", store: store)
+        router.say("已加到 \(Cal.md(date)) \(Cal.hm(start))，可撤销", store: store)
+        dismiss()
+    }
+
+    private func saveRest() {
+        let rest = Appointment(title: "休息", emoji: "☕️", day: slot.day, start: start, end: end)
+        guard store.scheduleAppointment(rest) else { return }
+        router.say("已留出 \(Cal.hm(start))–\(Cal.hm(end)) 休息，可撤销", store: store)
         dismiss()
     }
 }

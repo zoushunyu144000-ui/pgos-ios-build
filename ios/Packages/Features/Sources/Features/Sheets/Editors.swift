@@ -142,6 +142,9 @@ struct TaskEditor: View {
                 if !isNew {
                     Section {
                         if t.doneAt != nil {
+                            Button(store.completion("t:" + t.id.uuidString)?.minutes == nil ? "补充完成记录" : "编辑完成记录") {
+                                router.sheet = .finish(store.occ(for: t))
+                            }
                             Button("标记为没做完") {
                                 store.uncomplete("t:" + t.id.uuidString)
                                 router.say("已取消完成", store: store)

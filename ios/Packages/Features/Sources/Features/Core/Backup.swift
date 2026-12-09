@@ -13,7 +13,7 @@ extension AppStore {
     }
 
     func autoBackup(_ bytes: Data) {
-        guard !ephemeral else { return }
+        guard !ephemeral, backupsEnabled else { return }
         let url = Self.backupDir.appendingPathComponent("精进备份-\(Cal.key(Date())).json")
         try? bytes.write(to: url, options: .atomic)
         let files = backups()
@@ -35,7 +35,8 @@ extension AppStore {
     func peekBackup(_ url: URL) throws -> AppData {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        return try JSONDecoder().decode(AppData.self, from: Data(contentsOf: url))
+        let decoded = try JSONDecoder().decode(AppData.self, from: Data(contentsOf: url))
+        return DataMigrator.migrate(decoded).data
     }
 
     static func summary(_ d: AppData) -> String {

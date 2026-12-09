@@ -70,7 +70,18 @@ struct PlanView: View {
 
             WeekBoard(week: week.map { ($0.date, $0.items) }, onDay: { d in withAnimation(.easeInOut(duration: 0.25)) { zoomDay = d } },
                       onOcc: { router.sheet = .occ($0) },
-                      onSlot: { router.sheet = .quickAdd($0) })
+                      onSlot: { router.sheet = .quickAdd($0) },
+                      onMove: { occurrence, day, start, end in
+                          guard let conflicts = store.reschedule(occurrence, day: Cal.key(day), start: start, end: end) else {
+                              router.say("固定安排请到正常周里修改", store: store, undoable: false)
+                              return
+                          }
+                          if let conflict = conflicts.first {
+                              router.say("已改到 \(Cal.md(day)) \(Cal.hm(start))–\(Cal.hm(end))，和「\(conflict.title)」重叠", store: store)
+                          } else {
+                              router.say("已改到 \(Cal.md(day)) \(Cal.hm(start))–\(Cal.hm(end))", store: store)
+                          }
+                      })
 
             Legend()
         }
@@ -104,11 +115,21 @@ struct WeekBoard: View {
     var onDay: (Date) -> Void
     var onOcc: (Occ) -> Void
     var onSlot: (QuickSlot) -> Void
+    var onMove: (Occ, Date, Int, Int) -> Void
     @Environment(AppStore.self) private var store
     @State private var sel: (col: Int, a: Int, b: Int)?
+    @State private var drag: BlockDrag?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let colMin: CGFloat = 74
     private let hourH: CGFloat = 48
     private let gutter: CGFloat = 26
+
+    private struct BlockDrag: Equatable {
+        var id: String
+        var dx: CGFloat
+        var dy: CGFloat
+        var resize: Bool
+    }
 
     var body: some View {
         let aw = store.awake
@@ -202,8 +223,19 @@ struct WeekBoard: View {
                             V4.todayCol.frame(width: colW, height: height).offset(x: x).allowsHitTesting(false)
                         }
                         ForEach(day.1) { o in
-                            block(o, colW: colW)
-                                .offset(x: x + (o.half ? colW / 2 : 0), y: CGFloat(o.start - startH * 60) / 60 * hourH + 1)
+                            let live = drag?.id == o.id ? drag : nil
+                            let moved = live.map {
+                                SlotMath.moved(start: o.start, end: o.end, deltaY: $0.dy, hourHeight: hourH, firstHour: startH)
+                            } ?? (o.start, o.end)
+                            let shown = live?.resize == true
+                                ? SlotMath.resized(start: o.start, end: o.end, deltaY: live?.dy ?? 0, hourHeight: hourH)
+                                : moved
+                            block(o, col: i, colW: colW, stride: columnStride, firstHour: startH, shown: shown)
+                                .offset(
+                                    x: x + (o.half ? colW / 2 : 0) + (live?.resize == false ? live?.dx ?? 0 : 0),
+                                    y: CGFloat(shown.0 - startH * 60) / 60 * hourH + 1
+                                )
+                                .zIndex(live == nil ? 0 : 4)
                         }
                     }
                     if week.contains(where: { Cal.key($0.0) == today }) {
@@ -226,35 +258,84 @@ struct WeekBoard: View {
         .v4Card(18)
     }
 
-    @ViewBuilder private func block(_ o: Occ, colW: CGFloat) -> some View {
+    @ViewBuilder private func block(_ o: Occ, col: Int, colW: CGFloat, stride: CGFloat, firstHour: Int, shown: (Int, Int)) -> some View {
         let p = store.palette(for: o)
         let w = o.half ? colW / 2 : colW
-        let h = max(3, CGFloat(o.minutes) / 60 * hourH - 2)
+        let h = max(3, CGFloat(shown.1 - shown.0) / 60 * hourH - 2)
         let life = o.kind == .life
         let soft = life || o.kind == .fixed
-        Button { onOcc(o) } label: {
-            ZStack(alignment: .topLeading) {
+        let movable = o.kind == .appt || o.kind == .task
+        let label = ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
+                .fill(soft ? V4.ink.opacity(0.06) : p.blockColor())
+            if soft {
                 RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
-                    .fill(soft ? V4.ink.opacity(0.06) : p.blockColor())
-                if soft {
-                    RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
-                        .strokeBorder(V4.ink.opacity(0.14), lineWidth: 1)
-                }
-                if h >= 22 && w >= 20 && !life {
-                    Text(shortName(o.title, h: h))
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(p.inkColor())
-                        .lineLimit(h >= 34 ? 2 : 1).minimumScaleFactor(0.7)
-                        .padding(.horizontal, 2).padding(.top, 2)
-                }
-                if o.conflictWith != nil || o.trimmedBy != nil {
-                    Circle().fill(V4.warnDot).frame(width: 6, height: 6).offset(x: w - 3, y: -3)
-                }
+                    .strokeBorder(V4.ink.opacity(0.14), lineWidth: 1)
             }
-            .frame(width: w, height: h)
-            .opacity(store.isDone(o.key) ? 0.45 : 1)
+            if h >= 22 && w >= 20 && !life {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(shortName(o.title, h: h))
+                        .font(.system(size: 12, weight: .medium)).lineLimit(h >= 34 ? 2 : 1)
+                    if drag?.id == o.id && h >= 32 {
+                        Text("\(Cal.hm(shown.0))–\(Cal.hm(shown.1))").font(.system(size: 9.5))
+                    }
+                }
+                .foregroundStyle(p.inkColor()).minimumScaleFactor(0.7)
+                .padding(.horizontal, 2).padding(.top, 2)
+            }
+            if o.conflictWith != nil || o.trimmedBy != nil {
+                Circle().fill(V4.warnDot).frame(width: 6, height: 6).offset(x: w - 3, y: -3)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(o.title) \(Cal.hm(o.start)) 到 \(Cal.hm(o.end))")
+        .frame(width: w, height: h)
+        .opacity(store.isDone(o.key) ? 0.45 : 1)
+        .contentShape(Rectangle())
+        .shadow(color: .black.opacity(drag?.id == o.id ? 0.16 : 0), radius: 7, y: 3)
+        .scaleEffect(drag?.id == o.id ? 1.025 : 1)
+
+        Group {
+            if movable {
+                label
+                    .onTapGesture { onOcc(o) }
+                    .gesture(
+                        LongPressGesture(minimumDuration: 0.35)
+                            .sequenced(before: DragGesture(minimumDistance: 0))
+                            .onChanged { value in
+                                guard case .second(true, let movement) = value else { return }
+                                drag = BlockDrag(id: o.id, dx: movement?.translation.width ?? 0, dy: movement?.translation.height ?? 0, resize: false)
+                            }
+                            .onEnded { value in
+                                defer { drag = nil }
+                                guard case .second(true, let movement?) = value else { return }
+                                let target = min(6, max(0, col + Int((movement.translation.width / stride).rounded())))
+                                let time = SlotMath.moved(start: o.start, end: o.end, deltaY: movement.translation.height, hourHeight: hourH, firstHour: firstHour)
+                                onMove(o, week[target].0, time.0, time.1)
+                            }
+                    )
+                    .overlay(alignment: .bottom) {
+                        if h >= 20 {
+                            Capsule().fill(p.inkColor().opacity(0.42)).frame(width: min(22, w - 4), height: 4).padding(.bottom, 2)
+                                .frame(width: w, height: 18)
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    DragGesture(minimumDistance: 4)
+                                        .onChanged { drag = BlockDrag(id: o.id, dx: 0, dy: $0.translation.height, resize: true) }
+                                        .onEnded { movement in
+                                            let time = SlotMath.resized(start: o.start, end: o.end, deltaY: movement.translation.height, hourHeight: hourH)
+                                            onMove(o, week[col].0, time.0, time.1)
+                                            drag = nil
+                                        }
+                                )
+                        }
+                    }
+                    .accessibilityHint("长按拖动改日期或时间，拖下沿调整时长")
+            } else {
+                Button { onOcc(o) } label: { label }.buttonStyle(.plain)
+                    .accessibilityHint("固定安排已锁定，点按查看详情")
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86), value: drag)
+        .accessibilityLabel("\(o.title) \(Cal.hm(shown.0)) 到 \(Cal.hm(shown.1))")
     }
 
     private func shortName(_ s: String, h: CGFloat) -> String {
@@ -299,18 +380,11 @@ struct DayZoom: View {
     /// 长按拖动/拖下沿松手后落盘：只改约定和排了时间的事项；碰到固定行程不覆盖，只提示
     private func commit(_ o: Occ, _ new: (Int, Int), in items: [Occ]) {
         guard new.0 != o.start || new.1 != o.end else { return }
-        switch o.kind {
-        case .appt:
-            guard var a = store.data.appointments.first(where: { $0.id == o.sourceID }) else { return }
-            a.start = new.0; a.end = new.1
-            store.saveAppointment(a)
-        case .task:
-            guard var t = store.data.tasks.first(where: { $0.id == o.sourceID }) else { return }
-            t.start = new.0; t.end = new.1
-            store.saveTask(t)
-        default: return
+        guard let conflicts = store.reschedule(o, day: o.day, start: new.0, end: new.1) else {
+            router.say("固定安排请到正常周里修改", store: store, undoable: false)
+            return
         }
-        let hit = SlotMath.overlaps(items.filter { $0.key != o.key && $0.kind == .fixed }, start: new.0, end: new.1)
+        let hit = conflicts.filter { $0.kind == .fixed || $0.kind == .appt }
         if let f = hit.first {
             router.say("已改到 \(Cal.hm(new.0))–\(Cal.hm(new.1))，和「\(f.title)」重叠，固定行程没动", store: store)
         } else {

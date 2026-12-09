@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 目标页：长期方向 → 目标（阶段轨道 + 本周成果 + 每周时间）→ 人生领域 / 暂停的目标
+/// 目标页：长期方向 → 自由目标（阶段 + 本周成果 + 每周时间）→ 暂停/完成。
 struct GoalsList: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
@@ -30,6 +30,14 @@ struct GoalsList: View {
                 Button { router.sheet = .paused } label: {
                     ListRow(title: "暂停的目标", trailing: "\(store.pausedGoals.count)")
                 }.buttonStyle(.plain)
+                if !store.completedGoals.isEmpty {
+                    Divider()
+                    ForEach(store.completedGoals) { goal in
+                        Button { router.sheet = .goal(goal.id) } label: {
+                            ListRow(title: goal.title, subtitle: "已完成")
+                        }.buttonStyle(.plain)
+                    }
+                }
             }
         }
     }
@@ -94,6 +102,7 @@ struct GoalDetail: View {
     @Environment(\.dismiss) private var dismiss
     @State private var askAccept = false
     @State private var askDelete = false
+    @State private var askComplete = false
 
     var body: some View {
         if let g = store.goal(goalID) {
@@ -214,6 +223,7 @@ struct GoalDetail: View {
                                     store.setPaused(g, g.status != .paused)
                                     router.say(g.status == .paused ? "已恢复，每周时间重新排上" : "已暂停，每周时间先空出来", store: store)
                                 }
+                                PillButton(title: "完成目标", kind: .secondary) { askComplete = true }
                             }
                             PillButton(title: "删除", kind: .text) { askDelete = true }
                         }
@@ -234,6 +244,13 @@ struct GoalDetail: View {
                     dismiss()
                     router.say("已删除目标", store: store)
                 }
+            }
+            .confirmationDialog("确认「\(g.title)」已经完成？每周时间会停止展开，可撤销。", isPresented: $askComplete, titleVisibility: .visible) {
+                Button("确认完成") {
+                    store.completeGoal(g)
+                    router.say("目标已完成，可撤销", store: store)
+                }
+                Button("还没有", role: .cancel) {}
             }
         } else {
             SheetFrame(title: "目标") { Text("这个目标已经不在了").foregroundStyle(V4.t2) }
@@ -307,7 +324,7 @@ struct PausedGoalsSheet: View {
 struct AreasSheet: View {
     @Environment(AppStore.self) private var store
     var body: some View {
-        SheetFrame(title: "人生领域") {
+        SheetFrame(title: "旧版领域") {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Group16 {
@@ -318,7 +335,8 @@ struct AreasSheet: View {
                                     trailing: "\(gs.count)", showChevron: false)
                         }
                     }
-                    Text("新建目标时选领域；领域列表第二版再支持编辑。").font(V4Font.meta).foregroundStyle(V4.t3)
+                    Text("这里只为旧备份兼容保留。新目标不再要求领域，目标与排期也不依赖这些字段。")
+                        .font(V4Font.meta).foregroundStyle(V4.t3)
                 }
                 .padding(V4.pad)
             }

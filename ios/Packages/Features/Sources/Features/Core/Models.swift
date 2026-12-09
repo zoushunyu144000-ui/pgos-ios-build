@@ -57,6 +57,7 @@ enum GoalStatus: String, Codable, Sendable { case active, paused, done }
 struct Goal: Codable, Sendable, Identifiable, Hashable {
     var id = UUID()
     var title: String
+    /// 旧版人生领域，仅为旧备份兼容保留；目标排序、展示和排期均不得依赖它。
     var area: String = ""
     var due: String = ""
     var why: String = ""
@@ -128,6 +129,12 @@ struct Completion: Codable, Sendable, Identifiable, Hashable {
     var stageID: UUID?
     var countsForOutcome: Bool = false
     var at = Date()
+    /// 手动完成可不填实际时长；以下字段均为轻量记录，旧数据缺失时安全读为 nil。
+    var note: String? = nil
+    var difficulty: String? = nil
+    var nextStep: String? = nil
+    var taskID: UUID? = nil
+    var occurrenceID: String? = nil
 }
 
 /// 计时记录（真实开始、结束）
@@ -167,6 +174,8 @@ enum Entity: Codable, Sendable, Hashable {
     case completion(Completion)
     case entry(TimeEntry)
     case direction(Direction)
+    /// 自建清单的顺序也是用户数据，因此整体作为一个可撤销实体记录。
+    case personalLists([PersonalList])
 
     var entityID: String {
         switch self {
@@ -177,6 +186,7 @@ enum Entity: Codable, Sendable, Hashable {
         case .completion(let x): "c:" + x.id.uuidString
         case .entry(let x): "e:" + x.id.uuidString
         case .direction: "d"
+        case .personalLists: "personal-lists"
         }
     }
 }
@@ -194,8 +204,16 @@ struct ChangeSet: Codable, Sendable, Identifiable, Hashable {
     var undone = false
 }
 
+/// 本地软删除标记。未来同步时可把删除事实传出去，撤销则移除对应标记。
+struct DeletionRecord: Codable, Sendable, Identifiable, Hashable {
+    var entityID: String
+    var deletedAt: Date
+    var revision: Int
+    var id: String { entityID }
+}
+
 struct AppData: Codable, Sendable {
-    var version = 1
+    var version = DataMigrator.currentVersion
     var direction = Direction()
     var awakeStart = 7 * 60
     var awakeEnd = 23 * 60
@@ -209,6 +227,46 @@ struct AppData: Codable, Sendable {
     var entries: [TimeEntry] = []
     var changes: [ChangeSet] = []
     var focus: RunningFocus?
+    /// 下面都是 v3 新增的可选字段；可选是为了让 v1/v2 JSON 直接解码后再迁移。
+    var timeZoneID: String?
+    var updatedAt: Date?
+    var revision: Int?
+    var deletions: [DeletionRecord]?
 
     var isEmpty: Bool { blocks.isEmpty && goals.isEmpty && tasks.isEmpty && appointments.isEmpty }
+}
+
+enum DataMigrator {
+    static let currentVersion = 3
+
+    /// 迁移只补字段和搬旧分类，不生成新业务事实，也不改变稳定 UUID。
+    static func migrate(_ source: AppData, now: Date = Date(), timeZone: TimeZone = .current) -> (data: AppData, changed: Bool) {
+        var data = source
+        var changed = data.version != currentVersion
+        if data.version < 2 {
+            for index in data.tasks.indices where data.tasks[index].list == .someday && data.tasks[index].personalListID == nil {
+                data.tasks[index].list = .inbox
+                changed = true
+            }
+        }
+        if data.version < 3 {
+            for index in data.completions.indices {
+                if data.completions[index].occurrenceID == nil {
+                    data.completions[index].occurrenceID = data.completions[index].key
+                }
+                if data.completions[index].taskID == nil,
+                   data.completions[index].key.hasPrefix("t:"),
+                   let id = UUID(uuidString: String(data.completions[index].key.dropFirst(2))) {
+                    data.completions[index].taskID = id
+                }
+            }
+        }
+        if data.personalLists == nil { data.personalLists = []; changed = true }
+        if data.timeZoneID == nil { data.timeZoneID = timeZone.identifier; changed = true }
+        if data.updatedAt == nil { data.updatedAt = now; changed = true }
+        if data.revision == nil { data.revision = 0; changed = true }
+        if data.deletions == nil { data.deletions = []; changed = true }
+        data.version = currentVersion
+        return (data, changed)
+    }
 }

@@ -102,7 +102,7 @@ jobs:
           bash scripts/ci/record.sh build/recordings
 
       - name: 未签名 IPA
-        if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' && inputs.ipa }}
+        if: success() && inputs.ipa
         run: |
           set -o pipefail
           xcodebuild build \
@@ -128,7 +128,6 @@ jobs:
           path: |
             build/screenshots
             build/recordings
-            build/uitest
             build/xcodebuild.log
             build/Tests.xcresult
             build/perf.log

@@ -61,7 +61,8 @@ enum Tour {
             await open(.editGoal(g), "13 编辑目标：月度阶段、练习规则")
         }
         await open(.direction, "14 长期方向")
-        await open(.areas, "15 人生领域")
+        say("15 目标不再强制归入人生领域，可直接创建、拆阶段并分配每周时间")
+        await wait(2)
         await open(.paused, "16 已暂停的目标（暂停后它的时间自动空出来）")
 
         await tab(.lists, "17 清单：一行收集、有截止的单独列出、四个清单", 3)

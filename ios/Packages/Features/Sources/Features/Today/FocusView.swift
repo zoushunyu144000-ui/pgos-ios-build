@@ -119,10 +119,18 @@ struct FinishSheet: View {
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @State private var minutes: Int
+    @State private var hasActual = false
+    @State private var note = ""
+    @State private var difficulty = ""
+    @State private var nextStep = ""
 
     init(occ: Occ) {
         self.occ = occ
         _minutes = State(initialValue: occ.minutes)
+        _hasActual = State(initialValue: false)
+        _note = State(initialValue: "")
+        _difficulty = State(initialValue: "")
+        _nextStep = State(initialValue: "")
     }
 
     var body: some View {
@@ -136,24 +144,71 @@ struct FinishSheet: View {
                     Text("\(Cal.hm(occ.start))–\(Cal.hm(occ.end))").font(V4Font.meta).foregroundStyle(V4.t2)
                 }
             }
-            Stepper(value: $minutes, in: 5...600, step: 5) {
-                Text("实际用了 \(Cal.dur(minutes))").font(V4Font.body).foregroundStyle(V4.ink)
+            Toggle("记录实际时长", isOn: $hasActual)
+            if hasActual {
+                Stepper(value: $minutes, in: 5...600, step: 5) {
+                    Text("实际用了 \(Cal.dur(minutes))").font(V4Font.body).foregroundStyle(V4.ink)
+                }
             }
+            TextField("结果或一句话备注（可不填）", text: $note, axis: .vertical)
+            TextField("遇到什么困难（可不填）", text: $difficulty, axis: .vertical)
+            TextField("下一步 / 需要跟进（可不填）", text: $nextStep, axis: .vertical)
             if let g, let s {
                 Text("本周成果：\(s.weeklyOutcome)（已 \(store.outcomeCount(goal: g))/\(s.weeklyTarget)）")
                     .font(V4Font.meta).foregroundStyle(V4.t2)
             }
-            PillButton(title: "完成，算一次本周成果") { done(true) }
-            PillButton(title: "只记完成", kind: .secondary) { done(false) }.frame(maxWidth: .infinity)
+            if s != nil { PillButton(title: "保存，算一次本周成果") { done(true) } }
+            PillButton(title: store.completion(occ.key) == nil ? "完成并保存" : "保存记录", kind: .secondary) { done(false) }
+                .frame(maxWidth: .infinity)
+            if store.completion(occ.key) == nil {
+                Button("跳过记录，直接完成") { skip() }
+                    .font(.system(size: 14, weight: .medium)).frame(maxWidth: .infinity, minHeight: 44)
+            }
         }
         .padding(V4.pad)
-        .presentationDetents([.height(330)])
+        .presentationDetents([.medium, .large])
         .presentationBackground(V4.sheet)
+        .onAppear { loadExisting() }
     }
 
     private func done(_ counts: Bool) {
-        store.complete(occ, minutes: minutes, countsForOutcome: counts)
-        router.say(counts ? "完成，记了一次本周成果" : "完成了「\(occ.title)」", store: store)
+        let cleanNote = optional(note), cleanDifficulty = optional(difficulty), cleanNext = optional(nextStep)
+        if var existing = store.completion(occ.key) {
+            existing.minutes = hasActual ? minutes : nil
+            existing.note = cleanNote
+            existing.difficulty = cleanDifficulty
+            existing.nextStep = cleanNext
+            existing.countsForOutcome = counts
+            store.saveCompletion(existing)
+        } else {
+            store.complete(occ, minutes: hasActual ? minutes : nil, countsForOutcome: counts,
+                           note: cleanNote, difficulty: cleanDifficulty, nextStep: cleanNext)
+        }
+        router.say(counts ? "完成，记了一次本周成果，可撤销" : "完成记录已保存，可撤销", store: store)
         dismiss()
+    }
+
+    private func skip() {
+        store.complete(occ, minutes: nil, countsForOutcome: false)
+        router.say("已完成，实际时长未记录；可稍后补充", store: store)
+        dismiss()
+    }
+
+    private func loadExisting() {
+        if let completion = store.completion(occ.key) {
+            hasActual = completion.minutes != nil
+            minutes = completion.minutes ?? occ.minutes
+            note = completion.note ?? ""
+            difficulty = completion.difficulty ?? ""
+            nextStep = completion.nextStep ?? ""
+        } else if let seconds = store.data.entries.filter({ $0.key == occ.key }).map(\.seconds).max() {
+            hasActual = true
+            minutes = max(1, Int((Double(seconds) / 60).rounded()))
+        }
+    }
+
+    private func optional(_ value: String) -> String? {
+        let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
     }
 }

@@ -43,6 +43,9 @@ struct OccSheet: View {
                     let counted: String = c?.countsForOutcome == true ? " · 算本周成果" : ""
                     Text("已完成" + actual + counted)
                         .font(V4Font.body).foregroundStyle(V4.ink)
+                    PillButton(title: c?.minutes == nil && c?.note == nil ? "补充完成记录" : "编辑完成记录", kind: .secondary) {
+                        router.sheet = .finish(o)
+                    }
                     PillButton(title: "取消完成", kind: .secondary) {
                         store.uncomplete(o.key)
                         router.say("已取消完成", store: store)
@@ -55,14 +58,8 @@ struct OccSheet: View {
                         dismiss()
                         router.showFocus = true
                     }
-                    PillButton(title: "直接标记完成", kind: .secondary) {
-                        if store.asksOutcome(o) {
-                            router.sheet = .finish(o)
-                        } else {
-                            store.complete(o, minutes: nil, countsForOutcome: false)
-                            router.say("完成了「\(o.title)」", store: store)
-                            dismiss()
-                        }
+                    PillButton(title: "标记完成", kind: .secondary) {
+                        router.sheet = .finish(o)
                     }
                     .frame(maxWidth: .infinity)
                 }

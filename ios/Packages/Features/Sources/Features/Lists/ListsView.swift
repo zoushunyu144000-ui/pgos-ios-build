@@ -92,12 +92,17 @@ struct ListsView: View {
         .scrollDismissesKeyboard(.interactively)
         .alert("新建清单", isPresented: $showNewList) {
             TextField("例：书单、想看的电影", text: $newListName)
-            Button("建好") { store.addPersonalList(name: newListName); router.say("清单已建好", store: store, undoable: false) }
+            Button("建好") {
+                if store.addPersonalList(name: newListName) != nil { router.say("清单已建好，可撤销", store: store) }
+            }
             Button("取消", role: .cancel) {}
         }
         .alert("改清单名字", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("名字", text: $renameText)
-            Button("保存") { if let r = renaming { store.renamePersonalList(r.id, name: renameText) }; renaming = nil }
+            Button("保存") {
+                if let r = renaming { store.renamePersonalList(r.id, name: renameText); router.say("清单已改名，可撤销", store: store) }
+                renaming = nil
+            }
             Button("取消", role: .cancel) { renaming = nil }
         }
     }
@@ -126,11 +131,11 @@ struct ListsView: View {
                 if let pl = personal {
                     Menu {
                         Button("改名字") { renameText = pl.name; renaming = pl }
-                        Button("上移") { store.movePersonalList(pl.id, by: -1) }
-                        Button("下移") { store.movePersonalList(pl.id, by: 1) }
+                        Button("上移") { store.movePersonalList(pl.id, by: -1); router.say("清单已上移，可撤销", store: store) }
+                        Button("下移") { store.movePersonalList(pl.id, by: 1); router.say("清单已下移，可撤销", store: store) }
                         Button("删除清单（条目回收集箱）", role: .destructive) {
                             store.deletePersonalList(pl.id)
-                            router.say("清单已删，条目放回收集箱", store: store, undoable: false)
+                            router.say("清单已删，条目放回收集箱，可撤销", store: store)
                         }
                     } label: {
                         Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).foregroundStyle(V4.t3)
@@ -202,8 +207,7 @@ struct ListsView: View {
                     store.uncomplete("t:" + t.id.uuidString)
                     router.say("已取消完成", store: store)
                 } else {
-                    store.complete(store.occ(for: t), minutes: nil, countsForOutcome: false)
-                    router.say("完成了「\(t.title)」", store: store)
+                    router.sheet = .finish(store.occ(for: t))
                 }
             }
             .padding(.leading, -12)

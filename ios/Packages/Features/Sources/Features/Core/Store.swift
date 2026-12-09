@@ -8,6 +8,8 @@ final class AppStore {
     private(set) var data = AppData()
     /// 截图 / 演示用：不落盘
     let ephemeral: Bool
+    let backupsEnabled: Bool
+    private let storageURL: URL
     var lastError: String?
     /// 固定的「现在」（截图用）；nil = 真实时间
     var fixedNow: Date?
@@ -20,26 +22,29 @@ final class AppStore {
         return dir.appendingPathComponent("pgos-data.json")
     }
 
-    init(ephemeral: Bool = false, sample: Bool = false, fixedNow: Date? = nil) {
+    init(ephemeral: Bool = false, sample: Bool = false, fixedNow: Date? = nil,
+         storageURL: URL? = nil, backupsEnabled: Bool = true) {
         self.ephemeral = ephemeral
+        self.backupsEnabled = backupsEnabled
+        self.storageURL = storageURL ?? Self.fileURL
         self.fixedNow = fixedNow
+        var needsMigrationSave = false
         if sample {
-            data = SampleData.make(now: fixedNow ?? Date())
-        } else if !ephemeral, let d = try? Data(contentsOf: Self.fileURL) {
+            data = DataMigrator.migrate(SampleData.make(now: fixedNow ?? Date())).data
+        } else if !ephemeral, let d = try? Data(contentsOf: self.storageURL) {
             if let x = try? JSONDecoder().decode(AppData.self, from: d) {
-                data = x
+                let migrated = DataMigrator.migrate(x, now: fixedNow ?? Date())
+                data = migrated.data
+                needsMigrationSave = migrated.changed
             } else {
                 // 读不懂的旧文件先另存一份，不让下一次存盘把它盖掉
-                let keep = Self.fileURL.deletingLastPathComponent()
+                let keep = self.storageURL.deletingLastPathComponent()
                     .appendingPathComponent("pgos-data-读不出-\(Int(Date().timeIntervalSince1970)).json")
                 try? d.write(to: keep, options: .atomic)
                 lastError = "旧数据读不出，已另存一份，没有覆盖"
             }
         }
-        // 旧的「以后想做」不再是独立清单：搬进收集箱，一条不丢
-        for i in data.tasks.indices where data.tasks[i].list == .someday && data.tasks[i].personalListID == nil {
-            data.tasks[i].list = .inbox
-        }
+        if needsMigrationSave { save() }
     }
 
     // MARK: 存盘
@@ -47,10 +52,16 @@ final class AppStore {
     private func save() {
         guard !ephemeral else { return }
         do {
+            data.version = DataMigrator.currentVersion
+            data.timeZoneID = TimeZone.current.identifier
+            data.updatedAt = now
+            data.revision = (data.revision ?? 0) + 1
+            data.deletions = data.deletions ?? []
             let enc = JSONEncoder()
             enc.outputFormatting = [.sortedKeys]
             let bytes = try enc.encode(data)
-            try bytes.write(to: Self.fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try bytes.write(to: storageURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             autoBackup(bytes)
             lastError = nil
         } catch {
@@ -77,6 +88,7 @@ final class AppStore {
         case .completion(let x): return data.completions.first { $0.id == x.id }.map { .completion($0) }
         case .entry(let x): return data.entries.first { $0.id == x.id }.map { .entry($0) }
         case .direction: return .direction(data.direction)
+        case .personalLists: return .personalLists(data.personalLists ?? [])
         }
     }
 
@@ -92,6 +104,10 @@ final class AppStore {
         case .completion(let x): up(&data.completions, x)
         case .entry(let x): up(&data.entries, x)
         case .direction(let x): data.direction = x
+        case .personalLists(let x): data.personalLists = x
+        }
+        if e.entityID != "d" && e.entityID != "personal-lists" {
+            data.deletions?.removeAll { $0.entityID == e.entityID }
         }
     }
 
@@ -104,6 +120,13 @@ final class AppStore {
         case .completion(let x): data.completions.removeAll { $0.id == x.id }
         case .entry(let x): data.entries.removeAll { $0.id == x.id }
         case .direction: break
+        case .personalLists: data.personalLists = nil
+        }
+        if e.entityID != "d" && e.entityID != "personal-lists" {
+            var deletions = data.deletions ?? []
+            deletions.removeAll { $0.entityID == e.entityID }
+            deletions.append(DeletionRecord(entityID: e.entityID, deletedAt: now, revision: (data.revision ?? 0) + 1))
+            data.deletions = deletions
         }
     }
 
@@ -143,6 +166,7 @@ final class AppStore {
     func goal(_ id: UUID?) -> Goal? { id.flatMap { g in data.goals.first { $0.id == g } } }
     var activeGoals: [Goal] { data.goals.filter { $0.status == .active }.sorted { $0.priority < $1.priority } }
     var pausedGoals: [Goal] { data.goals.filter { $0.status == .paused } }
+    var completedGoals: [Goal] { data.goals.filter { $0.status == .done }.sorted { $0.priority < $1.priority } }
 
     func palette(for o: Occ) -> Palette {
         switch o.kind {
@@ -192,10 +216,13 @@ final class AppStore {
     // MARK: 命令
 
     /// 一次任务完成：同一个变更集里写完成记录（含实际时间、是否计入本周成果）和事项状态
-    func complete(_ o: Occ, minutes: Int?, countsForOutcome: Bool, entry: TimeEntry? = nil) {
+    func complete(_ o: Occ, minutes: Int?, countsForOutcome: Bool, entry: TimeEntry? = nil,
+                  note: String? = nil, difficulty: String? = nil, nextStep: String? = nil) {
         let g = goal(o.goalID)
         let c = Completion(key: o.key, day: o.day, title: o.title, minutes: minutes, plannedMinutes: o.plannedMinutes,
-                           goalID: o.goalID, stageID: g?.activeStage?.id, countsForOutcome: countsForOutcome)
+                           goalID: o.goalID, stageID: g?.activeStage?.id, countsForOutcome: countsForOutcome,
+                           note: note, difficulty: difficulty, nextStep: nextStep,
+                           taskID: o.kind == .task ? o.sourceID : nil, occurrenceID: o.key)
         var ups: [Entity] = [.completion(c)]
         if let entry { ups.append(.entry(entry)) }
         if o.kind == .task, var t = data.tasks.first(where: { $0.id == o.sourceID }) {
@@ -203,6 +230,10 @@ final class AppStore {
             ups.append(.task(t))
         }
         commit("完成：\(o.title)", upserts: ups)
+    }
+
+    func saveCompletion(_ completion: Completion) {
+        commit("补充完成记录：\(completion.title)", upserts: [.completion(completion)])
     }
 
     func uncomplete(_ key: String) {
@@ -230,31 +261,104 @@ final class AppStore {
     func deleteAppointment(_ a: Appointment) { commit("删除约定：\(a.title)", deletes: [.appointment(a)]) }
     func saveTask(_ t: TaskItem, title: String? = nil) { commit(title ?? "事项：\(t.title)", upserts: [.task(t)]) }
     func deleteTask(_ t: TaskItem) { commit("删除事项：\(t.title)", deletes: [.task(t)]) }
+
+    /// 周/日时间网格统一改期入口。模板展开出的固定、生活和目标时段只读，避免手势误改正常周。
+    /// 返回改期后与该日其他安排的冲突；nil 表示该类型被锁定或来源已经不存在。
+    @discardableResult
+    func reschedule(_ occurrence: Occ, day: String, start: Int, end: Int) -> [Occ]? {
+        guard end > start, start >= 0, end <= 24 * 60 else { return nil }
+        switch occurrence.kind {
+        case .appt:
+            guard var appointment = data.appointments.first(where: { $0.id == occurrence.sourceID }) else { return nil }
+            appointment.day = day
+            appointment.start = start
+            appointment.end = end
+            commit("调整约定：\(appointment.title)", upserts: [.appointment(appointment)])
+        case .task:
+            guard var task = data.tasks.first(where: { $0.id == occurrence.sourceID }) else { return nil }
+            task.day = day
+            task.start = start
+            task.end = end
+            commit("调整事项：\(task.title)", upserts: [.task(task)])
+        case .fixed, .life, .grow:
+            return nil
+        }
+        return SlotMath.overlaps(
+            self.day(Cal.date(day)).items.filter { $0.sourceID != occurrence.sourceID },
+            start: start,
+            end: end
+        )
+    }
+
+    /// 从指定起点到下一个已有安排（或清醒时间结束）的可用分钟数；起点落在安排内时为 0。
+    func freeMinutes(day: String, start: Int, excluding sourceID: UUID? = nil) -> Int {
+        let items = self.day(Cal.date(day)).items
+            .filter { $0.sourceID != sourceID }
+            .sorted { $0.start < $1.start }
+        if items.contains(where: { $0.start <= start && start < $0.end }) { return 0 }
+        let end = items.first(where: { $0.start >= start })?.start ?? data.awakeEnd
+        return max(0, min(24 * 60, end) - start)
+    }
+
+    /// 把已有或新建清单条目放入真实空档。保留原清单 ID，不复制条目；整笔变更可撤销。
+    @discardableResult
+    func scheduleTask(_ task: TaskItem, day: String, start: Int, minutes: Int) -> Bool {
+        guard task.doneAt == nil, minutes >= SlotMath.snap,
+              minutes <= freeMinutes(day: day, start: start, excluding: task.id) else { return false }
+        var scheduled = task
+        scheduled.day = day
+        scheduled.start = start
+        scheduled.end = start + minutes
+        if scheduled.personalListID == nil && (scheduled.list == .inbox || scheduled.list == .someday) {
+            scheduled.list = .next
+        }
+        commit("排进：\(scheduled.title)", upserts: [.task(scheduled)])
+        return true
+    }
+
+    /// 空档里的一次约定或休息。与已有安排重叠时拒绝写入。
+    @discardableResult
+    func scheduleAppointment(_ appointment: Appointment) -> Bool {
+        let minutes = appointment.end - appointment.start
+        guard minutes >= SlotMath.snap,
+              minutes <= freeMinutes(day: appointment.day, start: appointment.start, excluding: appointment.id) else { return false }
+        commit("约定：\(appointment.title)", upserts: [.appointment(appointment)])
+        return true
+    }
     // MARK: 自己建的清单
     var personalLists: [PersonalList] { data.personalLists ?? [] }
-    func addPersonalList(name: String, emoji: String = "📚") {
+    @discardableResult
+    func addPersonalList(name: String, emoji: String = "📚") -> UUID? {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty else { return }
+        guard !n.isEmpty else { return nil }
         var l = data.personalLists ?? []
-        l.append(PersonalList(name: n, emoji: emoji))
-        data.personalLists = l; save()
+        let personalList = PersonalList(name: n, emoji: emoji)
+        l.append(personalList)
+        commit("新建清单：\(n)", upserts: [.personalLists(l)])
+        return personalList.id
     }
     func renamePersonalList(_ id: UUID, name: String) {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !n.isEmpty, var l = data.personalLists, let i = l.firstIndex(where: { $0.id == id }) else { return }
-        l[i].name = n; data.personalLists = l; save()
+        l[i].name = n
+        commit("清单改名：\(n)", upserts: [.personalLists(l)])
     }
     func movePersonalList(_ id: UUID, by d: Int) {
         guard var l = data.personalLists, let i = l.firstIndex(where: { $0.id == id }), l.indices.contains(i + d) else { return }
-        l.swapAt(i, i + d); data.personalLists = l; save()
+        l.swapAt(i, i + d)
+        commit("调整清单顺序", upserts: [.personalLists(l)])
     }
     /// 删清单：里面的条目搬回收集箱，不删条目
     func deletePersonalList(_ id: UUID) {
-        for i in data.tasks.indices where data.tasks[i].personalListID == id {
-            data.tasks[i].personalListID = nil; data.tasks[i].list = .inbox
+        guard let personalList = personalLists.first(where: { $0.id == id }) else { return }
+        let movedTasks: [Entity] = data.tasks.filter { $0.personalListID == id }.map { task in
+            var task = task
+            task.personalListID = nil
+            task.list = .inbox
+            return .task(task)
         }
-        data.personalLists = (data.personalLists ?? []).filter { $0.id != id }
-        save()
+        let remaining = personalLists.filter { $0.id != id }
+        commit("删除清单：\(personalList.name)", upserts: [.personalLists(remaining)] + movedTasks)
     }
 
     func saveDirection(_ d: Direction) { commit("修改长期方向", upserts: [.direction(d)]) }
@@ -275,6 +379,12 @@ final class AppStore {
         x.status = paused ? .paused : .active
         if paused { x.pausedNote = "\(Cal.md(now))暂停" }
         commit((paused ? "暂停目标：" : "恢复目标：") + g.title, upserts: [.goal(x)])
+    }
+
+    func completeGoal(_ g: Goal) {
+        var goal = g
+        goal.status = .done
+        commit("完成目标：\(g.title)", upserts: [.goal(goal)])
     }
 
     func deleteGoal(_ g: Goal) {
@@ -365,7 +475,7 @@ final class AppStore {
     }
 
     func replaceAll(_ d: AppData) {
-        data = d
+        data = DataMigrator.migrate(d, now: now).data
         save()
     }
 

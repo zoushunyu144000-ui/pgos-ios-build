@@ -63,6 +63,26 @@ struct StoreTests {
         #expect(s.outcomeCount(goal: g) == 0)
     }
 
+    @Test func 完成记录关联事项并支持稍后补充和撤销() throws {
+        let s = sample()
+        let task = try #require(s.data.tasks.first { $0.title == "取快递" })
+        let occurrence = s.occ(for: task)
+        s.complete(occurrence, minutes: nil, countsForOutcome: false)
+        var completion = try #require(s.completion(occurrence.key))
+        #expect(completion.minutes == nil)
+        #expect(completion.taskID == task.id)
+        #expect(completion.occurrenceID == occurrence.key)
+        completion.minutes = 25
+        completion.note = "已取回"
+        completion.difficulty = "排队较久"
+        completion.nextStep = "拆包装"
+        s.saveCompletion(completion)
+        let updated = try #require(s.completion(occurrence.key))
+        #expect(updated.minutes == 25 && updated.note == "已取回")
+        s.undo(try #require(s.data.changes.first?.id))
+        #expect(s.completion(occurrence.key)?.minutes == nil)
+    }
+
     @Test func 完成事项会写事项状态() throws {
         let s = sample()
         let t = try #require(s.data.tasks.first { $0.title == "取快递" })
@@ -260,6 +280,52 @@ struct StoreTests {
         #expect(back.blocks.count == s.data.blocks.count)
     }
 
+    @Test func 旧Schema迁移保留稳定ID并补完成关联() throws {
+        var old = AppData()
+        old.version = 1
+        old.timeZoneID = nil
+        old.updatedAt = nil
+        old.revision = nil
+        old.deletions = nil
+        let task = TaskItem(title: "旧以后想做", list: .someday)
+        old.tasks = [task]
+        old.completions = [Completion(key: "t:" + task.id.uuidString, day: Cal.key(now), title: task.title,
+                                      minutes: nil, plannedMinutes: 30, goalID: nil, stageID: nil)]
+        let migrated = DataMigrator.migrate(old, now: now, timeZone: TimeZone(identifier: "Asia/Shanghai")!).data
+        #expect(migrated.version == DataMigrator.currentVersion)
+        #expect(migrated.tasks.first?.id == task.id)
+        #expect(migrated.tasks.first?.list == .inbox)
+        #expect(migrated.completions.first?.taskID == task.id)
+        #expect(migrated.completions.first?.occurrenceID == "t:" + task.id.uuidString)
+        #expect(migrated.timeZoneID == "Asia/Shanghai")
+    }
+
+    @Test func 重启从同一文件读回并保留版本和UUID() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pgos-store-test-" + UUID().uuidString, isDirectory: true)
+        let url = directory.appendingPathComponent("data.json")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = AppStore(ephemeral: false, fixedNow: now, storageURL: url, backupsEnabled: false)
+        let task = TaskItem(title: "重启后还在", list: .inbox)
+        first.saveTask(task)
+        let revision = first.data.revision
+
+        let second = AppStore(ephemeral: false, fixedNow: now, storageURL: url, backupsEnabled: false)
+        #expect(second.data.tasks.first { $0.id == task.id }?.title == task.title)
+        #expect(second.data.version == DataMigrator.currentVersion)
+        #expect(second.data.revision == revision)
+        #expect(second.data.updatedAt != nil && second.data.timeZoneID != nil)
+    }
+
+    @Test func 删除写软删除标记且撤销会清除() throws {
+        let s = sample()
+        let task = try #require(s.data.tasks.first)
+        s.deleteTask(task)
+        #expect(s.data.deletions?.contains { $0.entityID == "t:" + task.id.uuidString } == true)
+        s.undo(try #require(s.data.changes.first?.id))
+        #expect(s.data.tasks.contains { $0.id == task.id })
+        #expect(s.data.deletions?.contains { $0.entityID == "t:" + task.id.uuidString } == false)
+    }
+
     // MARK: 周视图点空白新增
 
     @Test func 点击位置换算成15分钟吸附的时间() {
@@ -283,6 +349,27 @@ struct StoreTests {
         #expect(SlotMath.resized(start: 600, end: 660, deltaY: 32, hourHeight: 64) == (600, 690))
         #expect(SlotMath.resized(start: 600, end: 660, deltaY: -9999, hourHeight: 64) == (600, 615))
         #expect(SlotMath.resized(start: 600, end: 660, deltaY: 9999, hourHeight: 64) == (600, 24 * 60))
+    }
+
+    @Test func 周网格可跨日拖移并整体撤销() throws {
+        let s = sample()
+        let original = try #require(s.data.appointments.first { $0.title == "牙医复查" })
+        let occurrence = try #require(s.day(now).items.first { $0.sourceID == original.id })
+        let nextDay = Cal.key(Cal.add(now, days: 1))
+        let conflicts = try #require(s.reschedule(occurrence, day: nextDay, start: 9 * 60, end: 10 * 60))
+        let moved = try #require(s.data.appointments.first { $0.id == original.id })
+        #expect(moved.day == nextDay && moved.start == 9 * 60 && moved.end == 10 * 60)
+        #expect(conflicts.contains { $0.kind == .fixed })
+        s.undo(try #require(s.data.changes.first?.id))
+        #expect(s.data.appointments.first { $0.id == original.id } == original)
+    }
+
+    @Test func 固定和目标时间不能被网格手势误改() throws {
+        let s = sample()
+        let fixed = try #require(s.day(now).items.first { $0.kind == .fixed })
+        let grow = try #require(s.day(now).items.first { $0.kind == .grow })
+        #expect(s.reschedule(fixed, day: fixed.day, start: fixed.start + 15, end: fixed.end + 15) == nil)
+        #expect(s.reschedule(grow, day: grow.day, start: grow.start + 15, end: grow.end + 15) == nil)
     }
 
     @Test func 点击横向位置换算成星期列并排除空隙() {
@@ -336,6 +423,32 @@ struct StoreTests {
         #expect(back?.list == .inbox && back?.personalListID == nil)
     }
 
+    @Test func 删除自建清单和条目迁回可整体撤销() throws {
+        let s = sample()
+        let listID = try #require(s.addPersonalList(name: "兴趣"))
+        var task = TaskItem(title: "学陶艺", list: .someday)
+        task.personalListID = listID
+        s.saveTask(task)
+        s.deletePersonalList(listID)
+        #expect(!s.personalLists.contains { $0.id == listID })
+        #expect(s.data.tasks.first { $0.id == task.id }?.list == .inbox)
+        s.undo(try #require(s.data.changes.first?.id))
+        #expect(s.personalLists.contains { $0.id == listID })
+        #expect(s.data.tasks.first { $0.id == task.id }?.personalListID == listID)
+    }
+
+    @Test func 自由目标不依赖旧人生领域且完成可撤销() throws {
+        let s = sample()
+        let goal = Goal(title: "完成个人应用", due: "年底")
+        s.saveGoal(goal)
+        let saved = try #require(s.goal(goal.id))
+        #expect(saved.area.isEmpty)
+        s.completeGoal(saved)
+        #expect(s.goal(goal.id)?.status == .done)
+        s.undo(try #require(s.data.changes.first?.id))
+        #expect(s.goal(goal.id)?.status == .active)
+    }
+
     @Test func 清单里的事项排进空档不产生重复() {
         let s = sample()
         var t = TaskItem(title: "看书")
@@ -346,5 +459,30 @@ struct StoreTests {
         s.saveTask(t)
         #expect(s.data.tasks.count == before)
         #expect(s.day(now).items.contains { $0.title == "看书" && $0.start == 21 * 60 })
+    }
+
+    @Test func 从自建清单插入空档保留来源且可撤销() throws {
+        let s = sample()
+        s.addPersonalList(name: "书单")
+        let listID = try #require(s.personalLists.first?.id)
+        var task = TaskItem(title: "读《原则》", list: .someday, estimate: 30, personalListID: listID)
+        s.saveTask(task)
+        #expect(s.scheduleTask(task, day: Cal.key(now), start: 21 * 60, minutes: 30))
+        let scheduled = try #require(s.data.tasks.first { $0.id == task.id })
+        #expect(scheduled.personalListID == listID)
+        #expect(scheduled.day == Cal.key(now) && scheduled.start == 21 * 60)
+        #expect(s.data.tasks.filter { $0.id == task.id }.count == 1)
+        s.undo(try #require(s.data.changes.first?.id))
+        let restored = try #require(s.data.tasks.first { $0.id == task.id })
+        #expect(restored.personalListID == listID && restored.day == nil)
+    }
+
+    @Test func 空档插入不会挤占已有安排或超过可用时长() throws {
+        let s = sample()
+        let task = TaskItem(title: "看书", list: .next)
+        // 当天 19:00 起已有牙医复查；18:30 只剩 30 分钟。
+        #expect(!s.scheduleTask(task, day: Cal.key(now), start: 18 * 60 + 30, minutes: 45))
+        #expect(!s.scheduleTask(task, day: Cal.key(now), start: 19 * 60, minutes: 15))
+        #expect(s.scheduleTask(task, day: Cal.key(now), start: 18 * 60 + 30, minutes: 30))
     }
 }

@@ -353,14 +353,8 @@ struct TodayView: View {
     }
 
     private func check(_ o: Occ) {
-        if store.asksOutcome(o) {
-            router.sheet = .finish(o)
-        } else {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                store.complete(o, minutes: nil, countsForOutcome: false)
-            }
-            router.say("完成了「\(o.title)」", store: store)
-        }
+        // 勾选统一走完成记录面板（可跳过、可稍后补），与清单页、详情页一致
+        router.sheet = .finish(o)
     }
 
     private var practiceCard: some View {
