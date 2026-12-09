@@ -19,12 +19,6 @@ shot() {
   xcrun simctl launch "$SIM_ID" "$BID" "$@" >/dev/null
   sleep 4
   xcrun simctl io "$SIM_ID" screenshot --type=png "$OUT/$name.png" >/dev/null
-  # 偶尔还没画完就拍成一片空白（小于 150KB），多等一会儿重拍一次
-  if [ "$(stat -f%z "$OUT/$name.png")" -lt 150000 ]; then
-    sleep 4
-    xcrun simctl io "$SIM_ID" screenshot --type=png "$OUT/$name.png" >/dev/null
-    echo "重拍: $name"
-  fi
   echo "截图: $name"
 }
 
