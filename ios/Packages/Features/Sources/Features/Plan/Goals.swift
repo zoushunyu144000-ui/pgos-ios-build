@@ -6,7 +6,7 @@ struct GoalsList: View {
     @Environment(Router.self) private var router
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: V4.cardSpacing) {
             Button { router.sheet = .direction } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("\(String(store.data.direction.year)) 长期方向").font(V4Font.cap).foregroundStyle(V4.brandInk)
@@ -14,7 +14,7 @@ struct GoalsList: View {
                         .font(.system(size: 19, weight: .semibold)).foregroundStyle(store.data.direction.text.isEmpty ? V4.t3 : V4.ink)
                         .multilineTextAlignment(.leading)
                 }
-                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(V4.cardInset).frame(maxWidth: .infinity, alignment: .leading)
                 .background(V4.brandSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -46,9 +46,9 @@ struct GoalCard: View {
         let p = Palette.goal(goal.color)
         let st = goal.activeStage
         let idx = goal.stages.firstIndex { $0.status == .active }
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Glyph(emoji: goal.emoji, tint: p.tintColor(), size: 36)
+        VStack(alignment: .leading, spacing: V4.cardSpacing) {
+            HStack(spacing: V4.cardSpacing) {
+                Glyph(emoji: goal.emoji, tint: p.tintColor(), size: V4.taskGlyph)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(goal.title).font(V4Font.cardTitle).foregroundStyle(V4.ink).lineLimit(2).multilineTextAlignment(.leading)
                     Text([goal.area, goal.due].filter { !$0.isEmpty }.joined(separator: " · ")).font(V4Font.meta).foregroundStyle(V4.t2)
@@ -71,7 +71,7 @@ struct GoalCard: View {
             }
             .font(V4Font.meta).foregroundStyle(V4.t2)
         }
-        .padding(14).v4Card(18)
+        .padding(V4.cardInset).v4Card(V4.panelRadius)
     }
 }
 

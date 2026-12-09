@@ -9,6 +9,7 @@ struct TodayView: View {
     @State private var shut: Set<String> = []
     @State private var showRules = false
     @Namespace private var weekNS
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize = V4Font.todayTitleSize
 
     var body: some View {
         TimelineView(.everyMinute) { _ in
@@ -17,11 +18,15 @@ struct TodayView: View {
                     topBar
                     titleRow
                     weekStrip
-                    if !store.data.direction.text.isEmpty { directionRow }
+                    if store.practiceGoal != nil || !store.data.direction.text.isEmpty {
+                        practiceCard
+                    }
                     if store.data.isEmpty {
                         EmptyStart()
                     } else {
-                        content
+                        VStack(alignment: .leading, spacing: V4.sectionSpacing) {
+                            content
+                        }
                     }
                 }
                 .padding(.horizontal, V4.pad)
@@ -46,11 +51,11 @@ struct TodayView: View {
         HStack {
             Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { router.tab = .review } } label: {
                 HStack(spacing: 6) {
-                    Glyph(emoji: "🎉", tint: .clear, size: V4.taskGlyph)
+                    Glyph(emoji: "🎉", tint: .clear, size: 24)
                     Text("\(doneCount)").font(.system(size: 18, weight: .semibold)).monospacedDigit().foregroundStyle(V4.ink)
                         .contentTransition(.numericText())
                 }
-                .padding(.leading, 7).padding(.trailing, 12).frame(height: V4.touchTarget)
+                .frame(minWidth: V4.celebrationWidth, minHeight: V4.touchTarget)
                 .background(V4.card, in: Capsule())
                 .overlay(Capsule().strokeBorder(V4.line, lineWidth: 0.8))
                 .modifier(ShadowMod(strong: false))
@@ -91,6 +96,7 @@ struct TodayView: View {
                 Image(systemName: "chevron.right").foregroundStyle(V4.t2)
             }
             .font(V4Font.cardTitle)
+            .padding(.horizontal, 11)
             .frame(minHeight: V4.touchTarget)
             .contentShape(Rectangle())
         }
@@ -101,10 +107,11 @@ struct TodayView: View {
     private var titleRow: some View {
         HStack(alignment: .firstTextBaseline) {
             Text("周" + Cal.dayNames[Cal.weekday(date)])
-                .font(V4Font.title).foregroundStyle(V4.ink)
+                .font(.system(size: titleSize, weight: .medium)).foregroundStyle(V4.ink)
+                .accessibilityAddTraits(.isHeader)
                 .contentTransition(.opacity)
             Spacer()
-            Text("\(String(Cal.year(date)))年\(Cal.month(date))月")
+            Text("\(Cal.month(date))月\(Cal.dayNumber(date))日")
                 .font(.system(size: 14, weight: .medium)).tracking(2).foregroundStyle(V4.ink)
         }
         .padding(.top, 2)
@@ -204,7 +211,6 @@ struct TodayView: View {
             }
             .buttonStyle(PressStyle())
         }
-        if let g = store.practiceGoal { practice(g) }
 
         if !any.isEmpty {
             section(id: "any", title: "随时", symbol: "clock", fill: V4.any, count: any.count) {
@@ -361,6 +367,21 @@ struct TodayView: View {
         }
     }
 
+    private var practiceCard: some View {
+        VStack(spacing: 0) {
+            if let goal = store.practiceGoal {
+                practice(goal)
+            }
+            if !store.data.direction.text.isEmpty {
+                if store.practiceGoal != nil {
+                    Divider().overlay(V4.line).padding(.horizontal, 11)
+                }
+                directionRow
+            }
+        }
+        .modifier(V8CardMod(radius: 18))
+    }
+
     private func practice(_ g: Goal) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { showRules.toggle() } } label: {
@@ -389,7 +410,6 @@ struct TodayView: View {
                 .transition(.opacity)
             }
         }
-        .modifier(V8CardMod(radius: 18))
     }
 }
 

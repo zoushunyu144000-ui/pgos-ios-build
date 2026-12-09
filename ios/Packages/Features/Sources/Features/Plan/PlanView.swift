@@ -97,7 +97,7 @@ struct ModeSwitch: View {
     }
 }
 
-/// 周看板：7 列，每小时 33pt；颜色区分固定 / 生活 / 目标 / 约定 / 事项，空闲 ≥60 分钟画虚线
+/// 周看板：7 列，每小时 33pt。留白表示空闲，固定行程与生活必需用浅色区分。
 struct WeekBoard: View {
     var week: [(Date, [Occ])]
     var onDay: (Date) -> Void
@@ -114,8 +114,7 @@ struct WeekBoard: View {
         let height = CGFloat(endH - startH) * hourH
         let today = Cal.key(store.now)
         VStack(spacing: 6) {
-            HStack(spacing: 0) {
-                Color.clear.frame(width: gutter)
+            HStack(spacing: V4.weekColumnSpacing) {
                 ForEach(week, id: \.0) { item in
                     let d = item.0
                     let isT = Cal.key(d) == today
@@ -133,10 +132,13 @@ struct WeekBoard: View {
                     .accessibilityLabel("放大周\(Cal.dayNames[Cal.weekday(d)])")
                 }
             }
+            .padding(.leading, gutter)
             GeometryReader { geo in
-                let colW = (geo.size.width - gutter) / 7
+                let spacing = V4.weekColumnSpacing
+                let colW = (geo.size.width - gutter - spacing * 6) / 7
+                let columnStride = colW + spacing
                 ZStack(alignment: .topLeading) {
-                    ForEach(startH...endH, id: \.self) { h in
+                    ForEach(Array(stride(from: startH, through: endH, by: 3)), id: \.self) { h in
                         Text("\(h)").font(.system(size: 9.5)).foregroundStyle(V4.t3)
                             .frame(width: gutter - 4, alignment: .trailing)
                             .offset(y: CGFloat(h - startH) * hourH - 6)
@@ -144,19 +146,13 @@ struct WeekBoard: View {
                             .offset(x: gutter, y: CGFloat(h - startH) * hourH)
                     }
                     ForEach(Array(week.enumerated()), id: \.element.0) { i, day in
-                        let x = gutter + CGFloat(i) * colW
+                        let x = gutter + CGFloat(i) * columnStride
                         if Cal.key(day.0) == today {
                             V4.todayCol.frame(width: colW, height: height).offset(x: x)
                         }
-                        ForEach(Schedule.gaps(day.1, awake: store.awake, min: 60), id: \.0) { g in
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(V4.dash, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                                .frame(width: colW - 4, height: max(4, CGFloat(g.1 - g.0) / 60 * hourH - 2))
-                                .offset(x: x + 2, y: CGFloat(g.0 - startH * 60) / 60 * hourH + 1)
-                        }
                         ForEach(day.1) { o in
                             block(o, colW: colW)
-                                .offset(x: x + 2 + (o.half ? (colW - 4) / 2 : 0), y: CGFloat(o.start - startH * 60) / 60 * hourH + 1)
+                                .offset(x: x + (o.half ? colW / 2 : 0), y: CGFloat(o.start - startH * 60) / 60 * hourH + 1)
                         }
                     }
                     if week.contains(where: { Cal.key($0.0) == today }) {
@@ -164,7 +160,7 @@ struct WeekBoard: View {
                         if m >= startH * 60 && m <= endH * 60 {
                             let i = week.firstIndex { Cal.key($0.0) == today } ?? 0
                             Rectangle().fill(V4.brand).frame(width: colW, height: 1.5)
-                                .offset(x: gutter + CGFloat(i) * colW, y: CGFloat(m - startH * 60) / 60 * hourH)
+                                .offset(x: gutter + CGFloat(i) * columnStride, y: CGFloat(m - startH * 60) / 60 * hourH)
                         }
                     }
                 }
@@ -177,13 +173,13 @@ struct WeekBoard: View {
 
     @ViewBuilder private func block(_ o: Occ, colW: CGFloat) -> some View {
         let p = store.palette(for: o)
-        let w = (o.half ? (colW - 4) / 2 : colW - 4)
+        let w = o.half ? colW / 2 : colW
         let h = max(3, CGFloat(o.minutes) / 60 * hourH - 2)
         let life = o.kind == .life
         Button { onOcc(o) } label: {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
-                    .fill(life ? V4.lifeFill : p.blockColor())
+                    .fill(life ? V4.lifeFill : o.kind == .fixed ? V4.weekFixed : p.blockColor())
                 if h >= 22 && w >= 20 && !life {
                     Text(shortName(o.title, h: h))
                         .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(p.inkColor())
@@ -210,17 +206,15 @@ struct WeekBoard: View {
 struct Legend: View {
     var body: some View {
         HStack(spacing: 12) {
-            item(Palette.fixed.blockColor(), "固定")
+            item(V4.weekFixed, "固定")
             item(V4.lifeFill, "生活")
             item(Palette.goal(0).blockColor(), "目标")
             item(Palette.appt.blockColor(), "约定")
             item(Palette.task.blockColor(), "事项")
-            HStack(spacing: 4) {
-                RoundedRectangle(cornerRadius: 2).strokeBorder(V4.dash, style: StrokeStyle(lineWidth: 1, dash: [2, 2])).frame(width: 10, height: 10)
-                Text("空闲")
-            }
+            Text("留白为空闲")
         }
         .font(.system(size: 11)).foregroundStyle(V4.t2).frame(maxWidth: .infinity)
+        .accessibilityIdentifier("plan.weekLegend")
     }
     private func item(_ c: Color, _ t: String) -> some View {
         HStack(spacing: 4) { RoundedRectangle(cornerRadius: 2).fill(c).frame(width: 10, height: 10); Text(t) }

@@ -65,8 +65,18 @@ enum V4 {
     static let navigationHeight: CGFloat = 52
     static let navigationItemWidth: CGFloat = 56
     static let navigationInset: CGFloat = 6
-    static let navigationClearance: CGFloat = 88
-    static let navigationSelection = dyn(0xECEAF2, 0x393941)
+    static let navigationClearance: CGFloat = 90
+    static let navigationSurface = dyn(0xFFFFFF, 0x1B1B20).opacity(0.74)
+    static let navigationSelection = dyn(0xE1DDEB, 0x4B4856)
+    static let weekFixed = dyn(0xF3F1EE, 0x242429)
+    static let weekColumnSpacing: CGFloat = 4
+    static let celebrationWidth: CGFloat = 60
+    static let sectionSpacing: CGFloat = 20
+    static let cardInset: CGFloat = 12
+    static let cardSpacing: CGFloat = 8
+    static let panelRadius: CGFloat = 16
+    static let focusRing: CGFloat = 256
+    static let focusRingStroke: CGFloat = 22
 }
 
 struct ShadowMod: ViewModifier {
@@ -129,6 +139,7 @@ struct Palette: Sendable {
 
 enum V4Font {
     static let title = Font.system(size: 26, weight: .medium)
+    static let todayTitleSize: CGFloat = 36
     static let h1 = Font.system(size: 24, weight: .semibold)
     static let sheetTitle = Font.system(size: 20, weight: .semibold)
     static let nowTitle = Font.system(size: 17, weight: .semibold)

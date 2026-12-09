@@ -18,13 +18,9 @@ struct AISheet: View {
     var body: some View {
         SheetFrame(title: "收集与安排") {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "sparkle").foregroundStyle(V4.brand)
-                        Text("AI 排期这一版还没接入。下面的空档是按你的日程规则算的，确认了才会改日程。")
-                    }
-                    .font(V4Font.meta).foregroundStyle(V4.t2)
-                    .padding(12).background(V4.brandSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: V4.sectionSpacing) {
+                    Text("按日程找空档，确认后排入。")
+                        .font(V4Font.meta).foregroundStyle(V4.t2)
 
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("要做什么？", text: $title, axis: .vertical)
@@ -35,19 +31,15 @@ struct AISheet: View {
                         Stepper("大约要 \(Cal.dur(estimate))", value: $estimate, in: 5...480, step: 5)
                     }
                     .font(V4Font.body)
-                    .padding(14).v4Card(16)
+                    .padding(V4.cardInset).v4Card(V4.panelRadius)
 
                     if let p = plan {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(p.slots.isEmpty ? "截止前没有合适空档" : hasDeadline ? "截止前可安排 \(p.slots.count) 段" : "可安排 \(p.slots.count) 段").font(V4Font.cap).foregroundStyle(V4.t2)
-                            ForEach(Array(p.slots.enumerated()), id: \.offset) { i, s in
+                            ForEach(Array(p.slots.enumerated()), id: \.offset) { _, s in
                                 let d = Cal.date(s.day)
-                                HStack {
-                                    Text("\(i + 1)").font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.brandInk)
-                                        .frame(width: 24, height: 24).background(V4.brandSoft, in: Circle())
-                                    Text("周\(Cal.dayNames[Cal.weekday(d)]) \(Cal.md(d))  \(Cal.hm(s.start))–\(Cal.hm(s.end))")
-                                        .font(.system(size: 16, weight: .medium)).foregroundStyle(V4.ink)
-                                }
+                                Text("周\(Cal.dayNames[Cal.weekday(d)]) \(Cal.md(d))  \(Cal.hm(s.start))–\(Cal.hm(s.end))")
+                                    .font(V4Font.body).foregroundStyle(V4.ink)
                             }
                             if p.short > 0 {
                                 Text("还有 \(Cal.dur(p.short)) 未排。确认后，剩余工作会保留在收集箱。")

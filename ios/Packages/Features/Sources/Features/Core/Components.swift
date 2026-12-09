@@ -343,14 +343,18 @@ struct BottomBar: View {
             if #available(iOS 26, *) {
                 GlassEffectContainer(spacing: 0) {
                     HStack {
-                        tabs.glassEffect(.regular, in: .capsule)
+                        tabs
+                            .background(V4.navigationSurface, in: Capsule())
+                            .glassEffect(.regular, in: .capsule)
                         Spacer(minLength: 12)
                         ai.glassEffect(.regular.tint(V4.brand).interactive(), in: .circle)
                     }
                 }
             } else {
                 HStack {
-                    tabs.background(.regularMaterial, in: Capsule())
+                    tabs
+                        .background(V4.navigationSurface, in: Capsule())
+                        .background(.thickMaterial, in: Capsule())
                     Spacer(minLength: 12)
                     ai.background(V4.brand.opacity(0.85), in: Circle())
                         .background(.regularMaterial, in: Circle())

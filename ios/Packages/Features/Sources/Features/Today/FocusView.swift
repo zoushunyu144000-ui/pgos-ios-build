@@ -6,6 +6,7 @@ struct FocusView: View {
     @Environment(Router.self) private var router
     @State private var askOutcome = false
     @State private var askQuit = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -38,15 +39,15 @@ struct FocusView: View {
                         Spacer(minLength: 16)
                         ZStack {
                             Circle().fill(V4.brandSoft.opacity(0.55)).padding(13)
-                            Circle().stroke(V4.brandSoft, lineWidth: 24)
+                            Circle().stroke(V4.brandSoft, lineWidth: V4.focusRingStroke)
                             Circle().trim(from: 0, to: p)
-                                .stroke(V4.brand, style: StrokeStyle(lineWidth: 24, lineCap: .round))
+                                .stroke(V4.brand, style: StrokeStyle(lineWidth: V4.focusRingStroke, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
-                                .animation(.linear(duration: 1), value: p)
+                                .animation(reduceMotion ? nil : .linear(duration: 1), value: p)
                             Glyph(emoji: f.emoji, tint: V4.card, size: 112)
                         }
-                        .frame(width: 250, height: 250)
-                        Text(clock(secs)).font(.system(size: 54, weight: .medium, design: .rounded)).monospacedDigit().foregroundStyle(V4.ink)
+                        .frame(width: V4.focusRing, height: V4.focusRing)
+                        Text(clock(secs)).font(V4Font.num(48)).monospacedDigit().foregroundStyle(V4.ink)
                             .contentTransition(.numericText())
                             .padding(.top, 22)
                         Text(secs >= total ? "已到计划时间 · 超出 \(clock(secs - total))" : "计划 \(Cal.dur(f.plannedMinutes))")

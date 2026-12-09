@@ -10,7 +10,7 @@ struct ListsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: V4.sectionSpacing) {
                 HStack {
                     Text("清单").font(V4Font.title).foregroundStyle(V4.ink)
                     Spacer()
@@ -24,7 +24,7 @@ struct ListsView: View {
                         Button("放入") { capture() }.font(.system(size: 14, weight: .semibold))
                     }
                 }
-                .padding(.horizontal, 14).frame(height: 48).v4Card(14)
+                .padding(.horizontal, V4.cardInset).frame(minHeight: V4.cardH).v4Card()
 
                 let dl = store.deadlineTasks
                 if !dl.isEmpty {
@@ -90,7 +90,7 @@ struct ListsView: View {
                     }
                 }
             }
-            .padding(.horizontal, V4.pad).padding(.top, 8).padding(.bottom, 120)
+            .padding(.horizontal, V4.pad).padding(.top, 8).padding(.bottom, V4.navigationClearance)
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)

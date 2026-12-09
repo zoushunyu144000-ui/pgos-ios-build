@@ -16,13 +16,15 @@ struct ReviewView: View {
         let focusMin = entries.reduce(0) { $0 + $1.seconds } / 60
         let weekTitle: String = weekOffset == 0 ? "本周" : weekOffset == -1 ? "上周" : "\(Cal.md(mon))起"
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: V4.sectionSpacing) {
                 HStack {
                     Text("回顾").font(V4Font.title).foregroundStyle(V4.ink)
                     Spacer()
-                    Button { weekOffset -= 1 } label: { Image(systemName: "chevron.left").frame(width: 36, height: 36) }.accessibilityLabel("上一周")
+                    RoundButton(symbol: "chevron.left", label: "上一周") { weekOffset -= 1 }
                     Text(weekTitle).font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
-                    Button { weekOffset += 1 } label: { Image(systemName: "chevron.right").frame(width: 36, height: 36) }.disabled(weekOffset >= 0).accessibilityLabel("下一周")
+                    RoundButton(symbol: "chevron.right", label: "下一周") { weekOffset += 1 }
+                        .disabled(weekOffset >= 0)
+                        .opacity(weekOffset >= 0 ? 0.45 : 1)
                 }
 
                 Text(insight(comps: comps.count, growDone: growDone.count, growAll: growPlanned.count, focus: focusMin))
@@ -79,7 +81,7 @@ struct ReviewView: View {
                     }
                 }
             }
-            .padding(.horizontal, V4.pad).padding(.top, 8).padding(.bottom, 120)
+            .padding(.horizontal, V4.pad).padding(.top, 8).padding(.bottom, V4.navigationClearance)
         }
         .scrollIndicators(.hidden)
     }
@@ -95,7 +97,7 @@ struct ReviewView: View {
             Text(v).font(V4Font.num(26)).foregroundStyle(V4.ink).monospacedDigit()
             Text(t).font(V4Font.meta).foregroundStyle(V4.t2)
         }
-        .padding(14).frame(maxWidth: .infinity, alignment: .leading).v4Card(16)
+        .padding(V4.cardInset).frame(maxWidth: .infinity, alignment: .leading).v4Card(V4.panelRadius)
     }
 
     /// 时间分布：这周的安排（计划）按类别；空闲 = 清醒时间里没安排的部分
