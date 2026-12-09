@@ -45,10 +45,12 @@ final class TakeoverFlows: XCTestCase {
         let win = app.windows.firstMatch
         win.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).press(forDuration: 0.05, thenDragTo: win.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
         // 周六那一列、傍晚偏晚的位置（示例数据里周末晚上是空的）
+        // 竖向翻到傍晚（周末晚上是空的），再点最右一列
+        for _ in 0..<2 { win.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.7)).press(forDuration: 0.05, thenDragTo: win.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.15))) }
         win.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.45)).tap()
 
         let title = app.textFields["quickadd.title"]
-        XCTAssertTrue(title.waitForExistence(timeout: 5), "点空白后没有弹出新增面板")
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "点空白后没有弹出新增面板 " + app.debugDescription)
         title.typeText("T1209 空白新增")
         let hour = app.buttons["quickadd.dur.60"]
         XCTAssertTrue(hour.exists)
