@@ -261,7 +261,54 @@ final class AppStore {
     func saveAppointment(_ a: Appointment) { commit("约定：\(a.title)", upserts: [.appointment(a)]) }
     func deleteAppointment(_ a: Appointment) { commit("删除约定：\(a.title)", deletes: [.appointment(a)]) }
     func saveTask(_ t: TaskItem, title: String? = nil) { commit(title ?? "事项：\(t.title)", upserts: [.task(t)]) }
-    func deleteTask(_ t: TaskItem) { commit("删除事项：\(t.title)", deletes: [.task(t)]) }
+
+    func taskDeleteProtection(_ task: TaskItem) -> String? {
+        if task.doneAt != nil || data.completions.contains(where: { $0.taskID == task.id }) { return "已有完成记录" }
+        if task.partOf != nil { return "属于拆分项目" }
+        return nil
+    }
+
+    @discardableResult
+    func deleteTask(_ task: TaskItem) -> Bool {
+        guard taskDeleteProtection(task) == nil else { return false }
+        commit("删除事项：\(task.title)", deletes: [.task(task)])
+        return true
+    }
+
+    /// 同一清单内的用户排序直接调整持久化数组；固定时间仍由日程构建器按时间排序。
+    func reorderTask(_ id: UUID, before targetID: UUID) {
+        guard id != targetID,
+              let source = data.tasks.firstIndex(where: { $0.id == id }),
+              let target = data.tasks.firstIndex(where: { $0.id == targetID }) else { return }
+        let task = data.tasks.remove(at: source)
+        let insertion = source < target ? target - 1 : target
+        data.tasks.insert(task, at: insertion)
+        save()
+    }
+
+    @discardableResult
+    func moveTasks(_ ids: Set<UUID>, to list: TaskList, personalListID: UUID? = nil) -> Int {
+        let moved: [Entity] = data.tasks.filter { ids.contains($0.id) }.map { original in
+            var task = original
+            task.list = list
+            task.personalListID = personalListID
+            return .task(task)
+        }
+        guard !moved.isEmpty else { return 0 }
+        commit("批量移动 \(moved.count) 件事项", upserts: moved)
+        return moved.count
+    }
+
+    /// 返回受保护、未删除的事项；其余事项作为一个变更集删除，可整体撤销。
+    @discardableResult
+    func deleteTasks(_ ids: Set<UUID>) -> [TaskItem] {
+        let selected = data.tasks.filter { ids.contains($0.id) }
+        let protected = selected.filter { taskDeleteProtection($0) != nil }
+        let protectedIDs = Set(protected.map(\.id))
+        let deletions = selected.filter { !protectedIDs.contains($0.id) }.map(Entity.task)
+        if !deletions.isEmpty { commit("批量删除 \(deletions.count) 件事项", deletes: deletions) }
+        return protected
+    }
 
     /// 周/日时间网格统一改期入口。模板展开出的固定、生活和目标时段只读，避免手势误改正常周。
     /// 返回改期后与该日其他安排的冲突；nil 表示该类型被锁定或来源已经不存在。
@@ -349,6 +396,14 @@ final class AppStore {
         l.swapAt(i, i + d)
         commit("调整清单顺序", upserts: [.personalLists(l)])
     }
+    func reorderPersonalList(_ id: UUID, before targetID: UUID) {
+        guard id != targetID, var lists = data.personalLists,
+              let source = lists.firstIndex(where: { $0.id == id }),
+              let target = lists.firstIndex(where: { $0.id == targetID }) else { return }
+        let item = lists.remove(at: source)
+        lists.insert(item, at: source < target ? target - 1 : target)
+        commit("调整清单顺序", upserts: [.personalLists(lists)])
+    }
     /// 删清单：里面的条目搬回收集箱，不删条目
     func deletePersonalList(_ id: UUID) {
         guard let personalList = personalLists.first(where: { $0.id == id }) else { return }
@@ -402,6 +457,21 @@ final class AppStore {
         a.priority = pb
         b.priority = pa
         commit("调整优先级：\(g.title)", upserts: [.goal(a), .goal(b)])
+    }
+    func reorderGoal(_ id: UUID, before targetID: UUID) {
+        guard id != targetID else { return }
+        var goals = activeGoals
+        guard let source = goals.firstIndex(where: { $0.id == id }),
+              let target = goals.firstIndex(where: { $0.id == targetID }) else { return }
+        let moved = goals.remove(at: source)
+        goals.insert(moved, at: source < target ? target - 1 : target)
+        let updates = goals.enumerated().compactMap { index, goal -> Entity? in
+            guard goal.priority != index else { return nil }
+            var updated = goal
+            updated.priority = index
+            return .goal(updated)
+        }
+        if !updates.isEmpty { commit("调整目标优先级", upserts: updates) }
     }
 
     /// 阶段验收（只能用户确认）：当前阶段 accepted，下一阶段 active，沿用原来的每周时间

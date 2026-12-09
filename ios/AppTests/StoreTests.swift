@@ -300,23 +300,6 @@ struct StoreTests {
         #expect(migrated.timeZoneID == "Asia/Shanghai")
     }
 
-    @Test func 写出旧版v1夹具供模拟器重启实测() throws {
-        var old = AppData()
-        old.version = 1
-        old.timeZoneID = nil
-        old.updatedAt = nil
-        old.revision = nil
-        old.deletions = nil
-        let a = TaskItem(title: "旧以后想做-学摄影", list: .someday)
-        let b = TaskItem(title: "旧收集箱-订机票", list: .inbox)
-        old.tasks = [a, b]
-        old.completions = [Completion(key: "t:" + a.id.uuidString, day: Cal.key(now), title: a.title,
-                                      minutes: nil, plannedMinutes: 30, goalID: nil, stageID: nil)]
-        let data = try JSONEncoder().encode(old)
-        try data.write(to: URL(fileURLWithPath: "/tmp/pgos-v1-fixture.json"), options: .atomic)
-        #expect(data.count > 10)
-    }
-
     @Test func 重启从同一文件读回并保留版本和UUID() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pgos-store-test-" + UUID().uuidString, isDirectory: true)
         let url = directory.appendingPathComponent("data.json")
@@ -502,4 +485,60 @@ struct StoreTests {
         #expect(!s.scheduleTask(task, day: Cal.key(now), start: 19 * 60, minutes: 15))
         #expect(s.scheduleTask(task, day: Cal.key(now), start: 20 * 60 + 30, minutes: 30))
     }
-}
+
+    @Test func 事项拖动顺序会持久化到重启后() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pgos-order-test-" + UUID().uuidString, isDirectory: true)
+        let url = directory.appendingPathComponent("data.json")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = AppStore(ephemeral: false, fixedNow: now, storageURL: url, backupsEnabled: false)
+        let a = TaskItem(title: "甲", list: .inbox)
+        let b = TaskItem(title: "乙", list: .inbox)
+        let c = TaskItem(title: "丙", list: .inbox)
+        first.saveTask(a); first.saveTask(b); first.saveTask(c)
+        first.reorderTask(c.id, before: a.id)
+        #expect(Array(first.data.tasks.map(\.id).prefix(3)) == [c.id, a.id, b.id])
+        let second = AppStore(ephemeral: false, fixedNow: now, storageURL: url, backupsEnabled: false)
+        #expect(Array(second.data.tasks.map(\.id).prefix(3)) == [c.id, a.id, b.id])
+    }
+
+    @Test func 批量移动到自建清单作为一个变更集并可撤销() throws {
+        let s = sample()
+        let listID = try #require(s.addPersonalList(name: "项目"))
+        let tasks = Array(s.data.tasks.prefix(2))
+        let beforeChanges = s.data.changes.count
+        #expect(s.moveTasks(Set(tasks.map(\.id)), to: .someday, personalListID: listID) == 2)
+        #expect(tasks.allSatisfy { task in s.data.tasks.first { $0.id == task.id }?.personalListID == listID })
+        #expect(s.data.changes.count == beforeChanges + 1)
+        s.undo(try #require(s.data.changes.first?.id))
+        #expect(tasks.allSatisfy { original in s.data.tasks.first { $0.id == original.id } == original })
+    }
+
+    @Test func 批量删除保护完成记录和拆分项目() throws {
+        let s = sample()
+        let plain = TaskItem(title: "可删除", list: .inbox)
+        var project = TaskItem(title: "项目步骤", list: .next)
+        project.partOf = "发布应用"
+        let completed = TaskItem(title: "已完成", list: .next)
+        s.saveTask(plain); s.saveTask(project); s.saveTask(completed)
+        s.complete(s.occ(for: completed), minutes: nil, countsForOutcome: false)
+        let protected = s.deleteTasks([plain.id, project.id, completed.id])
+        #expect(Set(protected.map(\.id)) == Set([project.id, completed.id]))
+        #expect(!s.data.tasks.contains { $0.id == plain.id })
+        #expect(s.data.tasks.contains { $0.id == project.id })
+        #expect(s.data.tasks.contains { $0.id == completed.id })
+    }
+
+    @Test func 自建清单和目标拖动顺序可保存并撤销() throws {
+        let s = sample()
+        let first = try #require(s.addPersonalList(name: "一"))
+        let second = try #require(s.addPersonalList(name: "二"))
+        s.reorderPersonalList(second, before: first)
+        #expect(s.personalLists.map(\.id) == [second, first])
+        s.undo(try #require(s.data.changes.first?.id))
+        #expect(s.personalLists.map(\.id) == [first, second])
+
+        let goals = s.activeGoals
+        guard goals.count > 1 else { return }
+        s.reorderGoal(goals[1].id, before: goals[0].id)
+        #expect(s.activeGoals.first?.id == goals[1].id)
+    }}

@@ -119,10 +119,12 @@ struct WeekBoard: View {
     @Environment(AppStore.self) private var store
     @State private var sel: (col: Int, a: Int, b: Int)?
     @State private var drag: BlockDrag?
+    @State private var zoomLevel = V4.defaultWeekZoom
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let colMin: CGFloat = 74
-    private let hourH: CGFloat = 48
+    private let colMin: CGFloat = 43
     private let gutter: CGFloat = 26
+
+    private var hourH: CGFloat { V4.weekHourHeights[zoomLevel] }
 
     private struct BlockDrag: Equatable {
         var id: String
@@ -141,6 +143,25 @@ struct WeekBoard: View {
         let totalW = gutter + 7 * colMin + 6 * V4.weekColumnSpacing
         ScrollView(.horizontal, showsIndicators: false) {
         VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text("周总览").font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.ink)
+                Button("日详情") { onDay(week.first(where: { Cal.key($0.0) == today })?.0 ?? week[0].0) }
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(V4.t2)
+                    .frame(minHeight: V4.touchTarget)
+                Spacer(minLength: 4)
+                Button { zoomLevel = max(0, zoomLevel - 1) } label: {
+                    Image(systemName: "minus.magnifyingglass").frame(width: V4.touchTarget, height: V4.touchTarget)
+                }
+                .disabled(zoomLevel == 0)
+                .accessibilityLabel("缩小周看板")
+                Button { zoomLevel = min(V4.weekHourHeights.count - 1, zoomLevel + 1) } label: {
+                    Image(systemName: "plus.magnifyingglass").frame(width: V4.touchTarget, height: V4.touchTarget)
+                }
+                .disabled(zoomLevel == V4.weekHourHeights.count - 1)
+                .accessibilityLabel("放大周看板")
+            }
+            .frame(width: totalW - gutter)
+            .padding(.leading, gutter)
             HStack(spacing: V4.weekColumnSpacing) {
                 ForEach(week, id: \.0) { item in
                     let d = item.0
@@ -254,6 +275,13 @@ struct WeekBoard: View {
         .frame(width: totalW)
         .padding(.trailing, 6)
         }
+        .simultaneousGesture(
+            MagnificationGesture().onEnded { scale in
+                if scale > 1.08 { zoomLevel = min(V4.weekHourHeights.count - 1, zoomLevel + 1) }
+                if scale < 0.92 { zoomLevel = max(0, zoomLevel - 1) }
+            }
+        )
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: zoomLevel)
         .padding(.vertical, 8)
         .v4Card(18)
     }

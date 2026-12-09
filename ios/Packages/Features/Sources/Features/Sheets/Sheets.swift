@@ -39,39 +39,79 @@ struct OccSheet: View {
             if o.kind != .life {
                 if done {
                     let c = store.completion(o.key)
-                    let actual: String = c?.minutes.map { " · 实际 \(Cal.dur($0))" } ?? ""
+                    let actual: String = c?.minutes.map { " · 实际 \(Cal.dur($0))" } ?? " · 实际未记录"
                     let counted: String = c?.countsForOutcome == true ? " · 算本周成果" : ""
                     Text("已完成" + actual + counted)
                         .font(V4Font.body).foregroundStyle(V4.ink)
-                    PillButton(title: c?.minutes == nil && c?.note == nil ? "补充完成记录" : "编辑完成记录", kind: .secondary) {
-                        router.sheet = .finish(o)
+                    HStack(spacing: 8) {
+                        shortcut("完成记录", "square.and.pencil") { router.sheet = .finish(o) }
+                        shortcut("撤销完成", "arrow.uturn.backward") {
+                            store.uncomplete(o.key)
+                            router.say("已取消完成", store: store)
+                            dismiss()
+                        }
                     }
-                    PillButton(title: "取消完成", kind: .secondary) {
-                        store.uncomplete(o.key)
-                        router.say("已取消完成", store: store)
-                        dismiss()
+                } else if o.kind == .task, let task = store.data.tasks.first(where: { $0.id == o.sourceID }) {
+                    HStack(spacing: 6) {
+                        Menu {
+                            ForEach(TaskList.allCases.filter { $0 != .someday }, id: \.self) { list in
+                                Button(list.title) { move(task, to: list) }
+                            }
+                            ForEach(store.personalLists) { list in
+                                Button(list.emoji + " " + list.name) { move(task, to: .someday, personalListID: list.id) }
+                            }
+                        } label: {
+                            shortcutLabel("移到清单", "folder")
+                        }
+                        shortcut("开始", "play.fill") {
+                            store.startFocus(o)
+                            dismiss()
+                            router.showFocus = true
+                        }
+                        shortcut("跳过", "forward.end") {
+                            store.complete(o, minutes: nil, countsForOutcome: false)
+                            router.say("已完成，实际时长未记录；可撤销", store: store)
+                            dismiss()
+                        }
+                        shortcut("重新安排", "calendar") { edit() }
                     }
-                    .frame(maxWidth: .infinity)
                 } else {
-                    PillButton(title: "开始专注", symbol: "play.fill") {
-                        store.startFocus(o)
-                        dismiss()
-                        router.showFocus = true
+                    HStack(spacing: 8) {
+                        shortcut("开始", "play.fill") {
+                            store.startFocus(o)
+                            dismiss()
+                            router.showFocus = true
+                        }
+                        shortcut("完成", "checkmark") { router.sheet = .finish(o) }
                     }
-                    PillButton(title: "标记完成", kind: .secondary) {
-                        router.sheet = .finish(o)
-                    }
-                    .frame(maxWidth: .infinity)
                 }
             }
             Button(editText) { edit() }
                 .font(.system(size: 15, weight: .medium)).frame(maxWidth: .infinity)
         }
         .padding(V4.pad)
-        .presentationDetents([.medium])
+        .presentationSizing(.fitted)
         .presentationBackground(V4.sheet)
     }
 
+    private func shortcut(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { shortcutLabel(title, symbol) }.buttonStyle(.plain)
+    }
+
+    private func shortcutLabel(_ title: String, _ symbol: String) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+            Text(title).font(.system(size: 11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(V4.ink).frame(maxWidth: .infinity, minHeight: 52).background(V4.soft, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
+    }
+
+    private func move(_ task: TaskItem, to list: TaskList, personalListID: UUID? = nil) {
+        if store.moveTasks([task.id], to: list, personalListID: personalListID) > 0 {
+            router.say("已移动，可撤销", store: store)
+        }
+    }
     private var kindText: String {
         switch occ.kind {
         case .fixed: "固定行程"

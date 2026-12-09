@@ -115,14 +115,7 @@ public struct AppRootView: View {
         }
         .overlay(alignment: .bottomTrailing) {
             VStack(alignment: .trailing, spacing: 10) {
-                Button { router.sheet = .ai } label: {
-                    Image(systemName: "sparkle").font(.system(size: 18, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("AI 与收集")
-                .accessibilityIdentifier("ai.orb")
+
                 if let t = router.toast {
                     ToastView(text: t.text, undo: t.undo.map { id in { store.undo(id); router.toast = ToastMsg(text: "已撤销", undo: nil) } })
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -131,9 +124,17 @@ public struct AppRootView: View {
                             if router.toast?.id == t.id { withAnimation { router.toast = nil } }
                         }
                 }
+                Button { router.sheet = .ai } label: {
+                    Image(systemName: "sparkle").font(.system(size: 17, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("AI 与收集")
+                .accessibilityIdentifier("ai.orb")
             }
             .padding(.trailing, 16)
-            .padding(.bottom, 64)
+            .padding(.bottom, 6)
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: router.toast)
         }
         .modifier(TourCaption())

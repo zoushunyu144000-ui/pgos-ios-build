@@ -14,7 +14,7 @@ struct TodayView: View {
     var body: some View {
         TimelineView(.everyMinute) { _ in
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 5) {
                     topBar
                     titleRow
                     weekStrip
@@ -30,7 +30,7 @@ struct TodayView: View {
                     }
                 }
                 .padding(.horizontal, V4.pad)
-                .padding(.top, 6)
+                .padding(.top, -2)
                 .padding(.bottom, V4.navigationClearance)
             }
             .scrollIndicators(.hidden)
@@ -114,7 +114,7 @@ struct TodayView: View {
             Text("\(Cal.month(date))月\(Cal.dayNumber(date))日")
                 .font(.system(size: 14, weight: .medium)).tracking(2).foregroundStyle(V4.ink)
         }
-        .padding(.top, 2)
+        .padding(.top, -2)
     }
 
     private var weekStrip: some View {
@@ -225,6 +225,20 @@ struct TodayView: View {
                         .accessibilityElement(children: .contain)
                         .accessibilityLabel(t.title)
                         .accessibilityIdentifier("today.unscheduledTask")
+                        .draggable(t.id.uuidString)
+                        .dropDestination(for: String.self) { values, _ in
+                            guard let value = values.first, let source = UUID(uuidString: value) else { return false }
+                            store.reorderTask(source, before: t.id)
+                            return true
+                        }
+                        .contextMenu {
+                            Button("完成") { check(o) }
+                            Button("重新安排") { router.sheet = .task(t) }
+                            Button("删除", role: .destructive) {
+                                if store.deleteTask(t) { router.say("已删除，可撤销", store: store) }
+                                else { router.say("有关联记录，不能直接删除", store: store, undoable: false) }
+                            }
+                        }
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
@@ -291,12 +305,12 @@ struct TodayView: View {
     private func section<C: View>(id: String, title: String, symbol: String, fill: Color, count: Int, @ViewBuilder content: () -> C) -> some View {
         let open = !shut.contains(id)
         let body = content()
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: V4.cardSpacing) {
             TimePill(symbol: symbol, title: title, count: count, fill: fill, open: open) {
                 if open { shut.insert(id) } else { shut.remove(id) }
             }
             .accessibilityIdentifier("fold.\(id)")
-            Collapsible(open: open) { VStack(spacing: 10) { body } }
+            Collapsible(open: open) { VStack(spacing: V4.cardSpacing) { body } }
         }
     }
 

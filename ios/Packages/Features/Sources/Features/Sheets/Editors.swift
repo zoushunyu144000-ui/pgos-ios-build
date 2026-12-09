@@ -139,6 +139,15 @@ struct TaskEditor: View {
                         }
                     }
                 }.v4Row()
+                Section {
+                    LabeledContent("提醒", value: "尚未接通")
+                    LabeledContent("重复", value: "固定重复请用正常周")
+                    if let completion = store.completion("t:" + t.id.uuidString) {
+                        LabeledContent("完成信息", value: completion.minutes.map { "实际 " + Cal.dur($0) } ?? "实际未记录")
+                    }
+                } footer: {
+                    Text("提醒目前不会发送系统通知；保存日期只用于截止和排期，不会假装已提醒。")
+                }.v4Row()
                 if !isNew {
                     Section {
                         if t.doneAt != nil {
@@ -152,9 +161,12 @@ struct TaskEditor: View {
                             }
                         }
                         Button("删除这件事", role: .destructive) {
-                            store.deleteTask(t)
-                            router.say("已删除", store: store)
-                            dismiss()
+                            if store.deleteTask(t) {
+                                router.say("已删除，可撤销", store: store)
+                                dismiss()
+                            } else {
+                                router.say("有关联完成记录或拆分项目，不能直接删除", store: store, undoable: false)
+                            }
                         }
                     }.v4Row()
                 }
@@ -213,6 +225,7 @@ struct AppointmentEditor: View {
                     DatePicker("结束", selection: minuteBinding($a.end), displayedComponents: .hourAndMinute)
                     if a.end <= a.start { Text("结束要晚于开始").font(V4Font.meta).foregroundStyle(V4.warn) }
                 }.v4Row()
+
                 if !isNew {
                     Section {
                         Button("删除这个约定", role: .destructive) {

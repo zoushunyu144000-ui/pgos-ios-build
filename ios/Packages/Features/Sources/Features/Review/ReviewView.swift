@@ -31,15 +31,20 @@ struct ReviewView: View {
             VStack(alignment: .leading, spacing: V4.sectionSpacing) {
                 header
 
-                Text(summary(completions: completions, planned: plannedGoalMinutes, actual: actualGoalMinutes))
-                    .font(.system(size: 15)).foregroundStyle(V4.t2)
-
-                HStack(spacing: 8) {
-                    stat(actualGoalMinutes.map(Cal.dur) ?? "未记录", "实际目标时间")
-                    stat(Cal.dur(plannedGoalMinutes), "计划目标时间")
-                    stat("\(completions.count)", "已完成事项")
+                VStack(alignment: .leading, spacing: 8) {
+                    CapTitle(text: "摘要")
+                    Text(summary(completions: completions, planned: plannedGoalMinutes, actual: actualGoalMinutes))
+                        .font(.system(size: 15)).foregroundStyle(V4.t2)
+                    Group16 {
+                        ListRow(title: "实际目标时间", trailing: actualGoalMinutes.map(Cal.dur) ?? "未记录", showChevron: false)
+                        Divider()
+                        ListRow(title: "计划目标时间", trailing: Cal.dur(plannedGoalMinutes), showChevron: false)
+                        Divider()
+                        ListRow(title: "已完成事项", trailing: "\(completions.count)", showChevron: false)
+                        Divider()
+                        ListRow(title: "计划剩余 / 自由时间", subtitle: "没有实际记录时只显示计划值", trailing: Cal.dur(plannedFree), showChevron: false)
+                    }
                 }
-                stat(Cal.dur(plannedFree), "计划剩余 / 自由时间（无实际记录）")
 
                 planActual(planned: plannedGoalMinutes, actual: actualGoalMinutes)
                 goalResults(completions: completions, planned: plannedGoal)
@@ -94,15 +99,6 @@ struct ReviewView: View {
         guard let actual else { return "完成了 \(completions.count) 件；实际时长都未记录，因此不生成效率判断。" }
         if planned == 0 { return "完成了 \(completions.count) 件，记录到 \(Cal.dur(actual)) 目标投入；这段时间没有计划目标时段。" }
         return "完成了 \(completions.count) 件，目标实际投入 \(Cal.dur(actual)) / 计划 \(Cal.dur(planned))。"
-    }
-
-    private func stat(_ value: String, _ title: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(value).font(value.count > 6 ? .system(size: 16, weight: .semibold) : V4Font.num(24))
-                .foregroundStyle(V4.ink).minimumScaleFactor(0.75).lineLimit(1)
-            Text(title).font(V4Font.meta).foregroundStyle(V4.t2).lineLimit(2)
-        }
-        .padding(12).frame(maxWidth: .infinity, minHeight: 72, alignment: .leading).v4Card(16)
     }
 
     private func planActual(planned: Int, actual: Int?) -> some View {

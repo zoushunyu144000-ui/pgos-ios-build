@@ -23,7 +23,18 @@ struct GoalsList: View {
                 Text("还没有进行中的目标。点右上角 ＋ 新建一个。").font(V4Font.meta).foregroundStyle(V4.t2)
             }
             ForEach(store.activeGoals) { g in
-                Button { router.sheet = .goal(g.id) } label: { GoalCard(goal: g) }.buttonStyle(PressStyle())
+                Button { router.sheet = .goal(g.id) } label: { GoalCard(goal: g) }
+                    .buttonStyle(PressStyle())
+                    .draggable(g.id.uuidString)
+                    .dropDestination(for: String.self) { values, _ in
+                        guard let value = values.first, let source = UUID(uuidString: value) else { return false }
+                        store.reorderGoal(source, before: g.id)
+                        return true
+                    }
+                    .contextMenu {
+                        Button("优先级提前") { store.move(g, by: -1) }
+                        Button("优先级往后") { store.move(g, by: 1) }
+                    }
             }
 
             Group16 {

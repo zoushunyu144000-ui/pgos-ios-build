@@ -207,17 +207,23 @@ struct TaskCard: View {
     var body: some View {
         HStack(spacing: 8) {
             Glyph(emoji: emoji, tint: tint, size: V4.taskGlyph).opacity(done ? 0.55 : 1)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(V4Font.cardTitle)
-                    .foregroundStyle(done ? V4.doneText : V4.ink).strikethrough(done, color: V4.doneText)
-                    .lineLimit(2)
-                Text("\(Text(subtitle).foregroundStyle(done ? V4.doneText : V4.meta2))\(Text(accent.map { "  ·  " + $0 } ?? "").foregroundStyle(V4.deadline).fontWeight(.medium))")
-                    .font(.system(size: 13)).lineLimit(1)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title).font(V4Font.cardTitle)
+                        .foregroundStyle(done ? V4.doneText : V4.ink).strikethrough(done, color: V4.doneText)
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
+                    Text(subtitle).font(V4Font.meta).foregroundStyle(done ? V4.doneText : V4.meta2)
+                        .lineLimit(1).minimumScaleFactor(0.82)
+                }
+                if let accent {
+                    Text(accent).font(V4Font.meta).fontWeight(.medium).foregroundStyle(V4.deadline).lineLimit(1)
+                }
             }
             Spacer(minLength: 4)
             if let onCheck { CheckCircle(on: done, action: onCheck).padding(.trailing, -9) }
         }
-        .padding(.leading, 11).padding(.trailing, 11).padding(.vertical, 3).frame(minHeight: V4.cardH)
+        .padding(.leading, 10).padding(.trailing, 10).padding(.vertical, 2).frame(minHeight: V4.cardH)
         .modifier(V8CardMod(radius: 14))
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: done)
     }

@@ -123,6 +123,8 @@ struct FinishSheet: View {
     @State private var note = ""
     @State private var difficulty = ""
     @State private var nextStep = ""
+    @State private var countsOutcome = false
+    @State private var showDetails = false
 
     init(occ: Occ) {
         self.occ = occ
@@ -144,21 +146,33 @@ struct FinishSheet: View {
                     Text("\(Cal.hm(occ.start))–\(Cal.hm(occ.end))").font(V4Font.meta).foregroundStyle(V4.t2)
                 }
             }
-            Toggle("记录实际时长", isOn: $hasActual)
-            if hasActual {
-                Stepper(value: $minutes, in: 5...600, step: 5) {
-                    Text("实际用了 \(Cal.dur(minutes))").font(V4Font.body).foregroundStyle(V4.ink)
+            DisclosureGroup(isExpanded: $showDetails) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle("记录实际时长", isOn: $hasActual)
+                    if hasActual {
+                        Stepper(value: $minutes, in: 5...600, step: 5) {
+                            Text("实际用了 \(Cal.dur(minutes))").font(V4Font.body).foregroundStyle(V4.ink)
+                        }
+                    }
+                    TextField("结果或一句话备注（可不填）", text: $note, axis: .vertical)
+                    TextField("遇到什么困难（可不填）", text: $difficulty, axis: .vertical)
+                    TextField("下一步 / 需要跟进（可不填）", text: $nextStep, axis: .vertical)
+                }
+                .padding(.top, 8)
+            } label: {
+                Text("补充实际时长、备注与下一步").font(V4Font.body).foregroundStyle(V4.ink)
+                    .frame(minHeight: V4.touchTarget)
+            }
+            if let g, let s {
+                Toggle(isOn: $countsOutcome) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("算一次本周成果").font(V4Font.body).foregroundStyle(V4.ink)
+                        Text("\(s.weeklyOutcome) · 已 \(store.outcomeCount(goal: g))/\(s.weeklyTarget)")
+                            .font(V4Font.meta).foregroundStyle(V4.t2)
+                    }
                 }
             }
-            TextField("结果或一句话备注（可不填）", text: $note, axis: .vertical)
-            TextField("遇到什么困难（可不填）", text: $difficulty, axis: .vertical)
-            TextField("下一步 / 需要跟进（可不填）", text: $nextStep, axis: .vertical)
-            if let g, let s {
-                Text("本周成果：\(s.weeklyOutcome)（已 \(store.outcomeCount(goal: g))/\(s.weeklyTarget)）")
-                    .font(V4Font.meta).foregroundStyle(V4.t2)
-            }
-            if s != nil { PillButton(title: "保存，算一次本周成果") { done(true) } }
-            PillButton(title: store.completion(occ.key) == nil ? "完成并保存" : "保存记录", kind: .secondary) { done(false) }
+            PillButton(title: store.completion(occ.key) == nil ? "完成并保存" : "保存记录") { done(countsOutcome) }
                 .frame(maxWidth: .infinity)
             if store.completion(occ.key) == nil {
                 Button("跳过记录，直接完成") { skip() }
@@ -166,7 +180,7 @@ struct FinishSheet: View {
             }
         }
         .padding(V4.pad)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.fraction(0.42), .large])
         .presentationBackground(V4.sheet)
         .onAppear { loadExisting() }
     }
@@ -201,6 +215,7 @@ struct FinishSheet: View {
             note = completion.note ?? ""
             difficulty = completion.difficulty ?? ""
             nextStep = completion.nextStep ?? ""
+            countsOutcome = completion.countsForOutcome
         } else if let seconds = store.data.entries.filter({ $0.key == occ.key }).map(\.seconds).max() {
             hasActual = true
             minutes = max(1, Int((Double(seconds) / 60).rounded()))
