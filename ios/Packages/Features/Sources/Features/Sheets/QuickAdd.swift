@@ -30,6 +30,22 @@ enum SlotMath {
     static func overlaps(_ items: [Occ], start: Int, end: Int) -> [Occ] {
         items.filter { $0.start < end && $0.end > start }
     }
+
+    /// 长按拖动：整块按手指竖向位移平移，吸附 15 分钟，不出 firstHour…24:00
+    static func moved(start: Int, end: Int, deltaY: CGFloat, hourHeight: CGFloat, firstHour: Int) -> (Int, Int) {
+        let len = end - start
+        let raw = start + Int((deltaY / hourHeight * 60).rounded())
+        let snapped = Int((Double(raw) / Double(snap)).rounded()) * snap
+        let s = min(max(snapped, firstHour * 60), 24 * 60 - len)
+        return (s, s + len)
+    }
+
+    /// 拖下沿改时长：最短 15 分钟，不过 24:00
+    static func resized(start: Int, end: Int, deltaY: CGFloat, hourHeight: CGFloat) -> (Int, Int) {
+        let raw = end + Int((deltaY / hourHeight * 60).rounded())
+        let snapped = Int((Double(raw) / Double(snap)).rounded()) * snap
+        return (start, min(max(snapped, start + snap), 24 * 60))
+    }
 }
 
 /// 轻量新增：点空白后弹出，日期和时间已带好，填名字、选时长就能存

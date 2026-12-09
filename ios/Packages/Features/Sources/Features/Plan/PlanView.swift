@@ -252,8 +252,34 @@ struct DayZoom: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @State private var showList = false
+    @State private var drag: DragState?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let hourH: CGFloat = 64
     private let gutter: CGFloat = 40
+
+    struct DragState: Equatable { var id: String; var dy: CGFloat; var resize: Bool }
+
+    /// 长按拖动/拖下沿松手后落盘：只改约定和排了时间的事项；碰到固定行程不覆盖，只提示
+    private func commit(_ o: Occ, _ new: (Int, Int), in items: [Occ]) {
+        guard new.0 != o.start || new.1 != o.end else { return }
+        switch o.kind {
+        case .appt:
+            guard var a = store.data.appointments.first(where: { $0.id == o.sourceID }) else { return }
+            a.start = new.0; a.end = new.1
+            store.saveAppointment(a)
+        case .task:
+            guard var t = store.data.tasks.first(where: { $0.id == o.sourceID }) else { return }
+            t.start = new.0; t.end = new.1
+            store.saveTask(t)
+        default: return
+        }
+        let hit = SlotMath.overlaps(items.filter { $0.key != o.key && $0.kind == .fixed }, start: new.0, end: new.1)
+        if let f = hit.first {
+            router.say("已改到 \(Cal.hm(new.0))–\(Cal.hm(new.1))，和「\(f.title)」重叠，固定行程没动", store: store)
+        } else {
+            router.say("已改到 \(Cal.hm(new.0))–\(Cal.hm(new.1))", store: store)
+        }
+    }
 
     var body: some View {
         let r = store.day(date)
@@ -325,30 +351,82 @@ struct DayZoom: View {
                     let p = store.palette(for: o)
                     let bw = o.half ? w / 2 - 2 : w
                     let bh = CGFloat(o.minutes) / 60 * hourH
-                    Button { router.sheet = .occ(o) } label: {
-                        HStack(alignment: .top, spacing: 6) {
-                            if bh >= 40 { Text(o.emoji).font(.system(size: 13)) }
-                            if bh >= 16 {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(o.title).font(V4Font.meta).lineLimit(1)
-                                    if bh >= 32 {
-                                        Text("\(Cal.hm(o.start))–\(Cal.hm(o.end))").font(.system(size: 11.5))
-                                    }
+                    let movable = o.kind == .appt || o.kind == .task
+                    let live = drag?.id == o.id ? drag : nil
+                    let shown: (Int, Int) = {
+                        guard let l = live else { return (o.start, o.end) }
+                        return l.resize
+                            ? SlotMath.resized(start: o.start, end: o.end, deltaY: l.dy, hourHeight: hourH)
+                            : SlotMath.moved(start: o.start, end: o.end, deltaY: l.dy, hourHeight: hourH, firstHour: startH)
+                    }()
+                    let sh = CGFloat(shown.1 - shown.0) / 60 * hourH
+                    let label = HStack(alignment: .top, spacing: 6) {
+                        if bh >= 40 { Text(o.emoji).font(.system(size: 13)) }
+                        if bh >= 16 {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(o.title).font(V4Font.meta).lineLimit(1)
+                                if bh >= 32 || live != nil {
+                                    Text("\(Cal.hm(shown.0))–\(Cal.hm(shown.1))").font(.system(size: 11.5))
                                 }
                             }
-                            Spacer(minLength: 0)
-                            if bh >= 16 && (o.conflictWith != nil || o.trimmedBy != nil) { Circle().fill(V4.warnDot).frame(width: 7, height: 7) }
                         }
-                        .foregroundStyle(o.kind == .life ? V4.t2 : p.inkColor())
-                        .padding(.horizontal, 8).padding(.vertical, bh >= 40 ? 4 : 0)
-                        .frame(width: bw, height: bh, alignment: .topLeading)
-                        .background(o.kind == .life ? V4.lifeFill : p.blockColor(), in: RoundedRectangle(cornerRadius: min(8, bh / 2), style: .continuous))
-                        .clipped()
-                        .opacity(store.isDone(o.key) ? 0.5 : 1)
+                        Spacer(minLength: 0)
+                        if bh >= 16 && (o.conflictWith != nil || o.trimmedBy != nil) { Circle().fill(V4.warnDot).frame(width: 7, height: 7) }
                     }
-                    .buttonStyle(.plain)
+                    .foregroundStyle(o.kind == .life ? V4.t2 : p.inkColor())
+                    .padding(.horizontal, 8).padding(.vertical, bh >= 40 ? 4 : 0)
+                    .frame(width: bw, height: live != nil ? sh : bh, alignment: .topLeading)
+                    .background(o.kind == .life ? V4.lifeFill : p.blockColor(), in: RoundedRectangle(cornerRadius: min(8, bh / 2), style: .continuous))
+                    .clipped()
+                    .opacity(store.isDone(o.key) ? 0.5 : 1)
+                    .shadow(color: .black.opacity(live != nil ? 0.18 : 0), radius: 8, y: 3)
+                    .scaleEffect(live != nil ? 1.02 : 1)
+                    let yOff = CGFloat((live != nil ? shown.0 : o.start) - startH * 60) / 60 * hourH
+                    Group {
+                        if movable {
+                            label
+                                .contentShape(Rectangle())
+                                .onTapGesture { router.sheet = .occ(o) }
+                                .gesture(
+                                    LongPressGesture(minimumDuration: 0.35)
+                                        .sequenced(before: DragGesture(minimumDistance: 0))
+                                        .onChanged { v in
+                                            if case .second(true, let d) = v {
+                                                drag = DragState(id: o.id, dy: d?.translation.height ?? 0, resize: false)
+                                            }
+                                        }
+                                        .onEnded { v in
+                                            if case .second(true, let d?) = v, abs(d.translation.width) < 140 {
+                                                commit(o, SlotMath.moved(start: o.start, end: o.end, deltaY: d.translation.height, hourHeight: hourH, firstHour: startH), in: items)
+                                            }
+                                            drag = nil
+                                        }
+                                )
+                                .overlay(alignment: .bottom) {
+                                    if bh >= 24 {
+                                        Capsule().fill(p.inkColor().opacity(0.35)).frame(width: 26, height: 4).padding(.bottom, 3)
+                                            .frame(width: bw, height: 22)
+                                            .contentShape(Rectangle())
+                                            .gesture(
+                                                DragGesture(minimumDistance: 4)
+                                                    .onChanged { drag = DragState(id: o.id, dy: $0.translation.height, resize: true) }
+                                                    .onEnded { d in
+                                                        commit(o, SlotMath.resized(start: o.start, end: o.end, deltaY: d.translation.height, hourHeight: hourH), in: items)
+                                                        drag = nil
+                                                    }
+                                            )
+                                    }
+                                }
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityIdentifier("plan.block." + o.title)
+                        } else {
+                            Button { router.sheet = .occ(o) } label: { label }.buttonStyle(.plain)
+                        }
+                    }
                     .accessibilityLabel("\(o.title)，\(Cal.hm(o.start))至\(Cal.hm(o.end))")
-                    .offset(x: gutter + (o.half ? w / 2 + 2 : 0), y: CGFloat(o.start - startH * 60) / 60 * hourH)
+                    .offset(x: gutter + (o.half ? w / 2 + 2 : 0), y: yOff)
+                    .zIndex(live != nil ? 2 : 0)
+                    .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.85), value: live != nil)
                 }
                 if Cal.key(date) == Cal.key(store.now) {
                     let m = Cal.minute(store.now)

@@ -271,6 +271,20 @@ struct StoreTests {
         #expect(SlotMath.minute(forY: -20, hourHeight: 33, firstHour: 6) == 6 * 60)
     }
 
+    @Test func 长按拖动吸附15分钟且不出界() {
+        // 64pt/小时：拖 32pt = 30 分钟
+        #expect(SlotMath.moved(start: 600, end: 660, deltaY: 32, hourHeight: 64, firstHour: 6) == (630, 690))
+        #expect(SlotMath.moved(start: 600, end: 660, deltaY: 5, hourHeight: 64, firstHour: 6) == (600, 660))
+        #expect(SlotMath.moved(start: 600, end: 660, deltaY: -9999, hourHeight: 64, firstHour: 6) == (360, 420))
+        #expect(SlotMath.moved(start: 600, end: 660, deltaY: 9999, hourHeight: 64, firstHour: 6) == (23 * 60, 24 * 60))
+    }
+
+    @Test func 拖下沿改时长最短15分钟() {
+        #expect(SlotMath.resized(start: 600, end: 660, deltaY: 32, hourHeight: 64) == (600, 690))
+        #expect(SlotMath.resized(start: 600, end: 660, deltaY: -9999, hourHeight: 64) == (600, 615))
+        #expect(SlotMath.resized(start: 600, end: 660, deltaY: 9999, hourHeight: 64) == (600, 24 * 60))
+    }
+
     @Test func 点击横向位置换算成星期列并排除空隙() {
         #expect(SlotMath.column(forX: 5, columnWidth: 40, spacing: 4) == 0)
         #expect(SlotMath.column(forX: 44 + 10, columnWidth: 40, spacing: 4) == 1)
