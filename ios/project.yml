@@ -1,4 +1,5 @@
-# XcodeGen 宸ョ▼瀹氫箟锛圵indows 涓婃病鏈?Xcode锛?xcodeproj 鐢?CI 鐢?xcodegen 鐜板満鐢熸垚锛屼笉鎻愪氦锛?name: PersonalGrowthOS
+# XcodeGen 工程定义（Windows 上没有 Xcode，.xcodeproj 由 CI 用 xcodegen 现场生成，不提交）
+name: PersonalGrowthOS
 options:
   bundleIdPrefix: com.logos.pgos
   deploymentTarget:
@@ -28,7 +29,7 @@ targets:
         PRODUCT_NAME: PersonalGrowthOS
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        INFOPLIST_KEY_CFBundleDisplayName: 绮捐繘
+        INFOPLIST_KEY_CFBundleDisplayName: 精进
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
