@@ -58,7 +58,7 @@ struct GoalCard: View {
             if !goal.stages.isEmpty {
                 StageTrack(stages: goal.stages, palette: p)
                 if let st, let idx {
-                    Text("阶段 \(idx + 1)/\(goal.stages.count) · \(st.title)").font(.system(size: 13.5, weight: .medium)).foregroundStyle(V4.ink)
+                    Text("阶段 \(idx + 1)/\(goal.stages.count) · \(st.title)").font(.system(size: 13)).foregroundStyle(V4.t2)
                 }
             }
             HStack(spacing: 6) {

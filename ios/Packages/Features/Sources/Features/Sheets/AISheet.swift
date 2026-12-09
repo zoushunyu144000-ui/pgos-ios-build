@@ -80,6 +80,7 @@ struct AISheet: View {
                             }
                         }
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .opacity(title.trimmingCharacters(in: .whitespaces).isEmpty ? 0.4 : 1)
                         if noSlot {
                             Text(hasDeadline ? "截止前没有放得下 \(Cal.dur(estimate)) 的空档。可以先放进收集箱，或者在计划页挪一挪。" : "接下来三周没有放得下的空档。")
                                 .font(V4Font.meta).foregroundStyle(V4.warn)

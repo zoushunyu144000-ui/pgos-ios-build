@@ -40,7 +40,8 @@ struct ListsView: View {
                 }
 
                 ForEach(TaskList.allCases, id: \.self) { l in
-                    let ts = store.data.tasks.filter { $0.list == l && $0.doneAt == nil }
+                    let dlIDs = Set(dl.map(\.id))
+                    let ts = store.data.tasks.filter { $0.list == l && $0.doneAt == nil && !(l == .next && dlIDs.contains($0.id)) }
                     VStack(alignment: .leading, spacing: 8) {
                         Button {
                             withAnimation(.easeInOut(duration: 0.2)) { if open.contains(l) { _ = open.remove(l) } else { _ = open.insert(l) } }

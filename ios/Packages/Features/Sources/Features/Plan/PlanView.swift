@@ -176,18 +176,23 @@ struct WeekBoard: View {
         let w = o.half ? colW / 2 : colW
         let h = max(3, CGFloat(o.minutes) / 60 * hourH - 2)
         let life = o.kind == .life
+        let soft = life || o.kind == .fixed
         Button { onOcc(o) } label: {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
-                    .fill(life ? V4.lifeFill : o.kind == .fixed ? V4.weekFixed : p.blockColor())
+                    .fill(soft ? V4.ink.opacity(0.06) : p.blockColor())
+                if soft {
+                    RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
+                        .strokeBorder(V4.ink.opacity(0.14), lineWidth: 1)
+                }
                 if h >= 22 && w >= 20 && !life {
                     Text(shortName(o.title, h: h))
-                        .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(p.inkColor())
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(p.inkColor())
                         .lineLimit(h >= 34 ? 2 : 1).minimumScaleFactor(0.7)
                         .padding(.horizontal, 2).padding(.top, 2)
                 }
                 if o.conflictWith != nil || o.trimmedBy != nil {
-                    Circle().fill(V4.warnDot).frame(width: 6, height: 6).offset(x: w - 8, y: 2)
+                    Circle().fill(V4.warnDot).frame(width: 6, height: 6).offset(x: w - 3, y: -3)
                 }
             }
             .frame(width: w, height: h)

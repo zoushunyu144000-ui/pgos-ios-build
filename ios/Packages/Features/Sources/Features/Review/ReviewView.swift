@@ -28,7 +28,7 @@ struct ReviewView: View {
                 }
 
                 Text(insight(comps: comps.count, growDone: growDone.count, growAll: growPlanned.count, focus: focusMin))
-                    .font(.system(size: 19, weight: .semibold)).foregroundStyle(V4.ink)
+                    .font(.system(size: 15)).foregroundStyle(V4.t2)
 
                 HStack(spacing: 10) {
                     stat("\(comps.count)", "完成")
@@ -47,7 +47,7 @@ struct ReviewView: View {
                                 let p = Palette.goal(g.color)
                                 HStack(spacing: 10) {
                                     Text(g.emoji).font(.system(size: 15))
-                                    Text(g.title).font(.system(size: 14)).foregroundStyle(V4.ink).lineLimit(2)
+                                    Text(g.title).font(.system(size: 14)).foregroundStyle(V4.ink).lineLimit(1)
                                     Spacer(minLength: 6)
                                     HStack(spacing: 5) {
                                         ForEach(0..<7, id: \.self) { d in
