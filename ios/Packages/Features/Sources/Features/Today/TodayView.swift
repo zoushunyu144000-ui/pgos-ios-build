@@ -14,7 +14,7 @@ struct TodayView: View {
     var body: some View {
         TimelineView(.everyMinute) { _ in
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
                     topBar
                     titleRow
                     weekStrip

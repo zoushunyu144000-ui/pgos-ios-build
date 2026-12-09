@@ -54,13 +54,13 @@ enum V4 {
     static let weekSel = dyn(0xF0EFED, 0x26262C)
 
     static let pad: CGFloat = 20
-    static let cardH: CGFloat = 50
+    static let cardH: CGFloat = 46
     static let nowH: CGFloat = 68
     static let taskGlyph: CGFloat = 30
     static let currentGlyph: CGFloat = 40
     static let glyph: CGFloat = 38
     static let touchTarget: CGFloat = 44
-    static let dayCellHeight: CGFloat = 48
+    static let dayCellHeight: CGFloat = 42
     static let periodHeight: CGFloat = 27
     static let navigationHeight: CGFloat = 52
     static let navigationItemWidth: CGFloat = 56
@@ -71,9 +71,9 @@ enum V4 {
     static let weekFixed = dyn(0xF3F1EE, 0x242429)
     static let weekColumnSpacing: CGFloat = 4
     static let celebrationWidth: CGFloat = 60
-    static let sectionSpacing: CGFloat = 20
+    static let sectionSpacing: CGFloat = 14
     static let cardInset: CGFloat = 12
-    static let cardSpacing: CGFloat = 8
+    static let cardSpacing: CGFloat = 6
     static let panelRadius: CGFloat = 16
     static let focusRing: CGFloat = 256
     static let focusRingStroke: CGFloat = 22
@@ -139,7 +139,7 @@ struct Palette: Sendable {
 
 enum V4Font {
     static let title = Font.system(size: 26, weight: .medium)
-    static let todayTitleSize: CGFloat = 36
+    static let todayTitleSize: CGFloat = 30
     static let h1 = Font.system(size: 24, weight: .semibold)
     static let sheetTitle = Font.system(size: 20, weight: .semibold)
     static let nowTitle = Font.system(size: 17, weight: .semibold)
