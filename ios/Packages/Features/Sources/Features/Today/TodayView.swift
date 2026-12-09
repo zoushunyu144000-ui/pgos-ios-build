@@ -290,12 +290,13 @@ struct TodayView: View {
     /// 一个可收起的时段：胶囊标题 + 卡片
     private func section<C: View>(id: String, title: String, symbol: String, fill: Color, count: Int, @ViewBuilder content: () -> C) -> some View {
         let open = !shut.contains(id)
+        let body = content()
         return VStack(alignment: .leading, spacing: 10) {
             TimePill(symbol: symbol, title: title, count: count, fill: fill, open: open) {
                 if open { shut.insert(id) } else { shut.remove(id) }
             }
             .accessibilityIdentifier("fold.\(id)")
-            Collapsible(open: open) { VStack(spacing: 10) { content() } }
+            Collapsible(open: open) { VStack(spacing: 10) { body } }
         }
     }
 
