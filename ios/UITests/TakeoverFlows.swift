@@ -42,9 +42,10 @@ final class TakeoverFlows: XCTestCase {
         let blank = app.descendants(matching: .any).matching(identifier: "plan.weekBlank").firstMatch
         XCTAssertTrue(blank.waitForExistence(timeout: 10), app.debugDescription)
         // 周视图现在可横向滚动：先滑到最右，周六那一列才在屏幕内
-        blank.swipeLeft()
+        let win = app.windows.firstMatch
+        win.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).press(forDuration: 0.05, thenDragTo: win.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
         // 周六那一列、傍晚偏晚的位置（示例数据里周末晚上是空的）
-        blank.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.80)).tap()
+        win.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.45)).tap()
 
         let title = app.textFields["quickadd.title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5), "点空白后没有弹出新增面板")
