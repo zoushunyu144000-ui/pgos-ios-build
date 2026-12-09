@@ -1,3 +1,5 @@
+import enum DesignSystem.Sounds
+import func DesignSystem.pgHapticsEnabled
 import SwiftUI
 
 /// 第 8 版立体图标（Microsoft Fluent Emoji 3D，MIT）。常用 emoji 换成立体图，其余仍用系统 emoji。
@@ -164,7 +166,7 @@ struct CheckCircle: View {
     var on: Bool
     var action: () -> Void
     var body: some View {
-        Button(action: action) {
+        Button(action: { if !on { Sounds.play(.done) }; action() }) {
             ZStack {
                 Circle().strokeBorder(V4.ink, lineWidth: 2)
                     .background(Circle().fill(on ? V4.ink : Color.clear))
@@ -175,7 +177,7 @@ struct CheckCircle: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .sensoryFeedback(.success, trigger: on)
+        .sensoryFeedback(trigger: on) { _, _ in pgHapticsEnabled() ? .success : nil }
         .accessibilityLabel(on ? "已完成" : "标记完成")
     }
 }

@@ -1,0 +1,21 @@
+name: macos-probe
+
+# 只手动触发：确认云端 macOS 镜像里有哪些 Xcode 和 iOS 模拟器，避免正式构建时踩坑
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "runner 标签"
+        default: "macos-26"
+
+jobs:
+  probe:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 6
+    steps:
+      - run: sw_vers
+      - run: ls -d /Applications/Xcode*.app
+      - run: xcodebuild -version
+      - run: xcrun simctl list runtimes
+      - run: xcrun simctl list devicetypes | grep -i "iPhone 1[3-7]" || true
+      - run: which xcodegen || echo "no xcodegen"

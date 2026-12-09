@@ -197,7 +197,7 @@ public struct TaskRow: View {
     public var body: some View {
         HStack(spacing: PGSpacing.s) {
             Button {
-                if !isDone { Haptics.success() }
+                if !isDone { Haptics.success(); Sounds.play(.done) }
                 onToggle()
             } label: {
                 CheckCircle(isOn: isDone)

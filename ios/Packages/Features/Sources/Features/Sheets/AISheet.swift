@@ -1,3 +1,4 @@
+import enum DesignSystem.Sounds
 import SwiftUI
 
 /// AI 页（第一版）：AI 还没接入就明说；先提供收集 + 按空档排期（确认后才写入）+ 最近修改的准确撤销
@@ -140,6 +141,7 @@ struct AISheet: View {
             expiredProposal()
             return
         }
+        Sounds.play(.confirm)
         router.say(p.short > 0 ? "已排上 \(p.slots.count) 段，剩余放进收集箱" : "已排上 \(p.slots.count) 段", store: store)
         title = ""
         plan = nil

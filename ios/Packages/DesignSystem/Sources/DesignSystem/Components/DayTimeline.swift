@@ -253,7 +253,7 @@ struct TimelineBlockItem: View {
             withAnimation(PGMotion.resolve(PGMotion.gentle, reduceMotion: reduceMotion)) {
                 onToggle(entry.id)
             }
-            if !entry.isDone { Haptics.success() }
+            if !entry.isDone { Haptics.success(); Sounds.play(.done) }
         }
         .gesture(dragGesture, including: entry.kind == .flexible ? .all : .subviews)
         .accessibilityElement(children: .combine)

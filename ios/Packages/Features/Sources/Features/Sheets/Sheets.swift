@@ -1,3 +1,6 @@
+import enum DesignSystem.Sounds
+import func DesignSystem.pgHapticsEnabled
+import enum DesignSystem.Haptics
 import UniformTypeIdentifiers
 import SwiftUI
 
@@ -206,6 +209,10 @@ struct SettingsSheet: View {
                     DatePicker("睡觉", selection: minuteBinding(Binding(get: { store.data.awakeEnd }, set: { store.setAwake(store.data.awakeStart, max($0, store.data.awakeStart + 60)) })),
                                displayedComponents: .hourAndMinute)
                 } header: { Text("清醒时间") } footer: { Text("空闲时间只在这段里算。") }.v4Row()
+                Section {
+                    Toggle("触觉反馈", isOn: Binding(get: { Haptics.isEnabled }, set: { Haptics.isEnabled = $0 }))
+                    Toggle("操作音效", isOn: Binding(get: { Sounds.isEnabled }, set: { Sounds.isEnabled = $0 }))
+                } header: { Text("反馈") } footer: { Text("音效只在完成勾选、专注结束、确认 AI 排期时响，跟随静音键，不打断其他音频。") }.v4Row()
                 Section {
                     Button("正常的一周") { router.sheet = .template }
                     Button("长期方向") { router.sheet = .direction }

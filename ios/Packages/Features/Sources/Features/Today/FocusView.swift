@@ -1,3 +1,4 @@
+import enum DesignSystem.Sounds
 import SwiftUI
 
 /// 专注计时：真实开始时间存在本地，App 被关掉后再打开接着计
@@ -101,6 +102,7 @@ struct FocusView: View {
     private func finish(_ counts: Bool) {
         let title = store.data.focus?.title ?? ""
         store.finishFocus(countsForOutcome: counts)
+        Sounds.play(.finish)
         router.showFocus = false
         router.say("完成了「\(title)」，时间已记下", store: store)
     }

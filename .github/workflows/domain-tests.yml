@@ -1,0 +1,23 @@
+name: domain-tests
+
+on:
+  push:
+    paths: ["ios/Packages/Domain/**", ".github/workflows/domain-tests.yml"]
+  pull_request:
+    paths: ["ios/Packages/Domain/**", ".github/workflows/domain-tests.yml"]
+
+jobs:
+  domain:
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    defaults:
+      run:
+        working-directory: ios/Packages/Domain
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装时区数据（夏令时测试需要）
+        run: apt-get update && apt-get install -y tzdata
+      - name: 编译
+        run: swift build
+      - name: 测试
+        run: swift test

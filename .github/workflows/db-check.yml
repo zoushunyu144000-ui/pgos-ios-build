@@ -1,0 +1,34 @@
+name: db-check
+
+on:
+  push:
+    paths: ["supabase/**", ".github/workflows/db-check.yml"]
+  pull_request:
+    paths: ["supabase/**"]
+
+jobs:
+  migrate-and-rls:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: check
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: check
+    steps:
+      - uses: actions/checkout@v4
+      - name: 执行全部迁移
+        run: |
+          for f in $(ls supabase/migrations/*.sql | sort); do
+            echo "迁移: $f"
+            psql -v ON_ERROR_STOP=1 -q -f "$f"
+          done
+      - name: RLS 与审计断言
+        run: psql -v ON_ERROR_STOP=1 -f supabase/tests/rls_check.sql

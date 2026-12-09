@@ -14,7 +14,7 @@ on:
       ipa:
         description: "额外打一个未签名 IPA（给免费 Apple 账号侧载用）"
         type: boolean
-        default: true
+        default: false
       recordings:
         description: "交互录屏 + 模拟器性能数据（约多 4 分钟）"
         type: boolean
@@ -89,7 +89,6 @@ jobs:
           grep -E "error:" build/xcodebuild.log | head -40 || true
 
       - name: 模拟器截图
-        id: simulator_screenshots
         if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' && (github.event_name == 'push' || inputs.screenshots) }}
         run: |
           APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)

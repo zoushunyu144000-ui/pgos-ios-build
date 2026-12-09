@@ -255,6 +255,7 @@ public struct TaskCard: View {
             undoCount += 1
         } else {
             completeCount += 1
+            Sounds.play(.done)
         }
         withAnimation(PGMotion.resolve(PGMotion.smooth, reduceMotion: reduceMotion)) { onToggle() }
     }
