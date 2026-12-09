@@ -265,7 +265,8 @@ struct StoreTests {
     @Test func 点击位置换算成15分钟吸附的时间() {
         #expect(SlotMath.minute(forY: 0, hourHeight: 33, firstHour: 6) == 6 * 60)
         #expect(SlotMath.minute(forY: 33, hourHeight: 33, firstHour: 6) == 7 * 60)
-        #expect(SlotMath.minute(forY: 33 + 17, hourHeight: 33, firstHour: 6) == 7 * 60 + 15)
+        #expect(SlotMath.minute(forY: 33 + 17, hourHeight: 33, firstHour: 6) == 7 * 60 + 30)
+        #expect(SlotMath.minute(forY: 33 + 9, hourHeight: 33, firstHour: 6) == 7 * 60 + 15)
         #expect(SlotMath.minute(forY: 9999, hourHeight: 33, firstHour: 6) == 23 * 60 + 45)
         #expect(SlotMath.minute(forY: -20, hourHeight: 33, firstHour: 6) == 6 * 60)
     }
