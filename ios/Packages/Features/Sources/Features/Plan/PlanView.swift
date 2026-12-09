@@ -69,7 +69,8 @@ struct PlanView: View {
             }
 
             WeekBoard(week: week.map { ($0.date, $0.items) }, onDay: { d in withAnimation(.easeInOut(duration: 0.25)) { zoomDay = d } },
-                      onOcc: { router.sheet = .occ($0) })
+                      onOcc: { router.sheet = .occ($0) },
+                      onSlot: { router.sheet = .quickAdd($0) })
 
             Legend()
         }
@@ -102,6 +103,7 @@ struct WeekBoard: View {
     var week: [(Date, [Occ])]
     var onDay: (Date) -> Void
     var onOcc: (Occ) -> Void
+    var onSlot: (QuickSlot) -> Void
     @Environment(AppStore.self) private var store
     private let hourH: CGFloat = 33
     private let gutter: CGFloat = 22
@@ -138,17 +140,33 @@ struct WeekBoard: View {
                 let colW = (geo.size.width - gutter - spacing * 6) / 7
                 let columnStride = colW + spacing
                 ZStack(alignment: .topLeading) {
+                    // 空白点击层：点哪天哪个时间，就在那里新增（块是按钮，盖在上面，点块仍是看详情）
+                    Color.clear
+                        .frame(width: geo.size.width - gutter, height: height)
+                        .contentShape(Rectangle())
+                        .offset(x: gutter)
+                        .onTapGesture(count: 1, coordinateSpace: .local) { p in
+                            let lx = p.x - gutter
+                            guard let i = SlotMath.column(forX: lx, columnWidth: colW, spacing: spacing), i < week.count else { return }
+                            let m = SlotMath.minute(forY: p.y, hourHeight: hourH, firstHour: startH)
+                            onSlot(QuickSlot(day: Cal.key(week[i].0), start: m))
+                        }
+                        .accessibilityElement()
+                        .accessibilityLabel("本周空白时间，点一下新增")
+                        .accessibilityIdentifier("plan.weekBlank")
                     ForEach(Array(stride(from: startH, through: endH, by: 3)), id: \.self) { h in
                         Text("\(h)").font(.system(size: 9.5)).foregroundStyle(V4.t3)
                             .frame(width: gutter - 4, alignment: .trailing)
                             .offset(y: CGFloat(h - startH) * hourH - 6)
+                            .allowsHitTesting(false)
                         Rectangle().fill(V4.line).frame(width: geo.size.width - gutter, height: 0.5)
                             .offset(x: gutter, y: CGFloat(h - startH) * hourH)
+                            .allowsHitTesting(false)
                     }
                     ForEach(Array(week.enumerated()), id: \.element.0) { i, day in
                         let x = gutter + CGFloat(i) * columnStride
                         if Cal.key(day.0) == today {
-                            V4.todayCol.frame(width: colW, height: height).offset(x: x)
+                            V4.todayCol.frame(width: colW, height: height).offset(x: x).allowsHitTesting(false)
                         }
                         ForEach(day.1) { o in
                             block(o, colW: colW)
@@ -161,6 +179,7 @@ struct WeekBoard: View {
                             let i = week.firstIndex { Cal.key($0.0) == today } ?? 0
                             Rectangle().fill(V4.brand).frame(width: colW, height: 1.5)
                                 .offset(x: gutter + CGFloat(i) * columnStride, y: CGFloat(m - startH * 60) / 60 * hourH)
+                                .allowsHitTesting(false)
                         }
                     }
                 }
@@ -284,10 +303,23 @@ struct DayZoom: View {
         GeometryReader { geo in
             let w = geo.size.width - gutter
             ZStack(alignment: .topLeading) {
+                Color.clear
+                    .frame(width: w, height: CGFloat(endH - startH) * hourH)
+                    .contentShape(Rectangle())
+                    .offset(x: gutter)
+                    .onTapGesture(count: 1, coordinateSpace: .local) { p in
+                        let m = SlotMath.minute(forY: p.y, hourHeight: hourH, firstHour: startH)
+                        router.sheet = .quickAdd(QuickSlot(day: Cal.key(date), start: m))
+                    }
+                    .accessibilityElement()
+                    .accessibilityLabel("这一天的空白时间，点一下新增")
+                    .accessibilityIdentifier("plan.dayBlank")
                 ForEach(startH...endH, id: \.self) { h in
                     Text("\(h):00").font(.system(size: 11)).foregroundStyle(V4.t3).monospacedDigit()
                         .offset(y: CGFloat(h - startH) * hourH - 7)
+                        .allowsHitTesting(false)
                     Rectangle().fill(V4.line).frame(width: w, height: 0.5).offset(x: gutter, y: CGFloat(h - startH) * hourH)
+                        .allowsHitTesting(false)
                 }
                 ForEach(items) { o in
                     let p = store.palette(for: o)

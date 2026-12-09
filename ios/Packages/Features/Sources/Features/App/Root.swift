@@ -33,6 +33,7 @@ enum SheetRoute: Identifiable, Hashable {
     case task(TaskItem)
     case block(TemplateBlock)
     case appointment(Appointment)
+    case quickAdd(QuickSlot)
     case goal(UUID)
     case editGoal(Goal)
     case paused, areas
@@ -49,6 +50,7 @@ enum SheetRoute: Identifiable, Hashable {
         case .task(let t): "task" + t.id.uuidString
         case .block(let b): "block" + b.id.uuidString
         case .appointment(let a): "appt" + a.id.uuidString
+        case .quickAdd(let s): "quick" + s.day + "#\(s.start)"
         case .goal(let g): "goal" + g.uuidString
         case .editGoal(let g): "editGoal" + g.id.uuidString
         case .paused: "paused"
@@ -158,6 +160,7 @@ struct SheetHost: View {
         case .task(let t): TaskEditor(task: t)
         case .block(let b): BlockEditor(block: b)
         case .appointment(let a): AppointmentEditor(appt: a)
+        case .quickAdd(let s): QuickAddSheet(slot: s)
         case .goal(let id): GoalDetail(goalID: id)
         case .editGoal(let g): GoalEditor(goal: g)
         case .paused: PausedGoalsSheet()

@@ -259,4 +259,44 @@ struct StoreTests {
         #expect(back.goals.count == s.data.goals.count)
         #expect(back.blocks.count == s.data.blocks.count)
     }
+
+    // MARK: 周视图点空白新增
+
+    @Test func 点击位置换算成15分钟吸附的时间() {
+        #expect(SlotMath.minute(forY: 0, hourHeight: 33, firstHour: 6) == 6 * 60)
+        #expect(SlotMath.minute(forY: 33, hourHeight: 33, firstHour: 6) == 7 * 60)
+        #expect(SlotMath.minute(forY: 33 + 17, hourHeight: 33, firstHour: 6) == 7 * 60 + 15)
+        #expect(SlotMath.minute(forY: 9999, hourHeight: 33, firstHour: 6) == 23 * 60 + 45)
+        #expect(SlotMath.minute(forY: -20, hourHeight: 33, firstHour: 6) == 6 * 60)
+    }
+
+    @Test func 点击横向位置换算成星期列并排除空隙() {
+        #expect(SlotMath.column(forX: 5, columnWidth: 40, spacing: 4) == 0)
+        #expect(SlotMath.column(forX: 44 + 10, columnWidth: 40, spacing: 4) == 1)
+        #expect(SlotMath.column(forX: 42, columnWidth: 40, spacing: 4) == nil)
+        #expect(SlotMath.column(forX: 6 * 44 + 39, columnWidth: 40, spacing: 4) == 6)
+        #expect(SlotMath.column(forX: 7 * 44 + 1, columnWidth: 40, spacing: 4) == nil)
+        #expect(SlotMath.column(forX: -3, columnWidth: 40, spacing: 4) == nil)
+    }
+
+    @Test func 新增的约定立刻出现在当天且不覆盖固定行程() {
+        let s = sample()
+        let slot = QuickSlot(day: Cal.key(now), start: 10 * 60 + 15)
+        let hits = SlotMath.overlaps(s.day(now).items, start: slot.start, end: slot.start + 30)
+        #expect(hits.contains { $0.kind == .fixed })
+        s.saveAppointment(Appointment(title: "快速新增", day: slot.day, start: slot.start, end: slot.start + 30))
+        let r = s.day(now)
+        #expect(r.items.contains { $0.title == "快速新增" && $0.start == slot.start && $0.minutes == 30 })
+        #expect(r.items.contains { $0.title == "上班" })
+        #expect(r.issues.contains { $0.title.contains("快速新增") })
+    }
+
+    @Test func 新增的事项排进指定时段() {
+        let s = sample()
+        var t = TaskItem(title: "回电话")
+        t.list = .next
+        t.day = Cal.key(now); t.start = 21 * 60; t.end = 21 * 60 + 30
+        s.saveTask(t)
+        #expect(s.day(now).items.contains { $0.title == "回电话" && $0.start == 21 * 60 && $0.kind == .task })
+    }
 }

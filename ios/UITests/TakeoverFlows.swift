@@ -35,6 +35,28 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(app.staticTexts[name].firstMatch.exists)
     }
 
+    /// 老板 12-09 真机反馈：周视图不能直接点空闲时间新增。
+    /// 流程：计划页 → 点周视图空白 → 弹出轻量新增（日期时间已带好）→ 填名字、选 60 分钟 → 保存 → 周视图里出现这一条
+    func testWeekBlankTapQuickAddAppears() {
+        let app = launch(tab: "plan")
+        let blank = app.descendants(matching: .any).matching(identifier: "plan.weekBlank").firstMatch
+        XCTAssertTrue(blank.waitForExistence(timeout: 10), app.debugDescription)
+        // 周六那一列、傍晚偏晚的位置（示例数据里周末晚上是空的）
+        blank.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.80)).tap()
+
+        let title = app.textFields["quickadd.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "点空白后没有弹出新增面板")
+        title.typeText("T1209 空白新增")
+        let hour = app.buttons["quickadd.dur.60"]
+        XCTAssertTrue(hour.exists)
+        hour.tap()
+        app.buttons["保存"].tap()
+
+        let block = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "T1209 空白新增")).firstMatch
+        XCTAssertTrue(block.waitForExistence(timeout: 8), "保存后周视图里没有这一条")
+    }
+
     func testViewedWeekOpensSelectedDayList() {
         let app = launch(tab: "plan")
         let next = app.buttons["下一周"]
