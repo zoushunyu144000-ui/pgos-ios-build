@@ -101,6 +101,12 @@ jobs:
           xcrun simctl install "$SIM_ID" "$APP"
           bash scripts/ci/record.sh build/recordings
 
+      - name: 旧数据迁移与重启保留实测
+        if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' && inputs.recordings }}
+        run: |
+          APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
+          xcrun simctl install "$SIM_ID" "$APP"
+          bash scripts/ci/restart.sh build/restart
       - name: 未签名 IPA
         if: success() && inputs.ipa
         run: |
@@ -128,6 +134,7 @@ jobs:
           path: |
             build/screenshots
             build/recordings
+            build/restart
             build/xcodebuild.log
             build/Tests.xcresult
             build/perf.log
