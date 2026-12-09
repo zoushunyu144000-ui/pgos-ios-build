@@ -314,4 +314,37 @@ struct StoreTests {
         s.saveTask(t)
         #expect(s.day(now).items.contains { $0.title == "回电话" && $0.start == 21 * 60 && $0.kind == .task })
     }
+
+    @Test func 以后想做的旧事项迁到收集箱() {
+        let s = sample()
+        #expect(!s.data.tasks.contains { $0.list == .someday && $0.personalListID == nil })
+    }
+
+    @Test func 自建清单增删改和删除后条目回收集箱() {
+        let s = sample()
+        s.addPersonalList(name: "读书")
+        #expect(s.personalLists.count == 1)
+        let id = s.personalLists[0].id
+        var t = TaskItem(title: "读《原则》")
+        t.list = .someday; t.personalListID = id
+        s.saveTask(t)
+        s.renamePersonalList(id, name: "书单")
+        #expect(s.personalLists[0].name == "书单")
+        s.deletePersonalList(id)
+        #expect(s.personalLists.isEmpty)
+        let back = s.data.tasks.first { $0.title == "读《原则》" }
+        #expect(back?.list == .inbox && back?.personalListID == nil)
+    }
+
+    @Test func 清单里的事项排进空档不产生重复() {
+        let s = sample()
+        var t = TaskItem(title: "看书")
+        t.list = .inbox
+        s.saveTask(t)
+        let before = s.data.tasks.count
+        t.day = Cal.key(now); t.start = 21 * 60; t.end = 21 * 60 + 30
+        s.saveTask(t)
+        #expect(s.data.tasks.count == before)
+        #expect(s.day(now).items.contains { $0.title == "看书" && $0.start == 21 * 60 })
+    }
 }

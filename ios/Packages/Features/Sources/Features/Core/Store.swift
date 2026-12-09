@@ -36,6 +36,10 @@ final class AppStore {
                 lastError = "旧数据读不出，已另存一份，没有覆盖"
             }
         }
+        // 旧的「以后想做」不再是独立清单：搬进收集箱，一条不丢
+        for i in data.tasks.indices where data.tasks[i].list == .someday && data.tasks[i].personalListID == nil {
+            data.tasks[i].list = .inbox
+        }
     }
 
     // MARK: 存盘
@@ -226,6 +230,33 @@ final class AppStore {
     func deleteAppointment(_ a: Appointment) { commit("删除约定：\(a.title)", deletes: [.appointment(a)]) }
     func saveTask(_ t: TaskItem, title: String? = nil) { commit(title ?? "事项：\(t.title)", upserts: [.task(t)]) }
     func deleteTask(_ t: TaskItem) { commit("删除事项：\(t.title)", deletes: [.task(t)]) }
+    // MARK: 自己建的清单
+    var personalLists: [PersonalList] { data.personalLists ?? [] }
+    func addPersonalList(name: String, emoji: String = "📚") {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty else { return }
+        var l = data.personalLists ?? []
+        l.append(PersonalList(name: n, emoji: emoji))
+        data.personalLists = l; save()
+    }
+    func renamePersonalList(_ id: UUID, name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty, var l = data.personalLists, let i = l.firstIndex(where: { $0.id == id }) else { return }
+        l[i].name = n; data.personalLists = l; save()
+    }
+    func movePersonalList(_ id: UUID, by d: Int) {
+        guard var l = data.personalLists, let i = l.firstIndex(where: { $0.id == id }), l.indices.contains(i + d) else { return }
+        l.swapAt(i, i + d); data.personalLists = l; save()
+    }
+    /// 删清单：里面的条目搬回收集箱，不删条目
+    func deletePersonalList(_ id: UUID) {
+        for i in data.tasks.indices where data.tasks[i].personalListID == id {
+            data.tasks[i].personalListID = nil; data.tasks[i].list = .inbox
+        }
+        data.personalLists = (data.personalLists ?? []).filter { $0.id != id }
+        save()
+    }
+
     func saveDirection(_ d: Direction) { commit("修改长期方向", upserts: [.direction(d)]) }
 
     func saveGoal(_ g: Goal) {

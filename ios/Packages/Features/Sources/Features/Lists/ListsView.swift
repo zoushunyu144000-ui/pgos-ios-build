@@ -1,12 +1,20 @@
 import SwiftUI
 
+/// 清单：收集箱 → 整理成「自己做 / 交给别人 / 待自动化」，另外可以自己建清单（书单、兴趣、娱乐、个人项目、灵感……）。
 struct ListsView: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @State private var draft = ""
     @State private var showDone = false
-    @State private var open: Set<TaskList> = [.inbox, .next]
+    @State private var open: Set<String> = ["inbox", "next"]
+    @State private var addDrafts: [UUID: String] = [:]
+    @State private var newListName = ""
+    @State private var showNewList = false
+    @State private var renaming: PersonalList?
+    @State private var renameText = ""
     @FocusState private var typing: Bool
+
+    private let fixedLists: [TaskList] = [.inbox, .next, .waiting, .automate]
 
     var body: some View {
         ScrollView {
@@ -39,40 +47,27 @@ struct ListsView: View {
                     }
                 }
 
-                ForEach(TaskList.allCases, id: \.self) { l in
-                    let dlIDs = Set(dl.map(\.id))
-                    let ts = store.data.tasks.filter { $0.list == l && $0.doneAt == nil && !(l == .next && dlIDs.contains($0.id)) }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) { if open.contains(l) { _ = open.remove(l) } else { _ = open.insert(l) } }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(l.title).font(V4Font.cap).foregroundStyle(V4.t2)
-                                Text("\(ts.count)").font(V4Font.meta).foregroundStyle(V4.t3)
-                                Image(systemName: open.contains(l) ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(V4.t3)
-                                Spacer()
-                            }
-                            .padding(.leading, 4).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        if open.contains(l) {
-                            if ts.isEmpty {
-                                Text("空").font(V4Font.meta).foregroundStyle(V4.t3).padding(.leading, 4)
-                            } else {
-                                Group16 {
-                                    ForEach(Array(ts.enumerated()), id: \.element.id) { i, t in
-                                        if i > 0 { Divider() }
-                                        row(t)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                let dlIDs = Set(dl.map(\.id))
+                ForEach(fixedLists, id: \.self) { l in
+                    let ts = store.data.tasks.filter { $0.list == l && $0.personalListID == nil && $0.doneAt == nil && !(l == .next && dlIDs.contains($0.id)) }
+                    section(key: l.rawValue, title: l.title, count: ts.count, tasks: ts, personal: nil)
                 }
+
+                ForEach(store.personalLists) { pl in
+                    let ts = store.data.tasks.filter { $0.personalListID == pl.id && $0.doneAt == nil }
+                    section(key: pl.id.uuidString, title: pl.emoji + " " + pl.name, count: ts.count, tasks: ts, personal: pl)
+                }
+
+                Button { newListName = ""; showNewList = true } label: {
+                    Label("新建清单", systemImage: "plus").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(V4.brandInk)
+                        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).padding(.leading, 4)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("lists.new")
 
                 let done = store.data.tasks.filter { $0.doneAt != nil }.sorted { ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast) }
                 if !done.isEmpty {
-                    Button { withAnimation { showDone.toggle() } } label: {
+                    Button { withAnimation(.easeInOut(duration: 0.2)) { showDone.toggle() } } label: {
                         HStack(spacing: 6) {
                             Text("已完成 \(done.count)").font(V4Font.cap).foregroundStyle(V4.t2)
                             Image(systemName: showDone ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(V4.t3)
@@ -95,6 +90,89 @@ struct ListsView: View {
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
+        .alert("新建清单", isPresented: $showNewList) {
+            TextField("例：书单、想看的电影", text: $newListName)
+            Button("建好") { store.addPersonalList(name: newListName); router.say("清单已建好", store: store, undoable: false) }
+            Button("取消", role: .cancel) {}
+        }
+        .alert("改清单名字", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("名字", text: $renameText)
+            Button("保存") { if let r = renaming { store.renamePersonalList(r.id, name: renameText) }; renaming = nil }
+            Button("取消", role: .cancel) { renaming = nil }
+        }
+    }
+
+    // MARK: 一个清单的区块
+
+    @ViewBuilder
+    private func section(key: String, title: String, count: Int, tasks: [TaskItem], personal: PersonalList?) -> some View {
+        let isOpen = open.contains(key)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Button {
+                    if isOpen { open.remove(key) } else { open.insert(key) }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(title).font(V4Font.cap).foregroundStyle(V4.t2)
+                        Text("\(count)").font(V4Font.meta).foregroundStyle(V4.t3)
+                        Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(V4.t3)
+                            .rotationEffect(.degrees(isOpen ? 0 : -90))
+                        Spacer()
+                    }
+                    .padding(.leading, 4).frame(minHeight: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("listhead.\(key)")
+                if let pl = personal {
+                    Menu {
+                        Button("改名字") { renameText = pl.name; renaming = pl }
+                        Button("上移") { store.movePersonalList(pl.id, by: -1) }
+                        Button("下移") { store.movePersonalList(pl.id, by: 1) }
+                        Button("删除清单（条目回收集箱）", role: .destructive) {
+                            store.deletePersonalList(pl.id)
+                            router.say("清单已删，条目放回收集箱", store: store, undoable: false)
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).foregroundStyle(V4.t3)
+                            .frame(width: 36, height: 32)
+                    }
+                }
+            }
+            Collapsible(open: isOpen) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if tasks.isEmpty {
+                        Text("空").font(V4Font.meta).foregroundStyle(V4.t3).padding(.leading, 4)
+                    } else {
+                        Group16 {
+                            ForEach(Array(tasks.enumerated()), id: \.element.id) { i, t in
+                                if i > 0 { Divider() }
+                                row(t)
+                            }
+                        }
+                    }
+                    if let pl = personal {
+                        HStack(spacing: 8) {
+                            TextField("加一条", text: Binding(get: { addDrafts[pl.id] ?? "" }, set: { addDrafts[pl.id] = $0 }))
+                                .font(V4Font.body).submitLabel(.done)
+                                .onSubmit { addItem(to: pl) }
+                            if !(addDrafts[pl.id] ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+                                Button("放入") { addItem(to: pl) }.font(.system(size: 14, weight: .semibold))
+                            }
+                        }
+                        .padding(.horizontal, V4.cardInset).frame(minHeight: 44).v4Card()
+                    }
+                }
+            }
+        }
+    }
+
+    private func addItem(to pl: PersonalList) {
+        let s = (addDrafts[pl.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return }
+        var t = TaskItem(title: s, emoji: pl.emoji, list: .someday)
+        t.personalListID = pl.id
+        store.saveTask(t, title: "加到\(pl.name)：\(s)")
+        addDrafts[pl.id] = ""
     }
 
     private func capture() {
@@ -114,6 +192,7 @@ struct ListsView: View {
             let d = Cal.date(day)
             sub.append("排在\(Cal.key(d) == Cal.key(store.now) ? "今天" : "周" + Cal.dayNames[Cal.weekday(d)]) \(Cal.hm(s))")
         }
+        if let e = t.estimate, !done { sub.append(Cal.dur(e)) }
         if let o = t.owner, !o.isEmpty, !done { sub.append("交给 \(o)") }
         if let n = t.partNo, let c = t.partCount { sub.append("第 \(n)/\(c) 段") }
         if !t.why.isEmpty && sub.isEmpty { sub.append(t.why) }

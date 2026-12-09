@@ -82,8 +82,12 @@ struct TaskEditor: View {
                     TextField("为什么做（可不填）", text: $t.why)
                 }.v4Row()
                 Section {
-                    Picker("放在", selection: $t.list) {
-                        ForEach(TaskList.allCases, id: \.self) { Text($0.title).tag($0) }
+                    if t.personalListID == nil {
+                        Picker("放在", selection: $t.list) {
+                            ForEach(TaskList.allCases.filter { $0 != .someday }, id: \.self) { Text($0.title).tag($0) }
+                        }
+                    } else if let pl = store.personalLists.first(where: { $0.id == t.personalListID }) {
+                        HStack { Text("放在"); Spacer(); Text(pl.emoji + " " + pl.name).foregroundStyle(V4.t2) }
                     }
                     if t.list == .waiting {
                         TextField("交给谁（人名；交给 AI 就写 AI）", text: Binding(get: { t.owner ?? "" }, set: { t.owner = $0.isEmpty ? nil : $0 }))
@@ -165,7 +169,7 @@ struct TaskEditor: View {
         x.deadline = hasDeadline ? deadline : nil
         if scheduled {
             x.day = Cal.key(day); x.start = start; x.end = end
-            if x.list == .inbox || x.list == .someday { x.list = .next }
+            if x.personalListID == nil && (x.list == .inbox || x.list == .someday) { x.list = .next }
         } else {
             x.day = nil; x.start = nil; x.end = nil
         }
@@ -332,9 +336,6 @@ struct GoalEditor: View {
                     HStack(spacing: 10) {
                         EmojiField(emoji: $g.emoji)
                         TextField("一年后想做到什么", text: $g.title, axis: .vertical).font(.system(size: 17))
-                    }
-                    Picker("人生领域", selection: $g.area) {
-                        ForEach(store.data.areas, id: \.self) { Text($0).tag($0) }
                     }
                     TextField("什么时候前（例：明年年底前）", text: $g.due)
                     TextField("为什么想做（可不填）", text: $g.why, axis: .vertical)

@@ -27,10 +27,6 @@ struct GoalsList: View {
             }
 
             Group16 {
-                Button { router.sheet = .areas } label: {
-                    ListRow(title: "人生领域", trailing: "\(store.data.areas.count) 个")
-                }.buttonStyle(.plain)
-                Divider()
                 Button { router.sheet = .paused } label: {
                     ListRow(title: "暂停的目标", trailing: "\(store.pausedGoals.count)")
                 }.buttonStyle(.plain)
@@ -51,7 +47,7 @@ struct GoalCard: View {
                 Glyph(emoji: goal.emoji, tint: p.tintColor(), size: V4.taskGlyph)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(goal.title).font(V4Font.cardTitle).foregroundStyle(V4.ink).lineLimit(2).multilineTextAlignment(.leading)
-                    Text([goal.area, goal.due].filter { !$0.isEmpty }.joined(separator: " · ")).font(V4Font.meta).foregroundStyle(V4.t2)
+                    Text([goal.due].filter { !$0.isEmpty }.joined(separator: " · ")).font(V4Font.meta).foregroundStyle(V4.t2)
                 }
                 Spacer()
             }
@@ -103,7 +99,7 @@ struct GoalDetail: View {
         if let g = store.goal(goalID) {
             let p = Palette.goal(g.color)
             let statusText: String = g.status == .paused ? "已暂停" : g.status == .done ? "已完成" : ""
-            let headMeta: String = [g.area, g.due, statusText].filter { !$0.isEmpty }.joined(separator: " · ")
+            let headMeta: String = [g.due, statusText].filter { !$0.isEmpty }.joined(separator: " · ")
             SheetFrame(title: "", trailing: ("编辑", { router.sheet = .editGoal(g) }, true)) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {

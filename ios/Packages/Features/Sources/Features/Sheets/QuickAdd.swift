@@ -58,6 +58,7 @@ struct QuickAddSheet: View {
     @State private var start: Int
     @State private var minutes = 30
     @State private var asTask = false
+    @State private var picked: TaskItem?
     @FocusState private var focused: Bool
     private let durations = [15, 30, 45, 60, 90, 120]
 
@@ -70,11 +71,48 @@ struct QuickAddSheet: View {
     private var end: Int { min(24 * 60, start + minutes) }
     private var clashes: [Occ] { SlotMath.overlaps(store.day(date).items, start: start, end: end) }
     private var hardClashes: [Occ] { clashes.filter { $0.kind == .fixed || $0.kind == .appt } }
+    /// 这个空档能用多久：从开始点到后面第一个已有安排；后面没安排就到睡前
+    private var freeMinutes: Int {
+        let next = store.day(date).items.filter { $0.start >= start }.map(\.start).min() ?? store.data.awakeEnd
+        return max(0, next - start)
+    }
+    /// 清单里还没排、没做完、自己能做的条目，合适的排前面
+    private var candidates: [TaskItem] {
+        let free = freeMinutes
+        let all = store.data.tasks.filter { $0.doneAt == nil && $0.day == nil && $0.list != .waiting && $0.list != .automate }
+        let fit = all.filter { ($0.estimate ?? 30) <= free }
+        let over = all.filter { ($0.estimate ?? 30) > free }
+        return Array((fit + over).prefix(6))
+    }
     private var canSave: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty && end > start }
 
     var body: some View {
         SheetFrame(title: "\(Cal.md(date)) 周\(Cal.dayNames[Cal.weekday(date)])", trailing: (hardClashes.isEmpty ? "保存" : "仍然保存", save, canSave)) {
             Form {
+                if !candidates.isEmpty {
+                    Section {
+                        ForEach(candidates) { c in
+                            Button { pick(c) } label: {
+                                HStack(spacing: 8) {
+                                    Text(c.emoji).font(.system(size: 15))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(c.title).font(.system(size: 15.5)).foregroundStyle(V4.ink)
+                                        if (c.estimate ?? 30) > freeMinutes {
+                                            Text("\(Cal.dur(c.estimate ?? 30))，比这段空档（\(Cal.dur(freeMinutes))）长").font(V4Font.meta).foregroundStyle(V4.warn)
+                                        } else {
+                                            Text(c.estimate.map { Cal.dur($0) } ?? "没填时长").font(V4Font.meta).foregroundStyle(V4.t2)
+                                        }
+                                    }
+                                    Spacer()
+                                    if picked?.id == c.id { Image(systemName: "checkmark").foregroundStyle(V4.brandInk) }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("quickadd.pick")
+                        }
+                    } header: { Text("这段空 \(Cal.dur(freeMinutes))，从清单里选") } footer: { Text("选了就填进来，可以再改时间；不选就手动新增。") }.v4Row()
+                }
                 Section {
                     TextField("做什么", text: $title)
                         .font(.system(size: 17))
@@ -138,10 +176,22 @@ struct QuickAddSheet: View {
         .onAppear { focused = true }
     }
 
+    private func pick(_ c: TaskItem) {
+        picked = c
+        title = c.title
+        asTask = true
+        if let e = c.estimate { minutes = max(15, min(e, 480)) }
+    }
+
     private func save() {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, end > start else { return }
-        if asTask {
+        if var p = picked, p.title == name {
+            // 把清单里原来的条目排进来，不新建一条
+            p.day = slot.day; p.start = start; p.end = end
+            if p.personalListID == nil && (p.list == .inbox || p.list == .someday) { p.list = .next }
+            store.saveTask(p, title: "排进：\(name)")
+        } else if asTask {
             var t = TaskItem(title: name)
             t.list = .next
             t.day = slot.day; t.start = start; t.end = end

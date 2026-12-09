@@ -292,15 +292,10 @@ struct TodayView: View {
         let open = !shut.contains(id)
         return VStack(alignment: .leading, spacing: 10) {
             TimePill(symbol: symbol, title: title, count: count, fill: fill, open: open) {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-                    if open { shut.insert(id) } else { shut.remove(id) }
-                }
+                if open { shut.insert(id) } else { shut.remove(id) }
             }
             .accessibilityIdentifier("fold.\(id)")
-            if open {
-                VStack(spacing: 10) { content() }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
+            Collapsible(open: open) { VStack(spacing: 10) { content() } }
         }
     }
 
@@ -384,7 +379,7 @@ struct TodayView: View {
 
     private func practice(_ g: Goal) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { showRules.toggle() } } label: {
+            Button { showRules.toggle() } label: {
                 HStack(spacing: 10) {
                     Glyph(emoji: g.emoji, tint: V4.brandSoft, size: V4.taskGlyph)
                     Text("今日精进 · \(g.practiceTheme)").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(V4.ink).lineLimit(1)
@@ -397,7 +392,7 @@ struct TodayView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("practice.rules")
-            if showRules {
+            Collapsible(open: showRules) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(g.practiceRules.enumerated()), id: \.offset) { i, r in
                         HStack(alignment: .top, spacing: 8) {
@@ -407,7 +402,6 @@ struct TodayView: View {
                     }
                 }
                 .padding(.horizontal, 14).padding(.bottom, 12)
-                .transition(.opacity)
             }
         }
     }

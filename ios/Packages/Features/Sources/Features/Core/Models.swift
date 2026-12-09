@@ -57,7 +57,7 @@ enum GoalStatus: String, Codable, Sendable { case active, paused, done }
 struct Goal: Codable, Sendable, Identifiable, Hashable {
     var id = UUID()
     var title: String
-    var area: String = "学习"
+    var area: String = ""
     var due: String = ""
     var why: String = ""
     var emoji: String = "🎯"
@@ -78,7 +78,7 @@ enum TaskList: String, Codable, Sendable, CaseIterable {
     var title: String {
         switch self {
         case .inbox: "收集箱"
-        case .next: "要做的事"
+        case .next: "自己做"
         case .waiting: "交给别人"
         case .someday: "以后想做"
         case .automate: "待自动化"
@@ -105,6 +105,15 @@ struct TaskItem: Codable, Sendable, Identifiable, Hashable {
     var partOf: String?
     var partNo: Int?
     var partCount: Int?
+    /// 属于哪个自己建的清单（书单、兴趣…）；没有就是 nil。旧数据里没有这个字段，读出来就是 nil。
+    var personalListID: UUID?
+}
+
+/// 自己建的清单：名字、图标随便取，条目可选填预计时长、截止日期。
+struct PersonalList: Codable, Sendable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    var emoji: String = "📚"
 }
 
 /// 一次完成（每日任务完成）。countsForOutcome 由用户确认，才计入本周成果。
@@ -195,6 +204,7 @@ struct AppData: Codable, Sendable {
     var appointments: [Appointment] = []
     var goals: [Goal] = []
     var tasks: [TaskItem] = []
+    var personalLists: [PersonalList]? = nil
     var completions: [Completion] = []
     var entries: [TimeEntry] = []
     var changes: [ChangeSet] = []
