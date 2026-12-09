@@ -41,6 +41,8 @@ final class TakeoverFlows: XCTestCase {
         let app = launch(tab: "plan")
         let blank = app.descendants(matching: .any).matching(identifier: "plan.weekBlank").firstMatch
         XCTAssertTrue(blank.waitForExistence(timeout: 10), app.debugDescription)
+        // 周视图现在可横向滚动：先滑到最右，周六那一列才在屏幕内
+        blank.swipeLeft()
         // 周六那一列、傍晚偏晚的位置（示例数据里周末晚上是空的）
         blank.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.80)).tap()
 
