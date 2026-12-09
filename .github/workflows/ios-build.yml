@@ -102,7 +102,7 @@ jobs:
           bash scripts/ci/record.sh build/recordings
 
       - name: 未签名 IPA
-        if: success() && inputs.ipa
+        if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' && inputs.ipa }}
         run: |
           set -o pipefail
           xcodebuild build \
