@@ -105,8 +105,10 @@ struct WeekBoard: View {
     var onOcc: (Occ) -> Void
     var onSlot: (QuickSlot) -> Void
     @Environment(AppStore.self) private var store
-    private let hourH: CGFloat = 33
-    private let gutter: CGFloat = 22
+    @State private var sel: (col: Int, a: Int, b: Int)?
+    private let colMin: CGFloat = 74
+    private let hourH: CGFloat = 48
+    private let gutter: CGFloat = 26
 
     var body: some View {
         let aw = store.awake
@@ -115,6 +117,8 @@ struct WeekBoard: View {
         let endH = (max(aw.1, items.map(\.end).max() ?? aw.1) + 59) / 60
         let height = CGFloat(endH - startH) * hourH
         let today = Cal.key(store.now)
+        let totalW = gutter + 7 * colMin + 6 * V4.weekColumnSpacing
+        ScrollView(.horizontal, showsIndicators: false) {
         VStack(spacing: 6) {
             HStack(spacing: V4.weekColumnSpacing) {
                 ForEach(week, id: \.0) { item in
@@ -151,8 +155,28 @@ struct WeekBoard: View {
                             let m = SlotMath.minute(forY: p.y, hourHeight: hourH, firstHour: startH)
                             onSlot(QuickSlot(day: Cal.key(week[i].0), start: m))
                         }
+                        .gesture(
+                            LongPressGesture(minimumDuration: 0.4)
+                                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+                                .onChanged { v in
+                                    guard case .second(true, let d?) = v else { return }
+                                    let i = SlotMath.column(forX: d.startLocation.x - gutter, columnWidth: colW, spacing: spacing) ?? -1
+                                    guard i >= 0, i < week.count else { return }
+                                    let a = SlotMath.minute(forY: d.startLocation.y, hourHeight: hourH, firstHour: startH)
+                                    let b = SlotMath.minute(forY: d.location.y, hourHeight: hourH, firstHour: startH)
+                                    sel = (i, min(a, b), max(a, b) + SlotMath.snap)
+                                }
+                                .onEnded { v in
+                                    defer { sel = nil }
+                                    guard case .second(true, let d?) = v, let s = sel else { return }
+                                    // 手指拖出当天这一列就算取消
+                                    let endCol = SlotMath.column(forX: d.location.x - gutter, columnWidth: colW, spacing: spacing)
+                                    guard endCol == s.col else { return }
+                                    onSlot(QuickSlot(day: Cal.key(week[s.col].0), start: s.a, end: min(s.b, 24 * 60)))
+                                }
+                        )
                         .accessibilityElement()
-                        .accessibilityLabel("本周空白时间，点一下新增")
+                        .accessibilityLabel("本周空白时间，点一下新增，长按拖动框选一段")
                         .accessibilityIdentifier("plan.weekBlank")
                     ForEach(Array(stride(from: startH, through: endH, by: 3)), id: \.self) { h in
                         Text("\(h)").font(.system(size: 9.5)).foregroundStyle(V4.t3)
@@ -161,6 +185,15 @@ struct WeekBoard: View {
                             .allowsHitTesting(false)
                         Rectangle().fill(V4.line).frame(width: geo.size.width - gutter, height: 0.5)
                             .offset(x: gutter, y: CGFloat(h - startH) * hourH)
+                            .allowsHitTesting(false)
+                    }
+                    if let s = sel {
+                        RoundedRectangle(cornerRadius: 6).fill(V4.brand.opacity(0.22))
+                            .overlay(alignment: .topLeading) {
+                                Text("\(Cal.hm(s.a))–\(Cal.hm(s.b)) · \(Cal.dur(s.b - s.a))").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(V4.brandInk).padding(2)
+                            }
+                            .frame(width: colW, height: CGFloat(s.b - s.a) / 60 * hourH)
+                            .offset(x: gutter + CGFloat(s.col) * columnStride, y: CGFloat(s.a - startH * 60) / 60 * hourH)
                             .allowsHitTesting(false)
                     }
                     ForEach(Array(week.enumerated()), id: \.element.0) { i, day in
@@ -186,7 +219,10 @@ struct WeekBoard: View {
             }
             .frame(height: height + 4)
         }
-        .padding(.vertical, 8).padding(.trailing, 6)
+        .frame(width: totalW)
+        .padding(.trailing, 6)
+        }
+        .padding(.vertical, 8)
         .v4Card(18)
     }
 
@@ -253,6 +289,7 @@ struct DayZoom: View {
     @Environment(Router.self) private var router
     @State private var showList = false
     @State private var drag: DragState?
+    @State private var sel: (a: Int, b: Int)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let hourH: CGFloat = 64
     private let gutter: CGFloat = 40
@@ -337,9 +374,33 @@ struct DayZoom: View {
                         let m = SlotMath.minute(forY: p.y, hourHeight: hourH, firstHour: startH)
                         router.sheet = .quickAdd(QuickSlot(day: Cal.key(date), start: m))
                     }
+                    .gesture(
+                        LongPressGesture(minimumDuration: 0.4)
+                            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+                            .onChanged { v in
+                                guard case .second(true, let d?) = v else { return }
+                                let a = SlotMath.minute(forY: d.startLocation.y, hourHeight: hourH, firstHour: startH)
+                                let b = SlotMath.minute(forY: d.location.y, hourHeight: hourH, firstHour: startH)
+                                sel = (min(a, b), max(a, b) + SlotMath.snap)
+                            }
+                            .onEnded { v in
+                                defer { sel = nil }
+                                guard case .second(true, let d?) = v, let s = sel, d.location.x > gutter - 20, d.location.x < w + gutter + 20 else { return }
+                                router.sheet = .quickAdd(QuickSlot(day: Cal.key(date), start: s.a, end: min(s.b, 24 * 60)))
+                            }
+                    )
                     .accessibilityElement()
-                    .accessibilityLabel("这一天的空白时间，点一下新增")
+                    .accessibilityLabel("这一天的空白时间，点一下新增，长按拖动框选一段")
                     .accessibilityIdentifier("plan.dayBlank")
+                if let s = sel {
+                    RoundedRectangle(cornerRadius: 8).fill(V4.brand.opacity(0.22))
+                        .overlay(alignment: .topLeading) {
+                            Text("\(Cal.hm(s.a))–\(Cal.hm(s.b)) · \(Cal.dur(s.b - s.a))").font(.system(size: 12, weight: .semibold)).foregroundStyle(V4.brandInk).padding(4)
+                        }
+                        .frame(width: w, height: CGFloat(s.b - s.a) / 60 * hourH)
+                        .offset(x: gutter, y: CGFloat(s.a - startH * 60) / 60 * hourH)
+                        .allowsHitTesting(false)
+                }
                 ForEach(startH...endH, id: \.self) { h in
                     Text("\(h):00").font(.system(size: 11)).foregroundStyle(V4.t3).monospacedDigit()
                         .offset(y: CGFloat(h - startH) * hourH - 7)

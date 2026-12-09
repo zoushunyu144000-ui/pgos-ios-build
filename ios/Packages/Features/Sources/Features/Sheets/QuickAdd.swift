@@ -4,6 +4,7 @@ import SwiftUI
 struct QuickSlot: Hashable, Sendable {
     var day: String
     var start: Int
+    var end: Int? = nil
 }
 
 /// 时间 ⇄ 坐标换算与冲突判断（纯函数，便于测试）
@@ -59,12 +60,15 @@ struct QuickAddSheet: View {
     @State private var minutes = 30
     @State private var asTask = false
     @State private var picked: TaskItem?
+    @State private var scope = "all"
+    @State private var query = ""
     @FocusState private var focused: Bool
     private let durations = [15, 30, 45, 60, 90, 120]
 
     init(slot: QuickSlot) {
         self.slot = slot
         _start = State(initialValue: slot.start)
+        if let e = slot.end, e > slot.start { _minutes = State(initialValue: max(15, min(e - slot.start, 480))) }
     }
 
     private var date: Date { Cal.date(slot.day) }
@@ -79,18 +83,49 @@ struct QuickAddSheet: View {
     /// 清单里还没排、没做完、自己能做的条目，合适的排前面
     private var candidates: [TaskItem] {
         let free = freeMinutes
-        let all = store.data.tasks.filter { $0.doneAt == nil && $0.day == nil && $0.list != .waiting && $0.list != .automate }
+        var all = store.data.tasks.filter { $0.doneAt == nil && $0.day == nil && !($0.list == .someday && $0.personalListID == nil) }
+        switch scope {
+        case "all": break
+        case "inbox": all = all.filter { $0.personalListID == nil && $0.list == .inbox }
+        case "next": all = all.filter { $0.personalListID == nil && $0.list == .next }
+        case "waiting": all = all.filter { $0.personalListID == nil && $0.list == .waiting }
+        case "automate": all = all.filter { $0.personalListID == nil && $0.list == .automate }
+        default: all = all.filter { $0.personalListID?.uuidString == scope }
+        }
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty { all = all.filter { $0.title.localizedCaseInsensitiveContains(q) } }
         let fit = all.filter { ($0.estimate ?? 30) <= free }
         let over = all.filter { ($0.estimate ?? 30) > free }
-        return Array((fit + over).prefix(6))
+        return Array((fit + over).prefix(8))
     }
+    private var scopes: [(String, String)] {
+        [("all", "全部"), ("inbox", "收集箱"), ("next", "自己做"), ("waiting", "交给别人"), ("automate", "待自动化")]
+            + store.personalLists.map { ($0.id.uuidString, $0.name) }
+    }
+    private var hasPickable: Bool { !store.data.tasks.filter { $0.doneAt == nil && $0.day == nil }.isEmpty }
     private var canSave: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty && end > start }
 
     var body: some View {
         SheetFrame(title: "\(Cal.md(date)) 周\(Cal.dayNames[Cal.weekday(date)])", trailing: (hardClashes.isEmpty ? "保存" : "仍然保存", save, canSave)) {
             Form {
-                if !candidates.isEmpty {
+                if hasPickable {
                     Section {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(scopes, id: \.0) { s in
+                                    Button { scope = s.0 } label: {
+                                        Text(s.1).font(.system(size: 13.5, weight: .semibold))
+                                            .foregroundStyle(scope == s.0 ? Color.white : V4.ink)
+                                            .padding(.horizontal, 11).frame(height: 30)
+                                            .background(scope == s.0 ? V4.brand : V4.soft, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("quickadd.scope." + s.1)
+                                }
+                            }
+                        }
+                        TextField("搜索条目", text: $query).font(.system(size: 15.5)).accessibilityIdentifier("quickadd.search")
+                        if candidates.isEmpty { Text("这里没有可排的条目").font(V4Font.meta).foregroundStyle(V4.t2) }
                         ForEach(candidates) { c in
                             Button { pick(c) } label: {
                                 HStack(spacing: 8) {
