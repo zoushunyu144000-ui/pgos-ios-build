@@ -98,21 +98,31 @@ public struct AppRootView: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .bottom) {
-            V4.bg.ignoresSafeArea()
-            Group {
-                switch router.tab {
-                case .today: TodayView()
-                case .plan: PlanView()
-                case .lists: ListsView()
-                case .review: ReviewView()
-                }
+        // 底栏用系统原生 TabView（iOS 26 自带 Liquid Glass），不再自绘毛玻璃
+        TabView(selection: $router.tab) {
+            Tab(AppTab.today.title, systemImage: "checkmark.square", value: AppTab.today) {
+                TodayView().background(V4.bg.ignoresSafeArea())
             }
-            .id(router.tab)
-            .transition(.opacity.combined(with: .scale(scale: 0.985)))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            VStack(spacing: 10) {
+            Tab(AppTab.plan.title, systemImage: "calendar", value: AppTab.plan) {
+                PlanView().background(V4.bg.ignoresSafeArea())
+            }
+            Tab(AppTab.lists.title, systemImage: "list.bullet", value: AppTab.lists) {
+                ListsView().background(V4.bg.ignoresSafeArea())
+            }
+            Tab(AppTab.review.title, systemImage: "chart.bar", value: AppTab.review) {
+                ReviewView().background(V4.bg.ignoresSafeArea())
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            VStack(alignment: .trailing, spacing: 10) {
+                Button { router.sheet = .ai } label: {
+                    Image(systemName: "sparkle").font(.system(size: 18, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("AI 与收集")
+                .accessibilityIdentifier("ai.orb")
                 if let t = router.toast {
                     ToastView(text: t.text, undo: t.undo.map { id in { store.undo(id); router.toast = ToastMsg(text: "已撤销", undo: nil) } })
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -121,9 +131,9 @@ public struct AppRootView: View {
                             if router.toast?.id == t.id { withAnimation { router.toast = nil } }
                         }
                 }
-                BottomBar(tab: $router.tab, dayNumber: Cal.dayNumber(store.now)) { router.sheet = .ai }
             }
-            .padding(.bottom, 6)
+            .padding(.trailing, 16)
+            .padding(.bottom, 64)
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: router.toast)
         }
         .modifier(TourCaption())

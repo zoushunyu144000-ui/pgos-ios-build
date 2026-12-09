@@ -65,7 +65,7 @@ enum V4 {
     static let navigationHeight: CGFloat = 52
     static let navigationItemWidth: CGFloat = 56
     static let navigationInset: CGFloat = 6
-    static let navigationClearance: CGFloat = 112
+    static let navigationClearance: CGFloat = 28
     static let navigationSurface = dyn(0xFFFFFF, 0x1B1B20).opacity(0.74)
     static let navigationSelection = dyn(0xE1DDEB, 0x4B4856)
     static let weekFixed = dyn(0xF3F1EE, 0x242429)
