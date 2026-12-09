@@ -1,6 +1,12 @@
 import XCTest
 
 final class TakeoverFlows: XCTestCase {
+    static func dump(_ app: XCUIApplication, _ name: String) {
+        let dir = "/Users/runner/work/pgos-ios-build/pgos-ios-build/build/uitest"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
+
     private func launch(tab: String = "today") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-pg.sample", "-pg.now", "2026-12-09T07:12", "-pg.tab", tab]
@@ -47,7 +53,9 @@ final class TakeoverFlows: XCTestCase {
         // 周六那一列、傍晚偏晚的位置（示例数据里周末晚上是空的）
         // 竖向翻到傍晚（周末晚上是空的），再点最右一列
         for _ in 0..<2 { win.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.7)).press(forDuration: 0.05, thenDragTo: win.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.15))) }
+        Self.dump(app, "1-before-tap")
         win.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.45)).tap()
+        Self.dump(app, "2-after-tap")
 
         let title = app.textFields["quickadd.title"]
         // 面板打开后，「做什么」在清单挑选区下面，列表懒加载，要往上翻才出现

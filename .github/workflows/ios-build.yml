@@ -128,6 +128,7 @@ jobs:
           path: |
             build/screenshots
             build/recordings
+            build/uitest
             build/xcodebuild.log
             build/Tests.xcresult
             build/perf.log
