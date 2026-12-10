@@ -197,7 +197,7 @@ struct WeekBoard: View {
                             // `p.x` is column-local. Subtracting `gutter` here shifts every
                             // real tap toward the previous day.
                             let m = SlotMath.minute(forY: p.y, hourHeight: hourH, firstHour: startH)
-                            guard let i = SlotMath.column(forX: p.x, columnWidth: colW, spacing: spacing) else {
+                            guard let i = SlotMath.column(forX: p.x - gutter, columnWidth: colW, spacing: spacing) else {
                                 recordProbe(kind: "tap", x: p.x, y: p.y, column: nil, minute: m, called: false, reason: "未命中列")
                                 return
                             }
@@ -214,7 +214,7 @@ struct WeekBoard: View {
                                 .onChanged { v in
                                     guard case .second(true, let d?) = v else { return }
                                     let a = SlotMath.minute(forY: d.startLocation.y, hourHeight: hourH, firstHour: startH)
-                                    guard let i = SlotMath.column(forX: d.startLocation.x, columnWidth: colW, spacing: spacing) else {
+                                    guard let i = SlotMath.column(forX: d.startLocation.x - gutter, columnWidth: colW, spacing: spacing) else {
                                         recordProbe(kind: "press", x: d.startLocation.x, y: d.startLocation.y, column: nil, minute: a, called: false, reason: "起点未命中列")
                                         return
                                     }
@@ -237,7 +237,7 @@ struct WeekBoard: View {
                                         return
                                     }
                                     // 手指拖出当天这一列就算取消
-                                    let endCol = SlotMath.column(forX: d.location.x, columnWidth: colW, spacing: spacing)
+                                    let endCol = SlotMath.column(forX: d.location.x - gutter, columnWidth: colW, spacing: spacing)
                                     guard endCol == s.col else {
                                         recordProbe(kind: "press", x: d.location.x, y: d.location.y, column: endCol, minute: minute, called: false, reason: "终点离开起点列\(s.col)")
                                         return
