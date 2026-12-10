@@ -77,6 +77,20 @@ struct ListsView: View {
             }
             .accessibilityIdentifier("lists.fixedGrid")
 
+            let deadlines = store.deadlineTasks
+            if !deadlines.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    CapTitle(text: "有截止的")
+                    Group16 {
+                        ForEach(Array(deadlines.enumerated()), id: \.element.id) { index, task in
+                            if index > 0 { Divider() }
+                            row(task)
+                        }
+                    }
+                }
+                .accessibilityIdentifier("lists.deadlines")
+            }
+
             if !store.personalLists.isEmpty {
                 CapTitle(text: "我的清单")
             }

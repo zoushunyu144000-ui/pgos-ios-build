@@ -191,13 +191,16 @@ struct WeekBoard: View {
                         .frame(width: geo.size.width - gutter, height: height)
                         .contentShape(Rectangle())
                         .offset(x: gutter)
-                        .onTapGesture(count: 1, coordinateSpace: .local) { p in
-                            let lx = p.x - gutter
-                            guard let i = SlotMath.column(forX: lx, columnWidth: colW, spacing: spacing), i < week.count else { return }
-                            let m = SlotMath.minute(forY: p.y, hourHeight: hourH, firstHour: startH)
-                            onSlot(QuickSlot(day: Cal.key(week[i].0), start: m))
-                        }
-                        .gesture(
+                        .simultaneousGesture(
+                            SpatialTapGesture(coordinateSpace: .local)
+                                .onEnded { value in
+                                    let lx = value.location.x - gutter
+                                    guard let i = SlotMath.column(forX: lx, columnWidth: colW, spacing: spacing), i < week.count else { return }
+                                    let m = SlotMath.minute(forY: value.location.y, hourHeight: hourH, firstHour: startH)
+                                    onSlot(QuickSlot(day: Cal.key(week[i].0), start: m))
+                                }
+                        )
+                        .simultaneousGesture(
                             LongPressGesture(minimumDuration: 0.4)
                                 .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
                                 .onChanged { v in
@@ -220,6 +223,16 @@ struct WeekBoard: View {
                         .accessibilityElement()
                         .accessibilityLabel("本周空白时间，点一下新增，长按拖动框选一段")
                         .accessibilityIdentifier("plan.weekBlank")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction {
+                            let preferred = week.firstIndex { Cal.key($0.0) == today } ?? 0
+                            let start = max(store.data.awakeStart, min(20 * 60, SlotMath.minute(
+                                forY: CGFloat(12 - startH) * hourH,
+                                hourHeight: hourH,
+                                firstHour: startH
+                            )))
+                            onSlot(QuickSlot(day: Cal.key(week[preferred].0), start: start))
+                        }
                     ForEach(Array(stride(from: startH, through: endH, by: 3)), id: \.self) { h in
                         Text("\(h)").font(.system(size: 9.5)).foregroundStyle(V4.t3)
                             .frame(width: gutter - 4, alignment: .trailing)

@@ -300,6 +300,33 @@ struct StoreTests {
         #expect(migrated.timeZoneID == "Asia/Shanghai")
     }
 
+    /// CI 的 restart.sh 会把这份真实 v1 JSON 放进已安装 App 的 Application Support，
+    /// 再杀进程重开验证迁移和逐字节保留。不能用 sample 数据代替这个入口。
+    @Test func 写出旧版v1夹具供模拟器重启实测() throws {
+        var old = AppData()
+        old.version = 1
+        old.personalLists = nil
+        old.timeZoneID = nil
+        old.updatedAt = nil
+        old.revision = nil
+        old.deletions = nil
+        let someday = TaskItem(title: "旧以后想做-学摄影", list: .someday)
+        let inbox = TaskItem(title: "旧收集箱-订机票", list: .inbox)
+        old.tasks = [someday, inbox]
+        old.completions = [Completion(
+            key: "t:" + someday.id.uuidString,
+            day: Cal.key(now),
+            title: someday.title,
+            minutes: nil,
+            plannedMinutes: 30,
+            goalID: nil,
+            stageID: nil
+        )]
+        let data = try JSONEncoder().encode(old)
+        try data.write(to: URL(fileURLWithPath: "/tmp/pgos-v1-fixture.json"), options: .atomic)
+        #expect(data.count > 10)
+    }
+
     @Test func 重启从同一文件读回并保留版本和UUID() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pgos-store-test-" + UUID().uuidString, isDirectory: true)
         let url = directory.appendingPathComponent("data.json")

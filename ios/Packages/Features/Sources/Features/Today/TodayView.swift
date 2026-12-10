@@ -222,9 +222,6 @@ struct TodayView: View {
                              accent: t.deadline.map { store.deadlineText($0).text }) { check(o) }
                         .contentShape(Rectangle())
                         .onTapGesture { router.sheet = .task(t) }
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel(t.title)
-                        .accessibilityIdentifier("today.unscheduledTask")
                         .draggable(t.id.uuidString)
                         .dropDestination(for: String.self) { values, _ in
                             guard let value = values.first, let source = UUID(uuidString: value) else { return false }
@@ -239,6 +236,12 @@ struct TodayView: View {
                                 else { router.say("有关联记录，不能直接删除", store: store, undoable: false) }
                             }
                         }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(t.title)
+                        .accessibilityIdentifier("today.unscheduledTask")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { router.sheet = .task(t) }
+                        .accessibilityAction(named: "完成") { check(o) }
                         .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
             }
