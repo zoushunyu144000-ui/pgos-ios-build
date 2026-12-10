@@ -9,6 +9,8 @@ final class Router {
     var toast: ToastMsg?
     var showFocus = false
     var planGoals = false
+    var weekTapProbe = "none"
+    var weekTapProbeSequence = 0
     /// 录屏演示用（-pg.tour）
     var tourCaption: String?
     var tourDark = false
@@ -137,12 +139,19 @@ public struct AppRootView: View {
             .padding(.bottom, 6)
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: router.toast)
         }
+        .overlay(alignment: .topLeading) {
+            SheetAccessibilityProbe(label: router.sheet?.id ?? "none")
+        }
         .modifier(TourCaption())
         .environment(store)
         .environment(router)
         .tint(V4.brand)
         .sheet(item: $router.sheet) { route in
             SheetHost(route: route)
+                .overlay(alignment: .topLeading) {
+                    SheetAccessibilityProbe(label: route.id)
+                    WeekTapAccessibilityProbe(label: router.weekTapProbe)
+                }
                 .modifier(TourCaption())
                 .environment(store)
                 .environment(router)
@@ -155,6 +164,32 @@ public struct AppRootView: View {
         .alert("出错了", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
             Button("知道了", role: .cancel) {}
         } message: { Text(store.lastError ?? "") }
+    }
+}
+
+private struct SheetAccessibilityProbe: View {
+    var label: String
+
+    var body: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityIdentifier("root.sheetProbe")
+    }
+}
+
+private struct WeekTapAccessibilityProbe: View {
+    var label: String
+
+    var body: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityIdentifier("plan.weekTapProbe")
     }
 }
 

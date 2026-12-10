@@ -117,6 +117,7 @@ struct WeekBoard: View {
     var onSlot: (QuickSlot) -> Void
     var onMove: (Occ, Date, Int, Int) -> Void
     @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
     @State private var sel: (col: Int, a: Int, b: Int)?
     @State private var drag: BlockDrag?
     @State private var zoomLevel = V4.defaultWeekZoom
@@ -195,8 +196,16 @@ struct WeekBoard: View {
                             // The clear hit layer already starts after the time gutter, so
                             // `p.x` is column-local. Subtracting `gutter` here shifts every
                             // real tap toward the previous day.
-                            guard let i = SlotMath.column(forX: p.x, columnWidth: colW, spacing: spacing), i < week.count else { return }
                             let m = SlotMath.minute(forY: p.y, hourHeight: hourH, firstHour: startH)
+                            guard let i = SlotMath.column(forX: p.x, columnWidth: colW, spacing: spacing) else {
+                                recordProbe(kind: "tap", x: p.x, y: p.y, column: nil, minute: m, called: false, reason: "未命中列")
+                                return
+                            }
+                            guard i >= 0, i < week.count else {
+                                recordProbe(kind: "tap", x: p.x, y: p.y, column: i, minute: m, called: false, reason: "列越界")
+                                return
+                            }
+                            recordProbe(kind: "tap", x: p.x, y: p.y, column: i, minute: m, called: true)
                             onSlot(QuickSlot(day: Cal.key(week[i].0), start: m))
                         }
                         .gesture(
@@ -204,18 +213,36 @@ struct WeekBoard: View {
                                 .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
                                 .onChanged { v in
                                     guard case .second(true, let d?) = v else { return }
-                                    let i = SlotMath.column(forX: d.startLocation.x, columnWidth: colW, spacing: spacing) ?? -1
-                                    guard i >= 0, i < week.count else { return }
                                     let a = SlotMath.minute(forY: d.startLocation.y, hourHeight: hourH, firstHour: startH)
+                                    guard let i = SlotMath.column(forX: d.startLocation.x, columnWidth: colW, spacing: spacing) else {
+                                        recordProbe(kind: "press", x: d.startLocation.x, y: d.startLocation.y, column: nil, minute: a, called: false, reason: "起点未命中列")
+                                        return
+                                    }
+                                    guard i >= 0, i < week.count else {
+                                        recordProbe(kind: "press", x: d.startLocation.x, y: d.startLocation.y, column: i, minute: a, called: false, reason: "起点列越界")
+                                        return
+                                    }
                                     let b = SlotMath.minute(forY: d.location.y, hourHeight: hourH, firstHour: startH)
                                     sel = (i, min(a, b), max(a, b) + SlotMath.snap)
                                 }
                                 .onEnded { v in
                                     defer { sel = nil }
-                                    guard case .second(true, let d?) = v, let s = sel else { return }
+                                    guard case .second(true, let d?) = v else {
+                                        recordProbe(kind: "press", x: nil, y: nil, column: nil, minute: nil, called: false, reason: "长按或拖动未完成")
+                                        return
+                                    }
+                                    let minute = SlotMath.minute(forY: d.location.y, hourHeight: hourH, firstHour: startH)
+                                    guard let s = sel else {
+                                        recordProbe(kind: "press", x: d.location.x, y: d.location.y, column: nil, minute: minute, called: false, reason: "没有框选状态")
+                                        return
+                                    }
                                     // 手指拖出当天这一列就算取消
                                     let endCol = SlotMath.column(forX: d.location.x, columnWidth: colW, spacing: spacing)
-                                    guard endCol == s.col else { return }
+                                    guard endCol == s.col else {
+                                        recordProbe(kind: "press", x: d.location.x, y: d.location.y, column: endCol, minute: minute, called: false, reason: "终点离开起点列\(s.col)")
+                                        return
+                                    }
+                                    recordProbe(kind: "press", x: d.location.x, y: d.location.y, column: s.col, minute: s.a, called: true)
                                     onSlot(QuickSlot(day: Cal.key(week[s.col].0), start: s.a, end: min(s.b, 24 * 60)))
                                 }
                         )
@@ -229,8 +256,15 @@ struct WeekBoard: View {
                                 hourHeight: hourH,
                                 firstHour: startH
                             )))
+                            recordProbe(kind: "tap", x: nil, y: nil, column: preferred, minute: start, called: true, reason: "无障碍激活")
                             onSlot(QuickSlot(day: Cal.key(week[preferred].0), start: start))
                         }
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityElement()
+                        .accessibilityLabel(router.weekTapProbe)
+                        .accessibilityIdentifier("plan.weekTapProbe")
                     ForEach(Array(stride(from: startH, through: endH, by: 3)), id: \.self) { h in
                         Text("\(h)").font(.system(size: 9.5)).foregroundStyle(V4.t3)
                             .frame(width: gutter - 4, alignment: .trailing)
@@ -380,6 +414,24 @@ struct WeekBoard: View {
     private func shortName(_ s: String, h: CGFloat) -> String {
         let t = s.split(separator: " ").first.map(String.init) ?? s
         return h >= 34 ? String(t.prefix(4)) : String(t.prefix(2))
+    }
+
+    private func recordProbe(
+        kind: String,
+        x: CGFloat?,
+        y: CGFloat?,
+        column: Int?,
+        minute: Int?,
+        called: Bool,
+        reason: String? = nil
+    ) {
+        router.weekTapProbeSequence += 1
+        let xText = x.map { String(format: "%.1f", Double($0)) } ?? "none"
+        let yText = y.map { String(format: "%.1f", Double($0)) } ?? "none"
+        let columnText = column.map(String.init) ?? "none"
+        let minuteText = minute.map(String.init) ?? "none"
+        let status = called ? "已调用" : (reason.map { "被拒(\($0))" } ?? "被拒")
+        router.weekTapProbe = "\(kind)#\(router.weekTapProbeSequence) x=\(xText) y=\(yText) col=\(columnText) min=\(minuteText) slot=\(status)"
     }
 }
 

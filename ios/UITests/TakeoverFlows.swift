@@ -73,6 +73,48 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(block.waitForExistence(timeout: 8), "保存后周视图里没有这一条")
     }
 
+    /// 只输出周看板点按链路的可观测数据，不把诊断结果作为测试成败条件。
+    func testWeekBlankTapDiagnostics() {
+        let app = launch(tab: "plan")
+
+        func logProbe(_ step: String) {
+            Thread.sleep(forTimeInterval: 2)
+            let tapProbe = app.descendants(matching: .any).matching(identifier: "plan.weekTapProbe").firstMatch
+            let sheetProbe = app.descendants(matching: .any).matching(identifier: "root.sheetProbe").firstMatch
+            print("PROBE: \(step) plan.weekTapProbe=\(tapProbe.exists ? tapProbe.label : "<missing>")")
+            print("PROBE: \(step) root.sheetProbe=\(sheetProbe.exists ? sheetProbe.label : "<missing>")")
+            print("PROBE: \(step) debugDescription=\(String(app.debugDescription.prefix(3000)))")
+        }
+
+        func closeSheetIfNeeded() {
+            let close = app.buttons["关闭"]
+            if close.exists && close.isHittable {
+                close.tap()
+                _ = app.descendants(matching: .any)
+                    .matching(identifier: "plan.weekBlank").firstMatch
+                    .waitForExistence(timeout: 2)
+            }
+        }
+
+        let blank = app.descendants(matching: .any).matching(identifier: "plan.weekBlank").firstMatch
+        if blank.waitForExistence(timeout: 10) {
+            blank.coordinate(withNormalizedOffset: CGVector(dx: 0.79, dy: 0.44)).tap()
+            logProbe("offset-0.79-0.44")
+            closeSheetIfNeeded()
+
+            blank.tap()
+            logProbe("center")
+            closeSheetIfNeeded()
+
+            blank.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7)).tap()
+            logProbe("offset-0.3-0.7")
+        } else {
+            logProbe("blank-missing")
+        }
+
+        XCTAssertTrue(true)
+    }
+
     func testViewedWeekOpensSelectedDayList() {
         let app = launch(tab: "plan")
         let next = app.buttons["下一周"]
