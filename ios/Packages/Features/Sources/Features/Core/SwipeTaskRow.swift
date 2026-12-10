@@ -37,13 +37,13 @@ struct SwipeTaskRow<Content: View>: View {
                 .allowsHitTesting(position != 0 && translation == 0)
             }
             .clipShape(.rect(cornerRadius: 14))
-            .simultaneousGesture(swipe)
-            .overlay(alignment: x > 0 ? .trailing : .leading) {
-                if position != 0 && translation == 0 {
-                    Color.clear.contentShape(Rectangle()).padding(x > 0 ? .leading : .trailing, abs(position))
+            .overlay {
+                if position != 0 {
+                    Color.clear.contentShape(Rectangle()).padding(position > 0 ? .leading : .trailing, abs(position))
                         .onTapGesture { close() }.accessibilityHidden(true)
                 }
             }
+            .simultaneousGesture(swipe)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: position)
             .onChange(of: revealed) { _, value in if value != id { position = 0 } }
     }

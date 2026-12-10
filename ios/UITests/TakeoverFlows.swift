@@ -166,7 +166,9 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
         app.buttons["清单"].tap()
         XCTAssertTrue(app.staticTexts["有截止的"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts[name].firstMatch.exists)
+        let listed = app.descendants(matching: .any).matching(identifier: "list.task.\(name)")
+            .matching(NSPredicate(format: "label == %@", name)).firstMatch
+        XCTAssertTrue(listed.waitForExistence(timeout: 5), app.debugDescription)
     }
 
     /// 老板 12-09 真机反馈：周视图不能直接点空闲时间新增。
