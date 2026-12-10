@@ -191,18 +191,15 @@ struct WeekBoard: View {
                         .frame(width: geo.size.width - gutter, height: height)
                         .contentShape(Rectangle())
                         .offset(x: gutter)
-                        .simultaneousGesture(
-                            SpatialTapGesture(coordinateSpace: .local)
-                                .onEnded { value in
-                                    // The clear hit layer already starts after the time gutter, so
-                                    // `value.location.x` is column-local. Subtracting `gutter` here
-                                    // shifts every real tap toward the previous day.
-                                    guard let i = SlotMath.column(forX: value.location.x, columnWidth: colW, spacing: spacing), i < week.count else { return }
-                                    let m = SlotMath.minute(forY: value.location.y, hourHeight: hourH, firstHour: startH)
-                                    onSlot(QuickSlot(day: Cal.key(week[i].0), start: m))
-                                }
-                        )
-                        .simultaneousGesture(
+                        .onTapGesture(count: 1, coordinateSpace: .local) { p in
+                            // The clear hit layer already starts after the time gutter, so
+                            // `p.x` is column-local. Subtracting `gutter` here shifts every
+                            // real tap toward the previous day.
+                            guard let i = SlotMath.column(forX: p.x, columnWidth: colW, spacing: spacing), i < week.count else { return }
+                            let m = SlotMath.minute(forY: p.y, hourHeight: hourH, firstHour: startH)
+                            onSlot(QuickSlot(day: Cal.key(week[i].0), start: m))
+                        }
+                        .gesture(
                             LongPressGesture(minimumDuration: 0.4)
                                 .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
                                 .onChanged { v in
@@ -225,7 +222,6 @@ struct WeekBoard: View {
                         .accessibilityElement()
                         .accessibilityLabel("本周空白时间，点一下新增，长按拖动框选一段")
                         .accessibilityIdentifier("plan.weekBlank")
-                        .accessibilityAddTraits(.isButton)
                         .accessibilityAction {
                             let preferred = week.firstIndex { Cal.key($0.0) == today } ?? 0
                             let start = max(store.data.awakeStart, min(20 * 60, SlotMath.minute(
