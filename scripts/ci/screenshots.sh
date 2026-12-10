@@ -37,10 +37,12 @@ done
 xcrun simctl ui "$SIM_ID" appearance light
 shot "05-review-light"   -pg.sample -pg.now "$NOW" -pg.tab review
 shot "06-goal-light"     -pg.sample -pg.now "$NOW" -pg.tab plan -pg.plan goals -pg.sheet goal
-shot "07-ai-light"       -pg.sample -pg.now "$NOW" -pg.tab today -pg.sheet ai
+shot "07-ai-light"       -pg.sample -pg.now "$NOW" -pg.tab ai
 shot "08-template-light" -pg.sample -pg.now "$NOW" -pg.tab plan -pg.sheet template
 shot "09-focus-light"    -pg.sample -pg.now "$NOW" -pg.tab today -pg.focus
 shot "10-settings-light" -pg.sample -pg.now "$NOW" -pg.tab today -pg.sheet settings
+shot "12-quick-light"    -pg.sample -pg.now "$NOW" -pg.tab today -pg.sheet quick
+shot "13-finish-light"   -pg.sample -pg.now "$NOW" -pg.tab today -pg.sheet finish
 
 xcrun simctl ui "$SIM_ID" content_size accessibility-extra-extra-extra-large || true
 shot "11-today-ax3-light" -pg.sample -pg.now "$NOW" -pg.tab today

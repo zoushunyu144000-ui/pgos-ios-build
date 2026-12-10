@@ -31,11 +31,17 @@ struct DayPicker: View {
 
 struct EmojiField: View {
     @Binding var emoji: String
+    @State private var picking = false
+
     var body: some View {
-        TextField("📌", text: $emoji)
-            .font(.system(size: 22)).multilineTextAlignment(.center)
-            .frame(width: 52, height: 44).background(V4.soft, in: RoundedRectangle(cornerRadius: 12))
-            .onChange(of: emoji) { _, v in if v.count > 1 { emoji = String(v.suffix(1)) } }
+        Button { picking = true } label: {
+            Glyph(emoji: emoji.isEmpty ? "📌" : emoji, tint: V4.soft, size: V4.glyph)
+                .frame(width: 52, height: V4.touchTarget).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("选择图标")
+        .accessibilityIdentifier("editor.icon")
+        .sheet(isPresented: $picking) { IconPicker(selected: emoji) { emoji = $0 } }
     }
 }
 
@@ -59,13 +65,13 @@ struct TaskEditor: View {
     @State private var suggestion: (day: String, start: Int, end: Int)?
     private let isNew: Bool
 
-    init(task: TaskItem) {
+    init(task: TaskItem, scheduling: Bool = false) {
         _t = State(initialValue: task)
         isNew = task.title.isEmpty
         _hasDeadline = State(initialValue: task.deadline != nil)
         let d = task.deadline ?? Cal.cal.date(bySettingHour: 23, minute: 59, second: 0, of: Cal.add(Date(), days: 3)) ?? Date()
         _deadline = State(initialValue: d)
-        _scheduled = State(initialValue: task.day != nil && task.start != nil)
+        _scheduled = State(initialValue: scheduling || (task.day != nil && task.start != nil))
         _day = State(initialValue: task.day.map(Cal.date) ?? Date())
         _start = State(initialValue: task.start ?? 20 * 60)
         _end = State(initialValue: task.end ?? 20 * 60 + 30)
@@ -82,12 +88,26 @@ struct TaskEditor: View {
                     TextField("为什么做（可不填）", text: $t.why)
                 }.v4Row()
                 Section {
-                    if t.personalListID == nil {
-                        Picker("放在", selection: $t.list) {
-                            ForEach(TaskList.allCases.filter { $0 != .someday }, id: \.self) { Text($0.title).tag($0) }
+                    Menu {
+                        ForEach(TaskList.allCases.filter { $0 != .someday }, id: \.self) { list in
+                            Button(list == .automate ? "自动化" : list.title) { t.list = list; t.personalListID = nil }
                         }
-                    } else if let pl = store.personalLists.first(where: { $0.id == t.personalListID }) {
-                        HStack { Text("放在"); Spacer(); Text(pl.emoji + " " + pl.name).foregroundStyle(V4.t2) }
+                        ForEach(store.personalLists) { list in
+                            Button(list.name) { t.list = .someday; t.personalListID = list.id }
+                        }
+                    } label: {
+                        HStack {
+                            Text("放在").foregroundStyle(V4.ink)
+                            Spacer()
+                            Text(store.personalLists.first(where: { $0.id == t.personalListID })?.name ?? t.list.title)
+                                .foregroundStyle(V4.brandInk)
+                        }
+                    }
+                    if !store.data.goals.isEmpty {
+                        Picker("关联目标", selection: $t.goalID) {
+                            Text("无").tag(nil as UUID?)
+                            ForEach(store.data.goals) { goal in Text(goal.title).tag(Optional(goal.id)) }
+                        }
                     }
                     if t.list == .waiting {
                         TextField("交给谁（人名；交给 AI 就写 AI）", text: Binding(get: { t.owner ?? "" }, set: { t.owner = $0.isEmpty ? nil : $0 }))

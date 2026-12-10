@@ -1,4 +1,5 @@
 import SwiftUI
+import func DesignSystem.pgHapticsEnabled
 
 /// 全局界面状态：当前页、弹出的面板、提示条
 @MainActor
@@ -8,6 +9,7 @@ final class Router {
     var sheet: SheetRoute?
     var toast: ToastMsg?
     var showFocus = false
+    var pendingFocusReview: Occ?
     var planGoals = false
     var weekTapProbe = "none"
     var weekTapProbeSequence = 0
@@ -33,6 +35,8 @@ enum SheetRoute: Identifiable, Hashable {
     case ai, settings, direction, template, issues(String)
     case occ(Occ)
     case task(TaskItem)
+    case scheduleTask(TaskItem)
+    case moveTasks(Set<UUID>)
     case block(TemplateBlock)
     case appointment(Appointment)
     case quickAdd(QuickSlot)
@@ -50,6 +54,8 @@ enum SheetRoute: Identifiable, Hashable {
         case .issues(let k): "issues" + k
         case .occ(let o): "occ" + o.id
         case .task(let t): "task" + t.id.uuidString
+        case .scheduleTask(let t): "schedule" + t.id.uuidString
+        case .moveTasks(let ids): "move" + ids.map(\.uuidString).sorted().joined()
         case .block(let b): "block" + b.id.uuidString
         case .appointment(let a): "appt" + a.id.uuidString
         case .quickAdd(let s): "quick" + s.day + "#\(s.start)"
@@ -89,6 +95,14 @@ public struct AppRootView: View {
         case "settings": r.sheet = .settings
         case "template": r.sheet = .template
         case "goal": if let g = st.activeGoals.first { r.sheet = .goal(g.id) }
+        case "quick":
+            if sample, let sampleOccurrence = st.day(st.now).items.first(where: { $0.kind == .grow }) {
+                r.sheet = .occ(sampleOccurrence)
+            }
+        case "finish":
+            if sample, let sampleOccurrence = st.day(st.now).items.first(where: { $0.kind == .grow }) {
+                r.sheet = .finish(sampleOccurrence)
+            }
         default: break
         }
         if args.contains("-pg.focus"), let o = st.day(st.now).items.first(where: { $0.kind == .grow }) {
@@ -114,30 +128,25 @@ public struct AppRootView: View {
             Tab(AppTab.review.title, systemImage: "chart.bar", value: AppTab.review) {
                 ReviewView().background(V4.bg.ignoresSafeArea())
             }
+            Tab(AppTab.ai.title, systemImage: "sparkles", value: AppTab.ai) {
+                AISheet(embedded: true).background(V4.bg.ignoresSafeArea())
+            }
         }
-        .overlay(alignment: .bottomTrailing) {
-            VStack(alignment: .trailing, spacing: 10) {
-
-                if let t = router.toast {
+        .overlay(alignment: .bottom) {
+            if let t = router.toast {
                     ToastView(text: t.text, undo: t.undo.map { id in { store.undo(id); router.toast = ToastMsg(text: "已撤销", undo: nil) } })
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .task(id: t.id) {
                             try? await Task.sleep(for: .seconds(4))
                             if router.toast?.id == t.id { withAnimation { router.toast = nil } }
                         }
-                }
-                Button { router.sheet = .ai } label: {
-                    Image(systemName: "sparkle").font(.system(size: 17, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("AI 与收集")
-                .accessibilityIdentifier("ai.orb")
+                    .padding(.horizontal, V4.pad)
+                    .padding(.bottom, V4.navigationHeight + 14)
             }
-            .padding(.trailing, 16)
-            .padding(.bottom, 6)
-            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: router.toast)
+        }
+        .animation(.easeOut(duration: 0.2), value: router.toast)
+        .sensoryFeedback(.success, trigger: store.data.completions.count) { before, after in
+            after > before && pgHapticsEnabled()
         }
         .overlay(alignment: .topLeading) {
             SheetAccessibilityProbe(label: router.sheet?.id ?? "none")
@@ -157,7 +166,13 @@ public struct AppRootView: View {
                 .environment(router)
                 .tint(V4.brand)
         }
-        .fullScreenCover(isPresented: Binding(get: { router.showFocus && store.data.focus != nil }, set: { router.showFocus = $0 })) {
+        .fullScreenCover(isPresented: Binding(get: { router.showFocus && store.data.focus != nil }, set: { router.showFocus = $0 }), onDismiss: {
+            if let occurrence = router.pendingFocusReview {
+                router.pendingFocusReview = nil
+                router.sheet = .finish(occurrence)
+                router.say("专注时间已记录，可撤销", store: store)
+            }
+        }) {
             FocusView().modifier(TourCaption()).environment(store).environment(router).tint(V4.brand)
         }
         .task { if tour { await Tour.run(store, router) } }
@@ -204,6 +219,8 @@ struct SheetHost: View {
         case .issues(let k): IssuesSheet(dayKeys: k.split(separator: ",").map(String.init))
         case .occ(let o): OccSheet(occ: o)
         case .task(let t): TaskEditor(task: t)
+        case .scheduleTask(let t): TaskEditor(task: t, scheduling: true)
+        case .moveTasks(let ids): TaskMoveSheet(ids: ids)
         case .block(let b): BlockEditor(block: b)
         case .appointment(let a): AppointmentEditor(appt: a)
         case .quickAdd(let s): QuickAddSheet(slot: s)

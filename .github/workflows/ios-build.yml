@@ -57,6 +57,7 @@ jobs:
         id: simulator_tests
         run: |
           mkdir -p build
+          xcrun simctl boot "$SIM_ID" || true
           set +e
           xcodebuild build-for-testing \
             -project ios/PersonalGrowthOS.xcodeproj \
@@ -68,11 +69,21 @@ jobs:
           code=$?
           if [ $code -eq 0 ]; then
             echo "built=true" >> "$GITHUB_OUTPUT"
+            APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
+            /usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP/Info.plist" | tee build/build-number.txt
+            if [ "${{ inputs.recordings }}" = "true" ]; then
+              mkdir -p build/recordings
+              xcrun simctl status_bar "$SIM_ID" override --time "7:12" --batteryState charged --batteryLevel 100 || true
+              xcrun simctl io "$SIM_ID" recordVideo --codec=h264 --force build/recordings/native-regression.mp4 > build/record.log 2>&1 &
+              REC=$!
+              trap 'kill -INT "$REC" 2>/dev/null || true; wait "$REC" 2>/dev/null || true' EXIT
+            fi
             xcodebuild test-without-building \
               -project ios/PersonalGrowthOS.xcodeproj \
               -scheme PersonalGrowthOS \
               -destination "id=$SIM_ID" \
               -derivedDataPath build/dd \
+              -parallel-testing-enabled NO \
               -only-testing:PersonalGrowthOSTests -only-testing:PersonalGrowthOSUITests/TakeoverFlows \
               -resultBundlePath build/Tests.xcresult \
               >> build/xcodebuild.log 2>&1
@@ -93,13 +104,6 @@ jobs:
         run: |
           APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
           bash scripts/ci/screenshots.sh "$APP" build/screenshots
-
-      - name: 全部页面演示录屏
-        if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' && inputs.recordings }}
-        run: |
-          APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
-          xcrun simctl install "$SIM_ID" "$APP"
-          bash scripts/ci/record.sh build/recordings
 
       - name: 旧数据迁移与重启保留实测
         if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' && inputs.recordings }}
@@ -136,6 +140,8 @@ jobs:
             build/recordings
             build/restart
             build/xcodebuild.log
+            build/build-number.txt
+            build/record.log
             build/Tests.xcresult
             build/perf.log
             build/perf-metrics.json

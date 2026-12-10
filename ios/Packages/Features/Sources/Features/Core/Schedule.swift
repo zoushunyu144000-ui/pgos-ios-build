@@ -53,7 +53,7 @@ enum Cal {
     }
 }
 
-enum OccKind: String, Sendable { case fixed, life, grow, appt, task }
+enum OccKind: String, Codable, Sendable { case fixed, life, grow, appt, task }
 
 /// 某一天里的一段时间（模板展开 + 约定 + 排了时间的事项）
 struct Occ: Identifiable, Hashable, Sendable {
@@ -107,7 +107,7 @@ enum Schedule {
         for t in data.tasks where t.day == k {
             if let s = t.start, let e = t.end, e > s {
                 cuts.append(Occ(key: "t:" + t.id.uuidString, kind: .task, title: t.title, emoji: t.emoji, start: s, end: e,
-                                day: k, sourceID: t.id, goalID: nil, plannedMinutes: e - s))
+                                day: k, sourceID: t.id, goalID: t.goalID, plannedMinutes: e - s))
             }
         }
         var out: [Occ] = []

@@ -10,6 +10,42 @@ struct StoreTests {
 
     func sample() -> AppStore { AppStore(ephemeral: true, sample: true, fixedNow: now) }
 
+    @Test func 批量完成单次撤销且不借用预计时长() throws {
+        let store = sample()
+        let tasks = Array(store.data.tasks.filter { $0.doneAt == nil }.prefix(2))
+        #expect(tasks.count == 2)
+        #expect(store.completeTasks(Set(tasks.map(\.id))) == 2)
+        #expect(tasks.allSatisfy { store.completion(store.occ(for: $0).key)?.minutes == nil })
+        let change = try #require(store.data.changes.first?.id)
+        store.undo(change)
+        #expect(tasks.allSatisfy { !store.isDone(store.occ(for: $0).key) })
+        #expect(store.data.tasks.filter { task in tasks.contains { $0.id == task.id } }.allSatisfy { $0.doneAt == nil })
+    }
+
+    @Test func 跳过与完成分开并可撤销() throws {
+        let store = sample()
+        let occurrence = try #require(store.day(now).items.first { $0.kind == .grow })
+        #expect(store.resolve(occurrence, as: .skipped))
+        #expect(store.disposition(occurrence.key, day: occurrence.day)?.status == .skipped)
+        #expect(!store.isDone(occurrence.key))
+        #expect(store.data.entries.isEmpty)
+        let change = try #require(store.data.changes.first?.id)
+        store.undo(change)
+        #expect(store.disposition(occurrence.key, day: occurrence.day) == nil)
+    }
+
+    @Test func 目标展示排序不改每周分配和计划() throws {
+        let store = sample()
+        let order = store.activeGoals.map(\.id)
+        let first = try #require(order.first)
+        let second = try #require(order.dropFirst().first)
+        let before = store.week(offset: 0).flatMap(\.items)
+        store.placeGoal(first, relativeTo: second, after: true)
+        #expect(store.displayedGoals.first?.id == second)
+        #expect(store.activeGoals.map(\.id) == order)
+        #expect(store.week(offset: 0).flatMap(\.items) == before)
+    }
+
     @Test func 示例数据当天有目标时间和约定() {
         let s = sample()
         let items = s.day(now).items

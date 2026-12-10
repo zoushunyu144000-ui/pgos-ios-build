@@ -65,6 +65,7 @@ struct Goal: Codable, Sendable, Identifiable, Hashable {
     var color: Int = 0
     /// 数字越小越优先
     var priority: Int = 0
+    var displayOrder: Int?
     var status: GoalStatus = .active
     var pausedNote: String = ""
     var stages: [Stage] = []
@@ -108,6 +109,7 @@ struct TaskItem: Codable, Sendable, Identifiable, Hashable {
     var partCount: Int?
     /// 属于哪个自己建的清单（书单、兴趣…）；没有就是 nil。旧数据里没有这个字段，读出来就是 nil。
     var personalListID: UUID?
+    var goalID: UUID?
 }
 
 /// 自己建的清单：名字、图标随便取，条目可选填预计时长、截止日期。
@@ -135,6 +137,8 @@ struct Completion: Codable, Sendable, Identifiable, Hashable {
     var nextStep: String? = nil
     var taskID: UUID? = nil
     var occurrenceID: String? = nil
+    var result: String? = nil
+    var reviewTimeKind: OccKind? = nil
 }
 
 /// 计时记录（真实开始、结束）
@@ -158,6 +162,7 @@ struct RunningFocus: Codable, Sendable, Hashable {
     var startedAt: Date
     var pausedSeconds: Int = 0
     var pausedAt: Date?
+    var kind: OccKind?
 }
 
 struct Direction: Codable, Sendable, Hashable {
@@ -196,12 +201,39 @@ struct ChangeRecord: Codable, Sendable, Hashable {
     var after: Entity?
 }
 
+enum OccurrenceDisposition: String, Codable, Sendable {
+    case skipped, cancelled, deferred
+
+    var title: String {
+        switch self {
+        case .skipped: "已跳过"
+        case .cancelled: "已取消"
+        case .deferred: "已延期"
+        }
+    }
+}
+
+struct OccurrenceDispositionRecord: Codable, Sendable, Hashable {
+    let key: String
+    let day: String
+    let title: String
+    let status: OccurrenceDisposition
+    var start: Int?
+}
+
+struct ReviewReflection: Codable, Sendable {
+    var note = ""
+    var nextStep = ""
+}
+
 struct ChangeSet: Codable, Sendable, Identifiable, Hashable {
     var id = UUID()
     var at = Date()
     var title: String
     var records: [ChangeRecord]
     var undone = false
+    var dispositionBefore: OccurrenceDispositionRecord?
+    var dispositionAfter: OccurrenceDispositionRecord?
 }
 
 /// 本地软删除标记。未来同步时可把删除事实传出去，撤销则移除对应标记。
@@ -227,6 +259,8 @@ struct AppData: Codable, Sendable {
     var entries: [TimeEntry] = []
     var changes: [ChangeSet] = []
     var focus: RunningFocus?
+    var occurrenceDispositions: [OccurrenceDispositionRecord]?
+    var reviewReflections: [String: ReviewReflection]?
     /// 下面都是 v3 新增的可选字段；可选是为了让 v1/v2 JSON 直接解码后再迁移。
     var timeZoneID: String?
     var updatedAt: Date?

@@ -5,7 +5,6 @@ import SwiftUI
 struct FocusView: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
-    @State private var askOutcome = false
     @State private var askQuit = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -72,7 +71,7 @@ struct FocusView: View {
                             PillButton(title: "+5 分钟", kind: .secondary) { store.extendFocus(5) }
                         }
                         PillButton(title: "完成", symbol: "checkmark") {
-                            if let g = store.goal(f.goalID), (g.activeStage?.weeklyTarget ?? 0) > 0 { askOutcome = true } else { finish(false) }
+                            finish()
                         }
                         .padding(.top, 12)
                         Button("放弃这次计时") { askQuit = true }
@@ -80,31 +79,20 @@ struct FocusView: View {
                     }
                     .padding(.horizontal, V4.pad).padding(.bottom, 12)
                 }
-                .confirmationDialog(outcomeQuestion(f), isPresented: $askOutcome, titleVisibility: .visible) {
-                    Button("算一次本周成果") { finish(true) }
-                    Button("只记完成，不算成果") { finish(false) }
-                    Button("再等等", role: .cancel) {}
-                }
                 .confirmationDialog("放弃这次计时？不会记成完成。", isPresented: $askQuit, titleVisibility: .visible) {
                     Button("放弃", role: .destructive) { store.cancelFocus(); router.showFocus = false }
                     Button("继续专注", role: .cancel) {}
                 }
             }
         }
-        .sensoryFeedback(.success, trigger: store.data.focus == nil)
     }
 
-    private func outcomeQuestion(_ f: RunningFocus) -> String {
-        guard let g = store.goal(f.goalID), let s = g.activeStage else { return "完成了" }
-        return "这次算不算本周成果「\(s.weeklyOutcome)」？本周已 \(store.outcomeCount(goal: g))/\(s.weeklyTarget)"
-    }
-
-    private func finish(_ counts: Bool) {
-        let title = store.data.focus?.title ?? ""
-        store.finishFocus(countsForOutcome: counts)
-        Sounds.play(.finish)
+    private func finish() {
+        if let occurrence = store.finishFocus(countsForOutcome: false) {
+            router.pendingFocusReview = occurrence
+            Sounds.play(.finish)
+        }
         router.showFocus = false
-        router.say("完成了「\(title)」，时间已记下", store: store)
     }
 
     private func clock(_ s: Int) -> String {
@@ -112,118 +100,113 @@ struct FocusView: View {
     }
 }
 
-/// 打勾完成目标时间时：问一次算不算本周成果（每日完成 ≠ 本周成果 ≠ 阶段验收）
+/// 普通任务与专注结束都使用同一个可选补记面板。
 struct FinishSheet: View {
-    var occ: Occ
+    let occ: Occ
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
-    @State private var minutes: Int
-    @State private var hasActual = false
+    @State private var actual = ""
+    @State private var result = ""
     @State private var note = ""
     @State private var difficulty = ""
     @State private var nextStep = ""
     @State private var countsOutcome = false
-    @State private var showDetails = false
-
-    init(occ: Occ) {
-        self.occ = occ
-        _minutes = State(initialValue: occ.minutes)
-        _hasActual = State(initialValue: false)
-        _note = State(initialValue: "")
-        _difficulty = State(initialValue: "")
-        _nextStep = State(initialValue: "")
-    }
+    @State private var expanded = false
+    @State private var initialized = false
 
     var body: some View {
-        let g = store.goal(occ.goalID)
-        let s = g?.activeStage
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Glyph(emoji: occ.emoji, tint: store.palette(for: occ).tintColor(), size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("完成「\(occ.title)」").font(V4Font.sheetTitle).foregroundStyle(V4.ink)
-                    Text("\(Cal.hm(occ.start))–\(Cal.hm(occ.end))").font(V4Font.meta).foregroundStyle(V4.t2)
-                }
-            }
-            DisclosureGroup(isExpanded: $showDetails) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Toggle("记录实际时长", isOn: $hasActual)
-                    if hasActual {
-                        Stepper(value: $minutes, in: 5...600, step: 5) {
-                            Text("实际用了 \(Cal.dur(minutes))").font(V4Font.body).foregroundStyle(V4.ink)
-                        }
+        let existing = store.completion(occ.key)
+        CompactSheet(expanded: expanded) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Glyph(emoji: occ.emoji, tint: store.palette(for: occ).tintColor())
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(existing == nil ? "完成事项" : "完成记录").font(.title3.weight(.semibold))
+                        Text(occ.title).font(.subheadline).foregroundStyle(V4.t2)
                     }
-                    TextField("结果或一句话备注（可不填）", text: $note, axis: .vertical)
-                    TextField("遇到什么困难（可不填）", text: $difficulty, axis: .vertical)
-                    TextField("下一步 / 需要跟进（可不填）", text: $nextStep, axis: .vertical)
+                    Spacer()
+                    RoundButton(symbol: "xmark", label: "关闭") { dismiss() }
                 }
-                .padding(.top, 8)
-            } label: {
-                Text("补充实际时长、备注与下一步").font(V4Font.body).foregroundStyle(V4.ink)
+                .accessibilityIdentifier("completion.header")
+
+                if expanded {
+                    TextField("实际耗时（分钟）", text: $actual).keyboardType(.numberPad)
+                        .accessibilityIdentifier("completion.actual")
+                    TextField("完成结果", text: $result, axis: .vertical)
+                    TextField("一句话备注", text: $note, axis: .vertical)
+                    TextField("遇到的困难", text: $difficulty, axis: .vertical)
+                    TextField("下一步行动", text: $nextStep, axis: .vertical)
+                } else {
+                    Text("实际耗时 · " + (actualMinutes.map(Cal.dur) ?? "未记录"))
+                        .font(.footnote).foregroundStyle(V4.t2)
+                }
+                Button(expanded ? "收起补记" : "补充记录") { expanded.toggle() }
                     .frame(minHeight: V4.touchTarget)
-            }
-            if let g, let s {
-                Toggle(isOn: $countsOutcome) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("算一次本周成果").font(V4Font.body).foregroundStyle(V4.ink)
-                        Text("\(s.weeklyOutcome) · 已 \(store.outcomeCount(goal: g))/\(s.weeklyTarget)")
-                            .font(V4Font.meta).foregroundStyle(V4.t2)
+                    .accessibilityIdentifier("completion.expand")
+                if store.asksOutcome(occ) || existing?.countsForOutcome == true {
+                    Toggle("计入本周成果", isOn: $countsOutcome)
+                        .font(.subheadline)
+                }
+
+                PillButton(title: existing == nil ? (expanded ? "完成并保存" : "直接完成") : "保存记录") {
+                    saveRecord()
+                }
+                .disabled(!actual.isEmpty && actualMinutes == nil)
+                .accessibilityIdentifier("completion.save")
+                if existing != nil {
+                    Button("撤销完成", role: .destructive) {
+                        store.uncomplete(occ.key)
+                        router.say("已取消完成，可撤销", store: store)
+                        dismiss()
                     }
+                    .font(.footnote).frame(maxWidth: .infinity, minHeight: V4.touchTarget)
                 }
             }
-            PillButton(title: store.completion(occ.key) == nil ? "完成并保存" : "保存记录") { done(countsOutcome) }
-                .frame(maxWidth: .infinity)
-            if store.completion(occ.key) == nil {
-                Button("跳过记录，直接完成") { skip() }
-                    .font(.system(size: 14, weight: .medium)).frame(maxWidth: .infinity, minHeight: 44)
+            .font(.body).foregroundStyle(V4.ink)
+            .textFieldStyle(.roundedBorder)
+        }
+        .onAppear {
+            guard !initialized else { return }
+            initialized = true
+            if let existing {
+                actual = existing.minutes.map(String.init) ?? ""
+                result = existing.result ?? ""
+                note = existing.note ?? ""
+                difficulty = existing.difficulty ?? ""
+                nextStep = existing.nextStep ?? ""
+                countsOutcome = existing.countsForOutcome
             }
         }
-        .padding(V4.pad)
-        .presentationDetents([.fraction(0.42), .large])
-        .presentationBackground(V4.sheet)
-        .onAppear { loadExisting() }
     }
 
-    private func done(_ counts: Bool) {
-        let cleanNote = optional(note), cleanDifficulty = optional(difficulty), cleanNext = optional(nextStep)
+    private var actualMinutes: Int? {
+        guard let value = Int(actual), (0...1440).contains(value) else { return nil }
+        return value
+    }
+
+    private func saveRecord() {
         if var existing = store.completion(occ.key) {
-            existing.minutes = hasActual ? minutes : nil
-            existing.note = cleanNote
-            existing.difficulty = cleanDifficulty
-            existing.nextStep = cleanNext
-            existing.countsForOutcome = counts
+            existing.minutes = actualMinutes
+            existing.result = cleaned(result)
+            existing.note = cleaned(note)
+            existing.difficulty = cleaned(difficulty)
+            existing.nextStep = cleaned(nextStep)
+            existing.countsForOutcome = countsOutcome
             store.saveCompletion(existing)
         } else {
-            store.complete(occ, minutes: hasActual ? minutes : nil, countsForOutcome: counts,
-                           note: cleanNote, difficulty: cleanDifficulty, nextStep: cleanNext)
+            store.complete(occ, minutes: actualMinutes, countsForOutcome: countsOutcome,
+                           note: cleaned(note), difficulty: cleaned(difficulty), nextStep: cleaned(nextStep),
+                           result: cleaned(result))
+            guard store.isDone(occ.key) else { dismiss(); return }
+            Sounds.play(.done)
         }
-        router.say(counts ? "完成，记了一次本周成果，可撤销" : "完成记录已保存，可撤销", store: store)
+        router.say("完成记录已保存，可撤销", store: store)
         dismiss()
     }
 
-    private func skip() {
-        store.complete(occ, minutes: nil, countsForOutcome: false)
-        router.say("已完成，实际时长未记录；可稍后补充", store: store)
-        dismiss()
-    }
-
-    private func loadExisting() {
-        if let completion = store.completion(occ.key) {
-            hasActual = completion.minutes != nil
-            minutes = completion.minutes ?? occ.minutes
-            note = completion.note ?? ""
-            difficulty = completion.difficulty ?? ""
-            nextStep = completion.nextStep ?? ""
-            countsOutcome = completion.countsForOutcome
-        } else if let seconds = store.data.entries.filter({ $0.key == occ.key }).map(\.seconds).max() {
-            hasActual = true
-            minutes = max(1, Int((Double(seconds) / 60).rounded()))
-        }
-    }
-
-    private func optional(_ value: String) -> String? {
-        let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? nil : cleaned
+    private func cleaned(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }

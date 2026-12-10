@@ -22,19 +22,24 @@ struct GoalsList: View {
             if store.activeGoals.isEmpty {
                 Text("还没有进行中的目标。点右上角 ＋ 新建一个。").font(V4Font.meta).foregroundStyle(V4.t2)
             }
-            ForEach(store.activeGoals) { g in
-                Button { router.sheet = .goal(g.id) } label: { GoalCard(goal: g) }
+            ReorderableStack(items: store.displayedGoals, move: { id, target, after in
+                store.placeGoal(id, relativeTo: target, after: after)
+            }) { goal in
+                Button { router.sheet = .goal(goal.id) } label: { GoalCard(goal: goal) }
                     .buttonStyle(PressStyle())
-                    .draggable(g.id.uuidString)
-                    .dropDestination(for: String.self) { values, _ in
-                        guard let value = values.first, let source = UUID(uuidString: value) else { return false }
-                        store.reorderGoal(source, before: g.id)
-                        return true
+                    .accessibilityIdentifier("goal.card.\(goal.title)")
+            }
+            if !store.activeGoals.isEmpty {
+                Menu("每周分配优先级") {
+                    ForEach(store.activeGoals) { goal in
+                        Menu(goal.title) {
+                            Button("提前优先级") { store.move(goal, by: -1) }
+                            Button("降低优先级") { store.move(goal, by: 1) }
+                        }
                     }
-                    .contextMenu {
-                        Button("优先级提前") { store.move(g, by: -1) }
-                        Button("优先级往后") { store.move(g, by: 1) }
-                    }
+                }
+                .font(.footnote.weight(.medium)).frame(minHeight: V4.touchTarget)
+                .accessibilityHint("调整用于未来的每周分配")
             }
 
             Group16 {
@@ -60,29 +65,25 @@ struct GoalCard: View {
     var body: some View {
         let p = Palette.goal(goal.color)
         let st = goal.activeStage
-        let idx = goal.stages.firstIndex { $0.status == .active }
         VStack(alignment: .leading, spacing: V4.cardSpacing) {
             HStack(spacing: V4.cardSpacing) {
                 Glyph(emoji: goal.emoji, tint: p.tintColor(), size: V4.taskGlyph)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(goal.title).font(V4Font.cardTitle).foregroundStyle(V4.ink).lineLimit(2).multilineTextAlignment(.leading)
-                    Text([goal.due].filter { !$0.isEmpty }.joined(separator: " · ")).font(V4Font.meta).foregroundStyle(V4.t2)
+                    if let st {
+                        Text(st.title).font(.caption).foregroundStyle(V4.t2)
+                    }
                 }
                 Spacer()
             }
             if !goal.stages.isEmpty {
                 StageTrack(stages: goal.stages, palette: p)
-                if let st, let idx {
-                    Text("阶段 \(idx + 1)/\(goal.stages.count) · \(st.title)").font(.system(size: 13)).foregroundStyle(V4.t2)
-                }
             }
             HStack(spacing: 6) {
                 if let st, st.weeklyTarget > 0 {
                     Text("本周 \(st.weeklyOutcome)").lineLimit(1)
                     Text("\(store.outcomeCount(goal: goal))/\(st.weeklyTarget)").fontWeight(.semibold).foregroundStyle(p.inkColor())
-                    Text("·")
                 }
-                Text(store.whenText(goal.id)).lineLimit(1)
             }
             .font(V4Font.meta).foregroundStyle(V4.t2)
         }

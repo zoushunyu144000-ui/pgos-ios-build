@@ -14,6 +14,63 @@ final class TakeoverFlows: XCTestCase {
         return app
     }
 
+    func testFiveTabsAndCompactTaskCompletion() {
+        let app = launch()
+        let bar = app.tabBars.firstMatch
+        let tabs = ["今天", "计划", "清单", "回顾", "AI助手"].map { bar.buttons[$0] }
+        XCTAssertTrue(tabs[4].waitForExistence(timeout: 8))
+        XCTAssertEqual(bar.buttons.count, 5)
+        XCTAssertEqual(tabs.map(\.frame.minX), tabs.map(\.frame.minX).sorted())
+        tabs[4].tap()
+        XCTAssertTrue(app.staticTexts["模型尚未接入"].waitForExistence(timeout: 4))
+        tabs[0].tap()
+
+        let title = app.staticTexts["晨间表达练习"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        title.tap()
+        let complete = app.buttons["task.quick.checkmark"]
+        XCTAssertTrue(complete.waitForExistence(timeout: 4))
+        XCTAssertGreaterThan(complete.frame.minY, app.frame.height * 0.5)
+        attach(app, "Build 16 快速详情")
+
+        complete.tap()
+        let save = app.buttons["completion.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 4))
+        attach(app, "Build 16 完成面板")
+        save.tap()
+        XCTAssertTrue(app.buttons["toast.undo"].waitForExistence(timeout: 3))
+        app.buttons["toast.undo"].tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+    }
+
+    func testListSelectAllAndMove() {
+        let app = launch(tab: "lists")
+        let inbox = app.buttons["list.fixed.inbox"]
+        XCTAssertTrue(inbox.waitForExistence(timeout: 8))
+        attach(app, "Build 16 清单首页")
+        inbox.tap()
+        let multiselect = app.buttons["lists.multi"]
+        XCTAssertTrue(multiselect.waitForExistence(timeout: 4))
+        multiselect.tap()
+        let all = app.buttons["lists.selectAll"]
+        XCTAssertTrue(all.waitForExistence(timeout: 4))
+        all.tap()
+        XCTAssertEqual(all.label, "取消全选")
+        attach(app, "Build 16 清单多选")
+        app.buttons["移动"].firstMatch.tap()
+        let automation = app.buttons["自动化"].firstMatch
+        XCTAssertTrue(automation.waitForExistence(timeout: 4))
+        automation.tap()
+        XCTAssertTrue(app.staticTexts["这里还没有待处理事项"].waitForExistence(timeout: 4))
+    }
+
+    private func attach(_ app: XCUIApplication, _ title: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = title
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testCaptureDeadlineShowsInTodayAndLists() {
         let app = launch()
         let name = "T1208 due"

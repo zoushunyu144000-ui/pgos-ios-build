@@ -54,10 +54,10 @@ enum V4 {
     static let weekSel = dyn(0xF0EFED, 0x26262C)
 
     static let pad: CGFloat = 20
-    static let cardH: CGFloat = 42
-    static let nowH: CGFloat = 68
+    static let cardH: CGFloat = 46
+    static let timelineTimeWidth: CGFloat = 48
+    static let listHeaderHeight: CGFloat = 49
     static let taskGlyph: CGFloat = 28
-    static let currentGlyph: CGFloat = 40
     static let glyph: CGFloat = 38
     static let touchTarget: CGFloat = 44
     static let dayCellHeight: CGFloat = 42
@@ -90,7 +90,7 @@ struct ShadowMod: ViewModifier {
         } else if strong {
             content.shadow(color: .black.opacity(0.04), radius: 2, y: 2).shadow(color: .black.opacity(0.09), radius: 14, y: 10)
         } else {
-            content.shadow(color: .black.opacity(0.04), radius: 1, y: 1).shadow(color: .black.opacity(0.045), radius: 5, y: 3)
+            content.shadow(color: .black.opacity(0.03), radius: 1, y: 1).shadow(color: .black.opacity(0.035), radius: 5, y: 2)
         }
     }
 }

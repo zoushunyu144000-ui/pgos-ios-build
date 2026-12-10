@@ -7,7 +7,7 @@ extension AppStore {
         let s = t.start ?? Cal.minute(now)
         let e = t.end ?? (s + (t.estimate ?? 15))
         return Occ(key: "t:" + t.id.uuidString, kind: .task, title: t.title, emoji: t.emoji, start: s, end: e,
-                   day: day, sourceID: t.id, goalID: nil, plannedMinutes: max(0, e - s))
+                   day: day, sourceID: t.id, goalID: t.goalID, plannedMinutes: max(0, e - s))
     }
 
     /// 这段安排完成时要不要问「算一次本周成果」

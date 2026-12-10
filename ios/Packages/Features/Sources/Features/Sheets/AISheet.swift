@@ -3,6 +3,7 @@ import SwiftUI
 
 /// AI 页（第一版）：AI 还没接入就明说；先提供收集 + 按空档排期（确认后才写入）+ 最近修改的准确撤销
 struct AISheet: View {
+    var embedded = false
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
@@ -17,10 +18,27 @@ struct AISheet: View {
     @FocusState private var typing: Bool
 
     var body: some View {
-        SheetFrame(title: "收集与安排") {
+        if embedded {
+            VStack(alignment: .leading, spacing: 0) {
+                CapTitle(text: "AI 助手")
+                    .font(V4Font.title)
+                    .padding(.horizontal, V4.pad).padding(.top, 8)
+                content
+                Label("模型尚未接入", systemImage: "sparkles")
+                    .font(V4Font.meta).foregroundStyle(V4.t2)
+                    .frame(maxWidth: .infinity, minHeight: V4.touchTarget)
+                    .background(V4.bg)
+            }
+            .accessibilityIdentifier("ai.page")
+        } else {
+            SheetFrame(title: "收集与安排") { content }
+        }
+    }
+
+    private var content: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: V4.sectionSpacing) {
-                    Text("按日程找空档，确认后排入。")
+                    Text(embedded ? "用本地日程找空档，确认后排入。" : "按日程找空档，确认后排入。")
                         .font(V4Font.meta).foregroundStyle(V4.t2)
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -131,7 +149,6 @@ struct AISheet: View {
                     if let c = askUndo { store.undo(c.id); router.say("已撤销「\(c.title)」", store: store, undoable: false) }
                 }
             }
-        }
     }
 
     private func addPlan(_ p: (slots: [(day: String, start: Int, end: Int)], short: Int)) {

@@ -133,11 +133,14 @@ final class AppStore {
 
     /// 一次确认 = 一个变更集。afters 为空表示删除（传 deletes）。
     @discardableResult
-    func commit(_ title: String, upserts: [Entity] = [], deletes: [Entity] = []) -> UUID {
+    func commit(_ title: String, upserts: [Entity] = [], deletes: [Entity] = [],
+                disposition: OccurrenceDispositionRecord? = nil) -> UUID {
         var recs: [ChangeRecord] = []
         for e in upserts { recs.append(ChangeRecord(before: current(e), after: e)); put(e) }
         for e in deletes { if let b = current(e) { recs.append(ChangeRecord(before: b, after: nil)); remove(e) } }
-        let cs = ChangeSet(title: title, records: recs)
+        let previous = disposition.flatMap { self.disposition($0.key, day: $0.day, start: $0.start) }
+        if let disposition { replaceDisposition(disposition, replacing: disposition) }
+        let cs = ChangeSet(title: title, records: recs, dispositionBefore: previous, dispositionAfter: disposition)
         data.changes.insert(cs, at: 0)
         if data.changes.count > 80 { data.changes.removeLast(data.changes.count - 80) }
         save()
@@ -147,6 +150,7 @@ final class AppStore {
     /// 撤销前检查：之后有没有被再改过
     func changedSince(_ id: UUID) -> Bool {
         guard let cs = data.changes.first(where: { $0.id == id }) else { return false }
+        if let state = cs.dispositionAfter, disposition(state.key, day: state.day, start: state.start) != state { return true }
         return cs.records.contains { r in
             guard let a = r.after else { return false }
             return current(a) != a
@@ -157,6 +161,9 @@ final class AppStore {
         guard let i = data.changes.firstIndex(where: { $0.id == id }), !data.changes[i].undone else { return }
         for r in data.changes[i].records.reversed() {
             if let b = r.before { put(b) } else if let a = r.after { remove(a) }
+        }
+        if let state = data.changes[i].dispositionAfter {
+            replaceDisposition(data.changes[i].dispositionBefore, replacing: state)
         }
         data.changes[i].undone = true
         save()
@@ -216,21 +223,86 @@ final class AppStore {
 
     // MARK: 命令
 
-    /// 一次任务完成：同一个变更集里写完成记录（含实际时间、是否计入本周成果）和事项状态
-    func complete(_ o: Occ, minutes: Int?, countsForOutcome: Bool, entry: TimeEntry? = nil,
-                  note: String? = nil, difficulty: String? = nil, nextStep: String? = nil) {
-        let g = goal(o.goalID)
-        let c = Completion(key: o.key, day: o.day, title: o.title, minutes: minutes, plannedMinutes: o.plannedMinutes,
-                           goalID: o.goalID, stageID: g?.activeStage?.id, countsForOutcome: countsForOutcome,
-                           note: note, difficulty: difficulty, nextStep: nextStep,
-                           taskID: o.kind == .task ? o.sourceID : nil, occurrenceID: o.key)
-        var ups: [Entity] = [.completion(c)]
-        if let entry { ups.append(.entry(entry)) }
-        if o.kind == .task, var t = data.tasks.first(where: { $0.id == o.sourceID }) {
-            t.doneAt = now
-            ups.append(.task(t))
+    func disposition(_ key: String, day: String, start: Int? = nil) -> OccurrenceDispositionRecord? {
+        data.occurrenceDispositions?.first {
+            $0.key == key && $0.day == day && (start == nil || $0.start == nil || $0.start == start)
         }
-        commit("完成：\(o.title)", upserts: ups)
+    }
+
+    private func replaceDisposition(_ value: OccurrenceDispositionRecord?, replacing old: OccurrenceDispositionRecord) {
+        var values = data.occurrenceDispositions ?? []
+        values.removeAll { $0.key == old.key && $0.day == old.day && $0.start == old.start }
+        if let value { values.append(value) }
+        data.occurrenceDispositions = values
+    }
+
+    @discardableResult
+    func resolve(_ occurrence: Occ, as status: OccurrenceDisposition) -> Bool {
+        guard !isDone(occurrence.key), occurrence.kind != .life,
+              disposition(occurrence.key, day: occurrence.day, start: occurrence.start) == nil else { return false }
+        var updates: [Entity] = []
+        if status != .skipped {
+            guard occurrence.kind == .task,
+                  var task = data.tasks.first(where: { $0.id == occurrence.sourceID && $0.day == occurrence.day })
+            else { return false }
+            task.day = nil
+            task.start = nil
+            task.end = nil
+            updates.append(.task(task))
+        }
+        let record = OccurrenceDispositionRecord(key: occurrence.key, day: occurrence.day,
+                                                title: occurrence.title, status: status, start: occurrence.start)
+        commit("\(status.title)：\(occurrence.title)", upserts: updates, disposition: record)
+        return true
+    }
+
+    /// 任务状态、计时与完成记录使用同一个变更集。
+    func complete(_ o: Occ, minutes: Int?, countsForOutcome: Bool, entry: TimeEntry? = nil,
+                  note: String? = nil, difficulty: String? = nil, nextStep: String? = nil,
+                  result: String? = nil) {
+        guard !isDone(o.key), disposition(o.key, day: o.day, start: o.start)?.status != .skipped else { return }
+        let updates = completionChanges(o, minutes: minutes, countsForOutcome: countsForOutcome,
+                                        note: note, difficulty: difficulty, nextStep: nextStep, result: result)
+        commit("完成：\(o.title)", upserts: updates + (entry.map { [.entry($0)] } ?? []))
+    }
+
+    private func completionChanges(_ o: Occ, minutes: Int? = nil, countsForOutcome: Bool = false,
+                                   note: String? = nil, difficulty: String? = nil, nextStep: String? = nil,
+                                   result: String? = nil) -> [Entity] {
+        let g = goal(o.goalID)
+        let record = Completion(key: o.key, day: o.day, title: o.title, minutes: minutes, plannedMinutes: o.plannedMinutes,
+                                goalID: o.goalID, stageID: g?.activeStage?.id, countsForOutcome: countsForOutcome,
+                                note: note, difficulty: difficulty, nextStep: nextStep,
+                                taskID: o.kind == .task ? o.sourceID : nil, occurrenceID: o.key,
+                                result: result, reviewTimeKind: o.kind)
+        var updates: [Entity] = [.completion(record)]
+        if o.kind == .task, var task = data.tasks.first(where: { $0.id == o.sourceID }) {
+            task.doneAt = now
+            updates.append(.task(task))
+        }
+        return updates
+    }
+
+    @discardableResult
+    func completeTasks(_ ids: Set<UUID>) -> Int {
+        let occurrences = data.tasks.filter { ids.contains($0.id) && $0.doneAt == nil }
+            .map { occ(for: $0) }
+            .filter { !isDone($0.key) && disposition($0.key, day: $0.day, start: $0.start)?.status != .skipped }
+        if !occurrences.isEmpty {
+            commit("批量完成 \(occurrences.count) 件事项", upserts: occurrences.flatMap { completionChanges($0) })
+        }
+        return occurrences.count
+    }
+
+    func saveReflection(_ reflection: ReviewReflection, period: String, addToInbox: Bool) {
+        var reflections = data.reviewReflections ?? [:]
+        reflections[period] = reflection
+        data.reviewReflections = reflections
+        if addToInbox && !reflection.nextStep.isEmpty {
+            saveTask(TaskItem(title: reflection.nextStep, list: .inbox), title: "从回顾添加下一步")
+        } else {
+            save()
+        }
     }
 
     func saveCompletion(_ completion: Completion) {
@@ -277,12 +349,16 @@ final class AppStore {
 
     /// 同一清单内的用户排序直接调整持久化数组；固定时间仍由日程构建器按时间排序。
     func reorderTask(_ id: UUID, before targetID: UUID) {
+        placeTask(id, relativeTo: targetID, after: false)
+    }
+
+    func placeTask(_ id: UUID, relativeTo targetID: UUID, after: Bool) {
         guard id != targetID,
               let source = data.tasks.firstIndex(where: { $0.id == id }),
               let target = data.tasks.firstIndex(where: { $0.id == targetID }) else { return }
         let task = data.tasks.remove(at: source)
-        let insertion = source < target ? target - 1 : target
-        data.tasks.insert(task, at: insertion)
+        let targetIndex = source < target ? target - 1 : target
+        data.tasks.insert(task, at: targetIndex + (after ? 1 : 0))
         save()
     }
 
@@ -391,17 +467,31 @@ final class AppStore {
         l[i].name = n
         commit("清单改名：\(n)", upserts: [.personalLists(l)])
     }
+    func editPersonalList(_ id: UUID, name: String, emoji: String) {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, var lists = data.personalLists,
+              let index = lists.firstIndex(where: { $0.id == id }) else { return }
+        lists[index].name = title
+        lists[index].emoji = emoji
+        commit("编辑清单：\(title)", upserts: [.personalLists(lists)])
+    }
+
     func movePersonalList(_ id: UUID, by d: Int) {
         guard var l = data.personalLists, let i = l.firstIndex(where: { $0.id == id }), l.indices.contains(i + d) else { return }
         l.swapAt(i, i + d)
         commit("调整清单顺序", upserts: [.personalLists(l)])
     }
     func reorderPersonalList(_ id: UUID, before targetID: UUID) {
+        placePersonalList(id, relativeTo: targetID, after: false)
+    }
+
+    func placePersonalList(_ id: UUID, relativeTo targetID: UUID, after: Bool) {
         guard id != targetID, var lists = data.personalLists,
               let source = lists.firstIndex(where: { $0.id == id }),
               let target = lists.firstIndex(where: { $0.id == targetID }) else { return }
         let item = lists.remove(at: source)
-        lists.insert(item, at: source < target ? target - 1 : target)
+        let targetIndex = source < target ? target - 1 : target
+        lists.insert(item, at: targetIndex + (after ? 1 : 0))
         commit("调整清单顺序", upserts: [.personalLists(lists)])
     }
     /// 删清单：里面的条目搬回收集箱，不删条目
@@ -474,6 +564,52 @@ final class AppStore {
         if !updates.isEmpty { commit("调整目标优先级", upserts: updates) }
     }
 
+    var displayedGoals: [Goal] {
+        activeGoals.enumerated().sorted {
+            ($0.element.displayOrder ?? Int.max, $0.offset) < ($1.element.displayOrder ?? Int.max, $1.offset)
+        }.map(\.element)
+    }
+
+    func placeGoal(_ id: UUID, relativeTo targetID: UUID, after: Bool) {
+        var goals = displayedGoals
+        guard id != targetID, let from = goals.firstIndex(where: { $0.id == id }),
+              let to = goals.firstIndex(where: { $0.id == targetID }) else { return }
+        let moved = goals.remove(at: from)
+        goals.insert(moved, at: to - (from < to ? 1 : 0) + (after ? 1 : 0))
+        let updates = goals.enumerated().compactMap { index, value -> Entity? in
+            guard value.displayOrder != index else { return nil }
+            var goal = value
+            goal.displayOrder = index
+            return .goal(goal)
+        }
+        if !updates.isEmpty { commit("调整目标展示顺序", upserts: updates) }
+    }
+
+    @discardableResult
+    func scheduleTasks(_ ids: Set<UUID>, day: String, start: Int) -> Bool {
+        let tasks = data.tasks.filter { ids.contains($0.id) }
+        guard !tasks.isEmpty, tasks.count == ids.count, start.isMultiple(of: SlotMath.snap), start >= awake.0, start < awake.1,
+              tasks.allSatisfy({ $0.doneAt == nil && $0.day == nil }) else { return false }
+        let date = Cal.date(day)
+        var cursor = start
+        var scheduled: [Entity] = []
+        for var task in tasks {
+            let raw = min(awake.1 - awake.0, max(SlotMath.snap, task.estimate ?? 30))
+            let length = ((raw + SlotMath.snap - 1) / SlotMath.snap) * SlotMath.snap
+            let end = cursor + length
+            let endDate = Cal.cal.date(byAdding: .minute, value: end, to: date) ?? date
+            guard end <= awake.1, length <= freeMinutes(day: day, start: cursor),
+                  task.deadline.map({ endDate <= $0 }) ?? true else { return false }
+            task.day = day
+            task.start = cursor
+            task.end = end
+            scheduled.append(.task(task))
+            cursor = end
+        }
+        commit("批量安排 \(tasks.count) 件事项", upserts: scheduled)
+        return true
+    }
+
     /// 阶段验收（只能用户确认）：当前阶段 accepted，下一阶段 active，沿用原来的每周时间
     func acceptStage(_ g: Goal) {
         var x = g
@@ -488,7 +624,7 @@ final class AppStore {
 
     func startFocus(_ o: Occ) {
         data.focus = RunningFocus(key: o.key, title: o.title, emoji: o.emoji, day: o.day, plannedStart: o.start,
-                                  plannedMinutes: o.plannedMinutes, goalID: o.goalID, startedAt: now)
+                                  plannedMinutes: o.plannedMinutes, goalID: o.goalID, startedAt: now, kind: o.kind)
         save()
     }
 
@@ -520,19 +656,28 @@ final class AppStore {
         save()
     }
 
-    func finishFocus(countsForOutcome: Bool) {
-        guard let f = data.focus else { return }
-        let secs = focusElapsed(at: now)
-        let entry = TimeEntry(key: f.key, startedAt: f.startedAt, endedAt: now, seconds: secs)
-        let o = Occ(key: f.key, kind: f.goalID == nil ? .fixed : .grow, title: f.title, emoji: f.emoji, start: f.plannedStart,
-                    end: f.plannedStart + f.plannedMinutes, day: f.day, sourceID: UUID(), goalID: f.goalID, plannedMinutes: f.plannedMinutes)
+    @discardableResult
+    func finishFocus(countsForOutcome: Bool) -> Occ? {
+        guard let focus = data.focus else { return nil }
+        let seconds = focusElapsed(at: now)
+        let entry = TimeEntry(key: focus.key, startedAt: focus.startedAt, endedAt: now, seconds: seconds)
+        let minutes = Int((Double(seconds) / 60).rounded())
+        let task = data.tasks.first { "t:" + $0.id.uuidString == focus.key }
+        let occurrence = Occ(key: focus.key, kind: task != nil ? .task : focus.kind ?? (focus.goalID == nil ? .fixed : .grow),
+                             title: focus.title, emoji: focus.emoji, start: focus.plannedStart,
+                             end: focus.plannedStart + focus.plannedMinutes, day: focus.day,
+                             sourceID: task?.id ?? UUID(), goalID: focus.goalID, plannedMinutes: focus.plannedMinutes)
         data.focus = nil
-        var occ = o
-        if f.key.hasPrefix("t:"), let t = data.tasks.first(where: { "t:" + $0.id.uuidString == f.key }) {
-            occ = Occ(key: f.key, kind: .task, title: t.title, emoji: t.emoji, start: o.start, end: o.end, day: o.day, sourceID: t.id,
-                      goalID: nil, plannedMinutes: o.plannedMinutes)
+        if var existing = completion(occurrence.key) {
+            if existing.minutes == nil { existing.minutes = minutes }
+            commit("完成专注：" + focus.title, upserts: [.completion(existing), .entry(entry)])
+        } else if disposition(occurrence.key, day: occurrence.day, start: occurrence.start)?.status == .skipped {
+            save()
+            return nil
+        } else {
+            complete(occurrence, minutes: minutes, countsForOutcome: countsForOutcome, entry: entry)
         }
-        complete(occ, minutes: max(1, Int((Double(secs) / 60).rounded())), countsForOutcome: countsForOutcome, entry: entry)
+        return occurrence
     }
 
     // MARK: 数据

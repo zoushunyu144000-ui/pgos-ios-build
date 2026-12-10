@@ -166,7 +166,7 @@ struct CheckCircle: View {
     var on: Bool
     var action: () -> Void
     var body: some View {
-        Button(action: { if !on { Sounds.play(.done) }; action() }) {
+        Button(action: action) {
             ZStack {
                 Circle().strokeBorder(V4.ink, lineWidth: 2)
                     .background(Circle().fill(on ? V4.ink : Color.clear))
@@ -177,7 +177,6 @@ struct CheckCircle: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .sensoryFeedback(trigger: on) { _, _ in pgHapticsEnabled() ? .success : nil }
         .accessibilityLabel(on ? "已完成" : "标记完成")
     }
 }
@@ -190,12 +189,12 @@ struct V8CardMod: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .background(V4.card, in: shape)
-            .overlay(shape.strokeBorder(V4.cardLine, lineWidth: 1))
+            .overlay(shape.strokeBorder(V4.cardLine, lineWidth: 1).allowsHitTesting(false))
             .modifier(ShadowMod(strong: strong))
     }
 }
 
-/// 普通任务卡（第 8 版）：立体图标 + 粗标题 + 时间 / 截止 + 勾选圈
+/// 今天和清单共用的活动行。进行中只改变底色、进度与操作。
 struct TaskCard: View {
     var emoji: String
     var tint: Color
@@ -203,71 +202,80 @@ struct TaskCard: View {
     var subtitle: String
     var done: Bool
     var accent: String? = nil
+    var progress: Double? = nil
+    var onFocus: (() -> Void)? = nil
+    var selection: Bool? = nil
+    var onMore: (() -> Void)? = nil
     var onCheck: (() -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var titleSize = 14.0
+
     var body: some View {
         HStack(spacing: 8) {
             Glyph(emoji: emoji, tint: tint, size: V4.taskGlyph).opacity(done ? 0.55 : 1)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(title).font(V4Font.cardTitle)
-                        .foregroundStyle(done ? V4.doneText : V4.ink).strikethrough(done, color: V4.doneText)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    Text(subtitle).font(V4Font.meta).foregroundStyle(done ? V4.doneText : V4.meta2)
-                        .lineLimit(1).minimumScaleFactor(0.82)
-                }
-                if let accent {
-                    Text(accent).font(V4Font.meta).fontWeight(.medium).foregroundStyle(V4.deadline).lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: titleSize, weight: .medium))
+                    .foregroundStyle(done ? V4.t2 : V4.ink)
+                    .strikethrough(done, color: V4.doneText)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = accent ?? (subtitle.isEmpty ? nil : subtitle) {
+                    Text(detail).font(.caption).foregroundStyle(accent == nil ? V4.t2 : V4.deadline)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 4)
-            if let onCheck { CheckCircle(on: done, action: onCheck).padding(.trailing, -9) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let onMore {
+                Button(action: onMore) {
+                    Image(systemName: "ellipsis").font(.caption.weight(.semibold))
+                        .foregroundStyle(V4.t2)
+                        .frame(width: V4.touchTarget, height: V4.touchTarget).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, -8)
+                .accessibilityLabel("更多操作")
+            }
+            if let selection {
+                Image(systemName: selection ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(selection ? V4.brandInk : V4.t2)
+                    .frame(width: V4.touchTarget, height: V4.touchTarget)
+                    .accessibilityHidden(true)
+            } else if let onFocus {
+                Button(action: onFocus) {
+                    Group {
+                        if typeSize.isAccessibilitySize { Image(systemName: "play.fill") }
+                        else { Label("开始", systemImage: "play.fill").labelStyle(.titleAndIcon) }
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(V4.bg).padding(.horizontal, 8).frame(height: 27)
+                    .background(V4.ink, in: Capsule())
+                    .frame(minWidth: V4.touchTarget, minHeight: V4.touchTarget)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityIdentifier("now.start")
+                .accessibilityLabel("开始专注")
+            } else if let onCheck {
+                CheckCircle(on: done, action: onCheck).padding(.trailing, -7)
+            }
         }
-        .padding(.leading, 10).padding(.trailing, 10).padding(.vertical, 2).frame(minHeight: V4.cardH)
+        .padding(.horizontal, V4.cardInset)
+        .padding(.vertical, 1)
+        .frame(minHeight: V4.cardH)
+        .background(progress == nil ? Color.clear : V4.brandSoft.opacity(0.32), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(alignment: .bottomLeading) {
+            if let progress {
+                GeometryReader { proxy in
+                    Capsule().fill(V4.brand)
+                        .frame(width: max(0, proxy.size.width - 20) * min(1, max(0, progress)))
+                        .padding(.leading, V4.cardInset)
+                }
+                .frame(height: 2).padding(.bottom, 1)
+                .accessibilityHidden(true).allowsHitTesting(false)
+            }
+        }
         .modifier(V8CardMod(radius: 14))
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: done)
-    }
-}
-
-/// 现在正在进行的卡（第 8 版）：更大、左右外扩、黑色「开始 ▶」、底部内嵌进度条
-struct NowCard: View {
-    var emoji: String
-    var tint: Color
-    var title: String
-    var subtitle: String
-    var progress: Double
-    var onFocus: () -> Void
-    var body: some View {
-        HStack(spacing: 12) {
-            Glyph(emoji: emoji, tint: tint, size: V4.currentGlyph)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(V4.ink).lineLimit(2)
-                Text(subtitle).font(.system(size: 13.5)).foregroundStyle(V4.meta2).lineLimit(1)
-            }
-            Spacer(minLength: 4)
-            Button(action: onFocus) {
-                HStack(spacing: 6) {
-                    Text("开始").font(.system(size: 15, weight: .bold))
-                    Image(systemName: "play.fill").font(.system(size: 11))
-                }
-                .foregroundStyle(V4.bg).padding(.horizontal, 12).frame(height: 32).background(V4.ink, in: Capsule())
-                .frame(minHeight: V4.touchTarget).contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle())
-            .accessibilityIdentifier("now.start")
-        }
-        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 12).frame(minHeight: V4.nowH)
-        .overlay(alignment: .bottom) {
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(V4.brandSoft)
-                    Capsule().fill(V4.brand).frame(width: g.size.width * max(0, min(1, progress)))
-                }
-            }
-            .frame(height: 3).padding(.horizontal, 16).padding(.bottom, 7)
-        }
-        .modifier(V8CardMod(radius: 18, strong: true))
-        .padding(.horizontal, -6)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: done)
     }
 }
 
@@ -280,7 +288,7 @@ struct LifeRow: View {
             Text(title)
             Spacer()
         }
-        .font(V4Font.meta).foregroundStyle(V4.t3).padding(.leading, 12).frame(height: 26)
+        .font(.caption).foregroundStyle(V4.t2).frame(minHeight: 26)
     }
 }
 
@@ -421,18 +429,20 @@ struct BottomBar: View {
             }
         case .lists: Image(systemName: "list.bullet")
         case .review: Image(systemName: "chart.bar")
+        case .ai: Image(systemName: "sparkles")
         }
     }
 }
 
 enum AppTab: String, CaseIterable, Hashable, Sendable {
-    case today, plan, lists, review
+    case today, plan, lists, review, ai
     var title: String {
         switch self {
         case .today: "今天"
         case .plan: "计划"
         case .lists: "清单"
         case .review: "回顾"
+        case .ai: "AI助手"
         }
     }
 }
@@ -444,8 +454,13 @@ struct ToastView: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(text).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
-            if let undo { Button("撤销", action: undo).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Color(uiColor: UIColor(v4: 0xB9AAFF))) }
+            if let undo {
+                Button("撤销", action: undo)
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Color(uiColor: UIColor(v4: 0xB9AAFF)))
+                    .frame(minWidth: V4.touchTarget, minHeight: V4.touchTarget)
+                    .accessibilityIdentifier("toast.undo")
+            }
         }
-        .foregroundStyle(V4.bg).padding(.horizontal, 16).frame(height: 40).background(V4.ink, in: Capsule())
+        .foregroundStyle(V4.bg).padding(.horizontal, 16).frame(minHeight: V4.touchTarget).background(V4.ink, in: Capsule())
     }
 }

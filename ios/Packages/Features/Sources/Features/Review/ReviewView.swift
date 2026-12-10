@@ -8,9 +8,11 @@ private enum ReviewRange: String, CaseIterable {
 /// 回顾 L1：只使用真实计划、完成记录和计时数据；未记录实际时长时明确显示“未记录”。
 struct ReviewView: View {
     @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
     @State private var range: ReviewRange = .week
     @State private var offset = 0
     @State private var showDetails = false
+    @State private var editReflection = false
 
     var body: some View {
         let days = periodDays
@@ -18,37 +20,57 @@ struct ReviewView: View {
         let endKey = Cal.key(Cal.add(days[days.count - 1], days: 1))
         let completions = store.data.completions.filter { $0.day >= startKey && $0.day < endKey }
         let schedules = days.map { store.day($0) }
-        let plannedGoal = schedules.flatMap(\.items).filter { $0.kind == .grow }
+        let scheduled = schedules.flatMap(\.items)
+        let plannedGoal = scheduled.filter { $0.goalID != nil || $0.kind == .grow }
         let plannedGoalMinutes = plannedGoal.reduce(0) { $0 + $1.minutes }
-        let actualGoalValues = completions.filter { $0.goalID != nil }.compactMap(\.minutes)
-        let actualGoalMinutes = actualGoalValues.isEmpty ? nil : actualGoalValues.reduce(0, +)
+        let actualGoalMinutes = recordedMinutes(completions.filter { $0.goalID != nil })
         let plannedFree = schedules.reduce(0) { total, day in
-            total + Schedule.gaps(day.items, awake: store.awake, min: 15).reduce(0) { $0 + $1.1 - $1.0 }
+            total + Schedule.gaps(day.items, awake: store.awake, min: 1).reduce(0) { $0 + $1.1 - $1.0 }
         }
-        let missed = plannedGoal.filter { !store.isDone($0.key) && $0.day < Cal.key(store.now) }
+        let dispositions = (store.data.occurrenceDispositions ?? []).filter { $0.day >= startKey && $0.day < endKey }
+        let today = Cal.key(store.now)
+        let missed = scheduled.filter {
+            $0.kind != .life && ($0.day < today || ($0.day == today && $0.end <= Cal.minute(store.now))) &&
+                !store.isDone($0.key) && store.disposition($0.key, day: $0.day, start: $0.start) == nil
+        }
+        let key = range.rawValue + ":" + startKey
+        let reflection = store.data.reviewReflections?[key] ?? ReviewReflection()
 
         ScrollView {
             VStack(alignment: .leading, spacing: V4.sectionSpacing) {
                 header
 
-                VStack(alignment: .leading, spacing: 8) {
-                    CapTitle(text: "摘要")
-                    Text(summary(completions: completions, planned: plannedGoalMinutes, actual: actualGoalMinutes))
-                        .font(.system(size: 15)).foregroundStyle(V4.t2)
-                    Group16 {
-                        ListRow(title: "实际目标时间", trailing: actualGoalMinutes.map(Cal.dur) ?? "未记录", showChevron: false)
-                        Divider()
-                        ListRow(title: "计划目标时间", trailing: Cal.dur(plannedGoalMinutes), showChevron: false)
-                        Divider()
-                        ListRow(title: "已完成事项", trailing: "\(completions.count)", showChevron: false)
-                        Divider()
-                        ListRow(title: "计划剩余 / 自由时间", subtitle: "没有实际记录时只显示计划值", trailing: Cal.dur(plannedFree), showChevron: false)
-                    }
+                Group16 {
+                    ListRow(title: "实际目标投入", trailing: actualGoalMinutes.map(Cal.dur) ?? "未记录", showChevron: false)
+                    Divider()
+                    ListRow(title: "计划目标投入", trailing: Cal.dur(plannedGoalMinutes), showChevron: false)
+                    Divider()
+                    ListRow(title: "完成事项 / 有效成果", trailing: "\(completions.filter { $0.occurrenceID != nil || !$0.key.hasPrefix("m:") }.count) / \(completions.filter(\.countsForOutcome).count)", showChevron: false)
+                    Divider()
+                    ListRow(title: "计划剩余自由时间", trailing: Cal.dur(plannedFree), showChevron: false)
                 }
 
-                planActual(planned: plannedGoalMinutes, actual: actualGoalMinutes)
+                distribution(planned: scheduled, completions: completions)
                 goalResults(completions: completions, planned: plannedGoal)
-                deviations(completions: completions, missed: missed)
+                deviations(completions: completions, missed: missed, dispositions: dispositions)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        CapTitle(text: "本期反思")
+                        Spacer()
+                        Button("记录") { editReflection = true }
+                            .frame(minHeight: V4.touchTarget)
+                    }
+                    if !reflection.note.isEmpty || !reflection.nextStep.isEmpty {
+                        Group16 {
+                            if !reflection.note.isEmpty {
+                                ListRow(title: "反思", subtitle: reflection.note, showChevron: false)
+                            }
+                            if !reflection.nextStep.isEmpty {
+                                ListRow(title: "下一步", subtitle: reflection.nextStep, showChevron: false)
+                            }
+                        }
+                    }
+                }
 
                 DisclosureGroup(isExpanded: $showDetails) {
                     details(completions: completions, days: days)
@@ -62,6 +84,12 @@ struct ReviewView: View {
         }
         .scrollIndicators(.hidden)
         .onChange(of: range) { _, _ in offset = 0 }
+        .sheet(isPresented: $editReflection) {
+            ReflectionEditor(reflection: reflection) { updated, add in
+                store.saveReflection(updated, period: key, addToInbox: add)
+                if add { router.say("下一步已加入收集箱", store: store) }
+            }
+        }
     }
 
     private var periodDays: [Date] {
@@ -94,20 +122,68 @@ struct ReviewView: View {
         return offset == 0 ? "本周" : offset == -1 ? "上周" : "\(Cal.md(periodDays[0]))起"
     }
 
-    private func summary(completions: [Completion], planned: Int, actual: Int?) -> String {
-        guard !completions.isEmpty else { return "这段时间还没有完成记录。完成事项后，回顾会按真实记录汇总。" }
-        guard let actual else { return "完成了 \(completions.count) 件；实际时长都未记录，因此不生成效率判断。" }
-        if planned == 0 { return "完成了 \(completions.count) 件，记录到 \(Cal.dur(actual)) 目标投入；这段时间没有计划目标时段。" }
-        return "完成了 \(completions.count) 件，目标实际投入 \(Cal.dur(actual)) / 计划 \(Cal.dur(planned))。"
+    private enum TimeGroup: String, CaseIterable {
+        case growth = "目标成长"
+        case work = "工作与固定安排"
+        case life = "生活必需"
+        case free = "自由活动与约定"
+        case unclassified = "历史未分类"
+
+        var color: Color {
+            switch self {
+            case .growth: V4.brand
+            case .work: Palette.fixed.dotColor()
+            case .life: V4.t3
+            case .free: Palette.task.dotColor()
+            case .unclassified: V4.t2
+            }
+        }
     }
 
-    private func planActual(planned: Int, actual: Int?) -> some View {
-        let ceiling = max(1, max(planned, actual ?? 0))
-        return VStack(alignment: .leading, spacing: 10) {
-            CapTitle(text: "计划 vs 实际")
-            comparisonRow("计划", minutes: planned, ceiling: ceiling, color: V4.soft, text: Cal.dur(planned))
-            comparisonRow("实际", minutes: actual ?? 0, ceiling: ceiling, color: V4.brand,
-                          text: actual.map(Cal.dur) ?? "未记录")
+    private func timeGroup(kind: OccKind?, goalID: UUID?) -> TimeGroup {
+        if goalID != nil { return .growth }
+        switch kind {
+        case .grow: return .growth
+        case .fixed: return .work
+        case .life: return .life
+        case .task, .appt: return .free
+        case nil: return .unclassified
+        }
+    }
+
+    private func recordedMinutes(_ records: [Completion]) -> Int? {
+        let values = records.compactMap(\.minutes)
+        return values.isEmpty ? nil : values.reduce(0, +)
+    }
+
+    private struct Distribution {
+        let group: TimeGroup
+        let planned: Int
+        let actual: Int?
+    }
+
+    private func distribution(planned: [Occ], completions: [Completion]) -> some View {
+        let lookup = Dictionary(planned.map { ($0.key, $0.kind) }, uniquingKeysWith: { first, _ in first })
+        let values = TimeGroup.allCases.compactMap { group -> Distribution? in
+            let plan = planned.filter { timeGroup(kind: $0.kind, goalID: $0.goalID) == group }
+                .reduce(0) { $0 + $1.minutes }
+            let actual = recordedMinutes(completions.filter {
+                timeGroup(kind: $0.reviewTimeKind ?? lookup[$0.key], goalID: $0.goalID) == group
+            })
+            if group == .unclassified && actual == nil { return nil }
+            return Distribution(group: group, planned: plan, actual: actual)
+        }
+        let scale = max(1, values.map { max($0.planned, $0.actual ?? 0) }.max() ?? 0)
+        return VStack(alignment: .leading, spacing: 12) {
+            CapTitle(text: "时间分布")
+            ForEach(values, id: \.group) { value in
+                let (group, planned, actual) = (value.group, value.planned, value.actual)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(group.rawValue).font(.subheadline.weight(.medium))
+                    comparisonRow("计划", minutes: planned, ceiling: scale, color: V4.brandSoft, text: Cal.dur(planned))
+                    comparisonRow("实际", minutes: actual ?? 0, ceiling: scale, color: group.color, text: actual.map(Cal.dur) ?? "未记录")
+                }
+            }
         }
         .padding(14).v4Card(16)
     }
@@ -136,23 +212,31 @@ struct ReviewView: View {
                     let actuals = goalCompletions.compactMap(\.minutes)
                     let actualText = actuals.isEmpty ? "实际未记录" : "实际 \(Cal.dur(actuals.reduce(0, +)))"
                     let plannedMinutes = planned.filter { $0.goalID == goal.id }.reduce(0) { $0 + $1.minutes }
-                    let outcome = goal.activeStage.map { " · 成果 \(store.outcomeCount(goal: goal, weekOffset: range == .week ? offset : 0))/\($0.weeklyTarget)" } ?? ""
-                    ListRow(title: goal.title, subtitle: "计划 \(Cal.dur(plannedMinutes)) · \(actualText)\(outcome)", showChevron: false)
+                    let count = goalCompletions.filter(\.countsForOutcome).count
+                    let outcome = goal.activeStage.map { " · \($0.title) · 本期成果 \(count)" } ?? " · 本期成果 \(count)"
+                    Button { router.sheet = .goal(goal.id) } label: {
+                        ListRow(title: goal.title, subtitle: "计划 \(Cal.dur(plannedMinutes)) · \(actualText)\(outcome)")
+                    }
+                    .buttonStyle(.plain)
                 }
                 if store.activeGoals.isEmpty { Text("还没有进行中的目标").font(V4Font.meta).foregroundStyle(V4.t2) }
             }
         }
     }
 
-    private func deviations(completions: [Completion], missed: [Occ]) -> some View {
+    private func deviations(completions: [Completion], missed: [Occ], dispositions: [OccurrenceDispositionRecord]) -> some View {
         let difficulties = completions.compactMap { completion in completion.difficulty.map { (completion.title, $0) } }
         let nextSteps = completions.compactMap { completion in completion.nextStep.map { (completion.title, $0) } }
         return VStack(alignment: .leading, spacing: 8) {
             CapTitle(text: "阻塞、偏差与下一步")
             Group16 {
-                if missed.isEmpty && difficulties.isEmpty && nextSteps.isEmpty {
-                    Text("没有记录到阻塞或下一步。未填写时不会自动编造。")
+                if missed.isEmpty && dispositions.isEmpty && difficulties.isEmpty && nextSteps.isEmpty {
+                    Text("本期没有记录到偏差或跟进事项。")
                         .font(V4Font.meta).foregroundStyle(V4.t2).frame(minHeight: 44)
+                }
+                ForEach(dispositions, id: \.self) { record in
+                    ListRow(title: record.title, subtitle: Cal.md(Cal.date(record.day)) + " · " + record.status.title,
+                            showChevron: false)
                 }
                 ForEach(missed.prefix(4)) { occurrence in
                     ListRow(title: occurrence.title, subtitle: "计划 \(Cal.md(Cal.date(occurrence.day))) \(Cal.hm(occurrence.start))，尚无完成记录", showChevron: false)
@@ -171,7 +255,8 @@ struct ReviewView: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(completions.sorted { $0.at > $1.at }) { completion in
                 let actual = completion.minutes.map { Cal.dur($0) } ?? "未记录"
-                ListRow(title: completion.title, subtitle: "\(completion.day) · 实际 \(actual)\(completion.note.map { " · \($0)" } ?? "")", showChevron: false)
+                let subtitle = [completion.day, "实际 " + actual, completion.result, completion.note].compactMap { $0 }
+                ListRow(title: completion.title, subtitle: subtitle.joined(separator: " · "), showChevron: false)
             }
             if completions.isEmpty { Text("没有详细完成记录").font(V4Font.meta).foregroundStyle(V4.t2) }
             Divider()
@@ -179,6 +264,33 @@ struct ReviewView: View {
                 let items = store.day(day).items
                 Text("\(Cal.md(day))：计划 \(items.count) 段，完成 \(completions.filter { $0.day == Cal.key(day) }.count) 件")
                     .font(V4Font.meta).foregroundStyle(V4.t2).frame(minHeight: 32)
+            }
+        }
+    }
+}
+
+private struct ReflectionEditor: View {
+    let save: (ReviewReflection, Bool) -> Void
+    @State private var reflection: ReviewReflection
+    @State private var addToInbox = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(reflection: ReviewReflection, save: @escaping (ReviewReflection, Bool) -> Void) {
+        _reflection = State(initialValue: reflection)
+        self.save = save
+    }
+
+    var body: some View {
+        SheetFrame(title: "记录反思", trailing: ("保存", {
+            reflection.note = reflection.note.trimmingCharacters(in: .whitespacesAndNewlines)
+            reflection.nextStep = reflection.nextStep.trimmingCharacters(in: .whitespacesAndNewlines)
+            save(reflection, addToInbox && !reflection.nextStep.isEmpty)
+            dismiss()
+        }, true)) {
+            Form {
+                TextField("本期反思", text: $reflection.note, axis: .vertical)
+                TextField("下一步行动", text: $reflection.nextStep, axis: .vertical)
+                Toggle("把下一步加入收集箱", isOn: $addToInbox).disabled(reflection.nextStep.isEmpty)
             }
         }
     }

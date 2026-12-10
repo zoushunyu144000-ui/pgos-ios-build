@@ -11,99 +11,131 @@ struct OccSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var task: TaskItem? {
+        guard occ.kind == .task else { return nil }
+        return store.data.tasks.first { $0.id == occ.sourceID }
+    }
 
     var body: some View {
-        let o = occ
-        let done = store.isDone(o.key)
-        let p = store.palette(for: o)
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Glyph(emoji: o.emoji, tint: o.kind == .life ? V4.lifeFill : p.tintColor(), size: 44)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(o.title).font(V4Font.sheetTitle).foregroundStyle(V4.ink)
-                    Text("\(Cal.md(Cal.date(o.day))) \(Cal.hm(o.start))–\(Cal.hm(o.end)) · \(kindText)").font(V4Font.meta).foregroundStyle(V4.t2)
-                }
-                Spacer()
-            }
-            if let g = store.goal(o.goalID) {
-                Button { router.sheet = .goal(g.id) } label: {
-                    ListRow(title: g.title, subtitle: g.activeStage.map { "当前阶段：\($0.title)" })
-                }
-                .buttonStyle(.plain).padding(.horizontal, 14).v4Card(14)
-            }
-            if let by = o.trimmedBy {
-                Text("被「\(by)」占了 \(Cal.dur(o.lostMinutes))，这次只剩这一段。").font(V4Font.meta).foregroundStyle(V4.warn)
-            } else if let c = o.conflictWith {
-                Text("和「\(c)」时间重叠，固定行程不会被自动挪走，需要你自己决定。").font(V4Font.meta).foregroundStyle(V4.warn)
-            }
-            if o.kind != .life {
-                if done {
-                    let c = store.completion(o.key)
-                    let actual: String = c?.minutes.map { " · 实际 \(Cal.dur($0))" } ?? " · 实际未记录"
-                    let counted: String = c?.countsForOutcome == true ? " · 算本周成果" : ""
-                    Text("已完成" + actual + counted)
-                        .font(V4Font.body).foregroundStyle(V4.ink)
-                    HStack(spacing: 8) {
-                        shortcut("完成记录", "square.and.pencil") { router.sheet = .finish(o) }
-                        shortcut("撤销完成", "arrow.uturn.backward") {
-                            store.uncomplete(o.key)
-                            router.say("已取消完成", store: store)
-                            dismiss()
-                        }
+        let task = task
+        let done = store.completion(occ.key)
+        let state = store.disposition(occ.key, day: occ.day, start: occ.start)
+        let unscheduled = occ.kind == .task && task?.day == nil
+        CompactSheet {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Glyph(emoji: occ.emoji, tint: store.palette(for: occ).tintColor())
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(occ.title).font(.title3.weight(.semibold)).foregroundStyle(V4.ink)
+                        Text(unscheduled ? (task?.estimate.map { "随时 · 预计 " + Cal.dur($0) } ?? "随时") :
+                            "\(Cal.md(Cal.date(occ.day))) · \(Cal.hm(occ.start))–\(Cal.hm(occ.end)) · \(Cal.dur(occ.minutes))")
+                            .font(.caption).monospacedDigit().foregroundStyle(V4.t2)
                     }
-                } else if o.kind == .task, let task = store.data.tasks.first(where: { $0.id == o.sourceID }) {
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    RoundButton(symbol: "xmark", label: "关闭") { dismiss() }
+                }
+                .accessibilityIdentifier("task.quick.header")
+
+                if !context(task: task).isEmpty {
+                    Text(context(task: task)).font(.footnote).foregroundStyle(V4.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(9).background(V4.soft, in: RoundedRectangle(cornerRadius: 12))
+                }
+                if let title = occ.trimmedBy ?? occ.conflictWith {
+                    Label(occ.trimmedBy != nil ? "受「\(title)」占用" : "与「\(title)」重叠", systemImage: "exclamationmark.circle")
+                        .font(.footnote).foregroundStyle(V4.warn)
+                }
+
+                if let done {
+                    Text(done.minutes.map { "已完成 · 实际 " + Cal.dur($0) } ?? "已完成 · 实际未记录")
+                        .font(.footnote).foregroundStyle(V4.t2)
                     HStack(spacing: 6) {
-                        Menu {
-                            ForEach(TaskList.allCases.filter { $0 != .someday }, id: \.self) { list in
-                                Button(list.title) { move(task, to: list) }
-                            }
-                            ForEach(store.personalLists) { list in
-                                Button(list.emoji + " " + list.name) { move(task, to: .someday, personalListID: list.id) }
-                            }
-                        } label: {
-                            shortcutLabel("移到清单", "folder")
-                        }
-                        shortcut("开始", "play.fill") {
-                            store.startFocus(o)
-                            dismiss()
-                            router.showFocus = true
-                        }
-                        shortcut("跳过", "forward.end") {
-                            store.complete(o, minutes: nil, countsForOutcome: false)
-                            router.say("已完成，实际时长未记录；可撤销", store: store)
+                        shortcut("完成记录", "square.and.pencil") { router.sheet = .finish(occ) }
+                        shortcut("撤销完成", "arrow.uturn.backward") {
+                            store.uncomplete(occ.key)
+                            router.say("已取消完成，可撤销", store: store)
                             dismiss()
                         }
-                        shortcut("重新安排", "calendar") { edit() }
                     }
-                } else {
-                    HStack(spacing: 8) {
-                        shortcut("开始", "play.fill") {
-                            store.startFocus(o)
-                            dismiss()
-                            router.showFocus = true
-                        }
-                        shortcut("完成", "checkmark") { router.sheet = .finish(o) }
+                } else if let state, !unscheduled {
+                    Text(state.status.title).font(.footnote).foregroundStyle(V4.t2)
+                } else if occ.kind != .life {
+                    if typeSize.isAccessibilitySize {
+                        VStack(spacing: 6) { actions(task: task, unscheduled: unscheduled) }
+                    } else {
+                        HStack(spacing: 6) { actions(task: task, unscheduled: unscheduled) }
                     }
                 }
+                Button(editText, action: edit)
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity, minHeight: V4.touchTarget)
+                    .accessibilityIdentifier("task.quick.edit")
             }
-            Button(editText) { edit() }
-                .font(.system(size: 15, weight: .medium)).frame(maxWidth: .infinity)
         }
-        .padding(V4.pad)
-        .presentationSizing(.fitted)
-        .presentationBackground(V4.sheet)
+        .accessibilityIdentifier("task.quick")
+    }
+
+    @ViewBuilder private func actions(task: TaskItem?, unscheduled: Bool) -> some View {
+        shortcut("开始", "play.fill") {
+            store.startFocus(occ)
+            dismiss()
+            router.showFocus = true
+        }
+        shortcut("完成", "checkmark") { router.sheet = .finish(occ) }
+        if let task {
+            shortcut("安排", "calendar") { router.sheet = .scheduleTask(task) }
+            Menu {
+                Menu("移动至清单") {
+                    ForEach([TaskList.inbox, .next, .automate, .waiting], id: \.self) { list in
+                        Button(list == .automate ? "自动化" : list.title) { move(task, to: list) }
+                    }
+                    ForEach(store.personalLists) { list in
+                        Button(list.name) { move(task, to: .someday, personalListID: list.id) }
+                    }
+                }
+                if !unscheduled {
+                    Button("跳过这次") { resolve(.skipped) }
+                    Button("取消这次安排") { resolve(.cancelled) }
+                    Button("延期，稍后安排") { resolve(.deferred) }
+                }
+            } label: { shortcutLabel("更多", "ellipsis") }
+        } else if occ.kind != .fixed {
+            shortcut("跳过", "forward.end") { resolve(.skipped) }
+        }
+    }
+
+    private func resolve(_ status: OccurrenceDisposition) {
+        if store.resolve(occ, as: status) {
+            router.say(status.title + "，可撤销", store: store)
+            dismiss()
+        }
+    }
+
+    private func context(task: TaskItem?) -> String {
+        var parts: [String] = []
+        if let task {
+            parts.append(store.personalLists.first { $0.id == task.personalListID }?.name ?? task.list.title)
+            if let deadline = task.deadline { parts.append(store.deadlineText(deadline).text) }
+        }
+        if let goal = store.goal(occ.goalID) { parts.append(goal.title) }
+        return parts.joined(separator: " · ")
     }
 
     private func shortcut(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { shortcutLabel(title, symbol) }.buttonStyle(.plain)
+        Button(action: action) { shortcutLabel(title, symbol) }
+            .buttonStyle(PressStyle())
+            .accessibilityIdentifier("task.quick." + symbol)
     }
 
     private func shortcutLabel(_ title: String, _ symbol: String) -> some View {
-        VStack(spacing: 5) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
-            Text(title).font(.system(size: 11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+        VStack(spacing: 4) {
+            Image(systemName: symbol).font(.subheadline.weight(.medium))
+            Text(title).font(.caption).multilineTextAlignment(.center)
         }
-        .foregroundStyle(V4.ink).frame(maxWidth: .infinity, minHeight: 52).background(V4.soft, in: RoundedRectangle(cornerRadius: 12))
+        .foregroundStyle(V4.ink).frame(maxWidth: .infinity, minHeight: V4.touchTarget)
+        .padding(.vertical, 3).background(V4.soft, in: RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
     }
 
@@ -112,37 +144,69 @@ struct OccSheet: View {
             router.say("已移动，可撤销", store: store)
         }
     }
-    private var kindText: String {
-        switch occ.kind {
-        case .fixed: "固定行程"
-        case .life: "生活必需"
-        case .grow: "目标时间"
-        case .appt: "约定"
-        case .task: "事项"
-        }
-    }
 
     private var editText: String {
         switch occ.kind {
-        case .fixed, .life, .grow: "在正常周里修改（每周都会变）"
-        case .appt: "修改这个约定"
-        case .task: "修改这件事"
+        case .fixed, .life, .grow: "编辑固定周模板"
+        case .appt: "编辑本次约定"
+        case .task: "编辑事项"
         }
     }
 
     private func edit() {
         switch occ.kind {
         case .fixed, .life, .grow:
-            if let b = store.data.blocks.first(where: { $0.id == occ.sourceID }) { router.sheet = .block(b) }
+            if let block = store.data.blocks.first(where: { $0.id == occ.sourceID }) { router.sheet = .block(block) }
         case .appt:
-            if let a = store.data.appointments.first(where: { $0.id == occ.sourceID }) { router.sheet = .appointment(a) }
+            if let appointment = store.data.appointments.first(where: { $0.id == occ.sourceID }) { router.sheet = .appointment(appointment) }
         case .task:
-            if let t = store.data.tasks.first(where: { $0.id == occ.sourceID }) { router.sheet = .task(t) }
+            if let task { router.sheet = .task(task) }
         }
     }
 }
 
 // MARK: 需要处理的安排
+
+struct TaskMoveSheet: View {
+    let ids: Set<UUID>
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        SheetFrame(title: "移动至清单") {
+            List {
+                Section("固定分类") {
+                    ForEach([TaskList.inbox, .next, .automate, .waiting], id: \.self) { list in
+                        Button(list == .automate ? "自动化" : list.title) { move(to: list) }
+                    }
+                }
+                if !store.personalLists.isEmpty {
+                    Section("我的清单") {
+                        ForEach(store.personalLists) { list in
+                            Button {
+                                move(to: .someday, personalListID: list.id)
+                            } label: {
+                                HStack {
+                                    Glyph(emoji: list.emoji, tint: V4.brandSoft, size: V4.taskGlyph)
+                                    Text(list.name)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func move(to list: TaskList, personalListID: UUID? = nil) {
+        let count = store.moveTasks(ids, to: list, personalListID: personalListID)
+        if count > 0 { router.say("已移动 \(count) 件，可撤销", store: store) }
+        dismiss()
+    }
+}
 
 struct IssuesSheet: View {
     var dayKeys: [String]
