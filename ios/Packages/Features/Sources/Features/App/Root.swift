@@ -23,6 +23,18 @@ final class Router {
     func say(_ text: String, store: AppStore, undoable: Bool = true) {
         toast = ToastMsg(text: text, undo: undoable ? store.data.changes.first?.id : nil)
     }
+
+    func toggleCompletion(_ occurrence: Occ, store: AppStore) {
+        if store.isDone(occurrence.key) {
+            store.uncomplete(occurrence.key)
+            say("已取消完成，可撤销", store: store)
+        } else if let status = store.disposition(occurrence.key, day: occurrence.day, start: occurrence.start),
+                  status.status == .skipped {
+            say(status.status.title, store: store, undoable: false)
+        } else {
+            sheet = .finish(occurrence)
+        }
+    }
 }
 
 struct ToastMsg: Identifiable, Equatable {
@@ -96,7 +108,7 @@ public struct AppRootView: View {
         case "template": r.sheet = .template
         case "goal": if let g = st.activeGoals.first { r.sheet = .goal(g.id) }
         case "quick":
-            if sample, let sampleOccurrence = st.day(st.now).items.first(where: { $0.kind == .grow }) {
+            if sample, let sampleOccurrence = st.day(st.now).items.first(where: { $0.kind == .task }) {
                 r.sheet = .occ(sampleOccurrence)
             }
         case "finish":
@@ -219,7 +231,7 @@ struct SheetHost: View {
         case .issues(let k): IssuesSheet(dayKeys: k.split(separator: ",").map(String.init))
         case .occ(let o): OccSheet(occ: o)
         case .task(let t): TaskEditor(task: t)
-        case .scheduleTask(let t): TaskEditor(task: t, scheduling: true)
+        case .scheduleTask(let t): TaskScheduleSheet(task: t)
         case .moveTasks(let ids): TaskMoveSheet(ids: ids)
         case .block(let b): BlockEditor(block: b)
         case .appointment(let a): AppointmentEditor(appt: a)

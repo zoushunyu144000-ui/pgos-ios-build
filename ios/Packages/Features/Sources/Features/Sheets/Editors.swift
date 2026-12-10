@@ -40,6 +40,7 @@ struct EmojiField: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("选择图标")
+        .accessibilityValue(emoji)
         .accessibilityIdentifier("editor.icon")
         .sheet(isPresented: $picking) { IconPicker(selected: emoji) { emoji = $0 } }
     }
@@ -65,13 +66,13 @@ struct TaskEditor: View {
     @State private var suggestion: (day: String, start: Int, end: Int)?
     private let isNew: Bool
 
-    init(task: TaskItem, scheduling: Bool = false) {
+    init(task: TaskItem) {
         _t = State(initialValue: task)
         isNew = task.title.isEmpty
         _hasDeadline = State(initialValue: task.deadline != nil)
         let d = task.deadline ?? Cal.cal.date(bySettingHour: 23, minute: 59, second: 0, of: Cal.add(Date(), days: 3)) ?? Date()
         _deadline = State(initialValue: d)
-        _scheduled = State(initialValue: scheduling || (task.day != nil && task.start != nil))
+        _scheduled = State(initialValue: task.day != nil && task.start != nil)
         _day = State(initialValue: task.day.map(Cal.date) ?? Date())
         _start = State(initialValue: task.start ?? 20 * 60)
         _end = State(initialValue: task.end ?? 20 * 60 + 30)

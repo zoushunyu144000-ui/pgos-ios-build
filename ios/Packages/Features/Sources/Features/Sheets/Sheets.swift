@@ -19,7 +19,7 @@ struct OccSheet: View {
     }
 
     var body: some View {
-        let task = task
+        let task = self.task
         let done = store.completion(occ.key)
         let state = store.disposition(occ.key, day: occ.day, start: occ.start)
         let unscheduled = occ.kind == .task && task?.day == nil
@@ -63,21 +63,33 @@ struct OccSheet: View {
                     Text(state.status.title).font(.footnote).foregroundStyle(V4.t2)
                 } else if occ.kind != .life {
                     if typeSize.isAccessibilitySize {
-                        VStack(spacing: 6) { actions(task: task, unscheduled: unscheduled) }
+                        VStack(spacing: 6) { actions(task: task) }
                     } else {
-                        HStack(spacing: 6) { actions(task: task, unscheduled: unscheduled) }
+                        HStack(spacing: 6) { actions(task: task) }
                     }
                 }
-                Button(editText, action: edit)
-                    .font(.subheadline.weight(.medium))
-                    .frame(maxWidth: .infinity, minHeight: V4.touchTarget)
-                    .accessibilityIdentifier("task.quick.edit")
+                HStack(spacing: 8) {
+                    Button(editText, action: edit)
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: V4.touchTarget)
+                        .accessibilityIdentifier("task.quick.edit")
+                    if task != nil && !unscheduled && done == nil && state == nil {
+                        Menu {
+                            Button("跳过这次") { resolve(.skipped) }
+                            Button("取消这次安排") { resolve(.cancelled) }
+                            Button("延期，稍后安排") { resolve(.deferred) }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: V4.touchTarget, height: V4.touchTarget)
+                        }
+                        .accessibilityLabel("更多操作")
+                    }
+                }
             }
         }
         .accessibilityIdentifier("task.quick")
     }
 
-    @ViewBuilder private func actions(task: TaskItem?, unscheduled: Bool) -> some View {
+    @ViewBuilder private func actions(task: TaskItem?) -> some View {
         shortcut("开始", "play.fill") {
             store.startFocus(occ)
             dismiss()
@@ -86,21 +98,7 @@ struct OccSheet: View {
         shortcut("完成", "checkmark") { router.sheet = .finish(occ) }
         if let task {
             shortcut("安排", "calendar") { router.sheet = .scheduleTask(task) }
-            Menu {
-                Menu("移动至清单") {
-                    ForEach([TaskList.inbox, .next, .automate, .waiting], id: \.self) { list in
-                        Button(list == .automate ? "自动化" : list.title) { move(task, to: list) }
-                    }
-                    ForEach(store.personalLists) { list in
-                        Button(list.name) { move(task, to: .someday, personalListID: list.id) }
-                    }
-                }
-                if !unscheduled {
-                    Button("跳过这次") { resolve(.skipped) }
-                    Button("取消这次安排") { resolve(.cancelled) }
-                    Button("延期，稍后安排") { resolve(.deferred) }
-                }
-            } label: { shortcutLabel("更多", "ellipsis") }
+            shortcut("移动", "folder") { router.sheet = .moveTasks([task.id]) }
         } else if occ.kind != .fixed {
             shortcut("跳过", "forward.end") { resolve(.skipped) }
         }
@@ -137,12 +135,6 @@ struct OccSheet: View {
         .foregroundStyle(V4.ink).frame(maxWidth: .infinity, minHeight: V4.touchTarget)
         .padding(.vertical, 3).background(V4.soft, in: RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
-    }
-
-    private func move(_ task: TaskItem, to list: TaskList, personalListID: UUID? = nil) {
-        if store.moveTasks([task.id], to: list, personalListID: personalListID) > 0 {
-            router.say("已移动，可撤销", store: store)
-        }
     }
 
     private var editText: String {
@@ -204,6 +196,57 @@ struct TaskMoveSheet: View {
     private func move(to list: TaskList, personalListID: UUID? = nil) {
         let count = store.moveTasks(ids, to: list, personalListID: personalListID)
         if count > 0 { router.say("已移动 \(count) 件，可撤销", store: store) }
+        dismiss()
+    }
+}
+
+struct TaskScheduleSheet: View {
+    let task: TaskItem
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+    @State private var day: Date
+    @State private var start: Int
+    @State private var length: Int
+    @State private var error: String?
+
+    init(task: TaskItem) {
+        self.task = task
+        let start = task.start ?? 9 * 60
+        _day = State(initialValue: task.day.map(Cal.date) ?? Date())
+        _start = State(initialValue: start)
+        _length = State(initialValue: min(480, max(15, task.end.map { $0 - start } ?? task.estimate ?? 30)))
+    }
+
+    var body: some View {
+        CompactSheet {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Glyph(emoji: task.emoji, tint: Palette.task.tintColor())
+                    Text(task.title).font(.title3.weight(.medium)).foregroundStyle(V4.ink)
+                    Spacer()
+                    RoundButton(symbol: "xmark", label: "关闭") { dismiss() }
+                }
+                DatePicker("日期", selection: $day, displayedComponents: .date)
+                DatePicker("开始", selection: minuteBinding($start), displayedComponents: .hourAndMinute)
+                Stepper("时长 \(Cal.dur(length))", value: $length, in: 15...480, step: 5)
+                if let error { Text(error).font(.footnote).foregroundStyle(V4.warn) }
+                PillButton(title: "确认安排") { schedule() }
+            }
+        }
+    }
+
+    private func schedule() {
+        let date = Cal.cal.startOfDay(for: day)
+        let end = Cal.cal.date(byAdding: .minute, value: start + length, to: date) ?? date
+        guard start >= store.awake.0, start + length <= store.awake.1,
+              task.deadline.map({ end <= $0 }) ?? true,
+              let current = store.data.tasks.first(where: { $0.id == task.id }),
+              store.scheduleTask(current, day: Cal.key(date), start: start, minutes: length) else {
+            error = "与其他安排重叠、空闲时长不足或已超过截止时间。"
+            return
+        }
+        router.say("已安排，可撤销", store: store)
         dismiss()
     }
 }

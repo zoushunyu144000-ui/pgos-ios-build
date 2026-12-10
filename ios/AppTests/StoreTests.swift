@@ -46,6 +46,35 @@ struct StoreTests {
         #expect(store.week(offset: 0).flatMap(\.items) == before)
     }
 
+    @Test func 批量排期碰到已占用时间整批保留() throws {
+        let store = sample()
+        let tasks = Array(store.data.tasks.filter { $0.day == nil }.prefix(2))
+        let ids = Set(tasks.map(\.id))
+        let lastChange = store.data.changes.first?.id
+        #expect(!store.scheduleTasks(ids, day: Cal.key(now), start: 9 * 60))
+        #expect(store.data.changes.first?.id == lastChange)
+        #expect(store.data.tasks.filter { ids.contains($0.id) }.allSatisfy { $0.day == nil })
+    }
+
+    @Test func 自建清单图标与目标展示顺序重开保留() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("pgos-data.json")
+        let first = AppStore(sample: true, fixedNow: now, storageURL: url, backupsEnabled: false)
+        let list = try #require(first.addPersonalList(name: "摄影", emoji: "📖"))
+        first.editPersonalList(list, name: "摄影", emoji: "📷")
+        let order = first.activeGoals.map(\.id)
+        let firstID = try #require(order.first)
+        let secondID = try #require(order.dropFirst().first)
+        first.placeGoal(firstID, relativeTo: secondID, after: true)
+
+        let reopened = AppStore(fixedNow: now, storageURL: url, backupsEnabled: false)
+        #expect(reopened.personalLists.first(where: { $0.id == list })?.emoji == "📷")
+        #expect(reopened.displayedGoals.first?.id == secondID)
+        #expect(reopened.activeGoals.map(\.id) == order)
+    }
+
     @Test func 示例数据当天有目标时间和约定() {
         let s = sample()
         let items = s.day(now).items

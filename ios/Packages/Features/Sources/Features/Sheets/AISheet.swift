@@ -20,14 +20,19 @@ struct AISheet: View {
     var body: some View {
         if embedded {
             VStack(alignment: .leading, spacing: 0) {
-                CapTitle(text: "AI 助手")
-                    .font(V4Font.title)
+                Text("AI 助手").font(V4Font.title).foregroundStyle(V4.ink)
                     .padding(.horizontal, V4.pad).padding(.top, 8)
                 content
-                Label("模型尚未接入", systemImage: "sparkles")
-                    .font(V4Font.meta).foregroundStyle(V4.t2)
-                    .frame(maxWidth: .infinity, minHeight: V4.touchTarget)
-                    .background(V4.bg)
+                HStack(spacing: 8) {
+                    Text("模型尚未接入").font(.footnote).foregroundStyle(V4.t2)
+                    Spacer()
+                    Image(systemName: "arrow.up.circle.fill").font(.title3).foregroundStyle(V4.t2)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: V4.touchTarget)
+                .padding(.horizontal, V4.cardInset).background(V4.soft, in: Capsule())
+                .accessibilityHint("聊天输入尚不可用")
+                .padding(.horizontal, V4.pad).padding(.vertical, 6)
             }
             .accessibilityIdentifier("ai.page")
         } else {

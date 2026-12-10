@@ -393,15 +393,7 @@ struct ListsView: View {
     }
 
     private func complete(_ task: TaskItem) {
-        let occurrence = store.occ(for: task)
-        if task.doneAt != nil {
-            store.uncomplete(occurrence.key)
-            router.say("已取消完成，可撤销", store: store)
-        } else if task.day != nil, let state = store.disposition(occurrence.key, day: occurrence.day, start: occurrence.start) {
-            router.say(state.status.title, store: store, undoable: false)
-        } else {
-            router.sheet = .finish(occurrence)
-        }
+        router.toggleCompletion(store.occ(for: task), store: store)
     }
 
     private func capture() {

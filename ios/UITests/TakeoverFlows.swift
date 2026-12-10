@@ -64,6 +64,68 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(app.staticTexts["这里还没有待处理事项"].waitForExistence(timeout: 4))
     }
 
+    func testNativeIconPickerMakesExpandedPersonalList() {
+        let app = launch(tab: "lists")
+        let newList = app.buttons["lists.new"]
+        XCTAssertTrue(newList.waitForExistence(timeout: 8))
+        newList.tap()
+        app.buttons["editor.icon"].tap()
+        let category = app.buttons["创作"]
+        XCTAssertTrue(category.waitForExistence(timeout: 4))
+        category.tap()
+        app.buttons["摄影 照片 电影"].tap()
+        let icon = app.buttons["editor.icon"]
+        XCTAssertTrue(icon.waitForExistence(timeout: 4))
+        XCTAssertEqual(icon.value as? String, "📷")
+        let name = app.textFields["lists.name"]
+        name.tap()
+        name.typeText("Photos UI")
+        app.buttons["保存"].tap()
+        let list = app.staticTexts["Photos UI"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 4))
+        list.tap()
+        XCTAssertTrue(app.buttons["查看全部"].waitForExistence(timeout: 4))
+        attach(app, "Build 16 展开的自定义清单")
+    }
+
+    func testFixedListSwipesRevealDifferentShortcuts() {
+        let app = launch(tab: "lists")
+        let fixed = app.buttons["list.fixed.next"]
+        XCTAssertTrue(fixed.waitForExistence(timeout: 8))
+        fixed.tap()
+        let title = app.staticTexts["交电费"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        let rowY = (title.frame.midY - app.frame.minY) / app.frame.height
+        let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: rowY))
+        let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: rowY))
+        right.press(forDuration: 0.06, thenDragTo: left)
+        XCTAssertTrue(app.buttons["swipe.folder"].waitForExistence(timeout: 4))
+        attach(app, "Build 16 清单左滑")
+        left.press(forDuration: 0.06, thenDragTo: right)
+        XCTAssertTrue(app.buttons["swipe.calendar"].waitForExistence(timeout: 4))
+        attach(app, "Build 16 清单右滑")
+    }
+
+    func testGoalLongPressReordersCards() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-pg.sample", "-pg.now", "2026-12-09T07:12", "-pg.tab", "plan", "-pg.plan", "goals"]
+        app.launch()
+        let goals = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "goal.card."))
+        XCTAssertTrue(goals.element(boundBy: 1).waitForExistence(timeout: 8))
+        let first = goals.element(boundBy: 0)
+        let second = goals.element(boundBy: 1)
+        let movedID = first.identifier
+        let remainingID = second.identifier
+        let insertion = second.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.83))
+        first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).press(
+            forDuration: 0.65, thenDragTo: insertion, withVelocity: .slow, thenHoldForDuration: 0.2
+        )
+        let moved = app.buttons[movedID]
+        let remaining = app.buttons[remainingID]
+        XCTAssertGreaterThan(moved.frame.midY, remaining.frame.midY)
+        attach(app, "Build 16 目标拖动排序")
+    }
+
     private func attach(_ app: XCUIApplication, _ title: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = title

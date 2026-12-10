@@ -398,8 +398,7 @@ struct TodayView: View {
     }
 
     private func check(_ o: Occ) {
-        // 勾选统一走完成记录面板（可跳过、可稍后补），与清单页、详情页一致
-        router.sheet = .finish(o)
+        router.toggleCompletion(o, store: store)
     }
 
     private var practiceCard: some View {

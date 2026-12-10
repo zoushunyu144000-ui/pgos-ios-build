@@ -53,51 +53,73 @@ jobs:
       - name: 准备模拟器（iPhone 13 尺寸）
         run: bash scripts/ci/pick-sim.sh
 
-      - name: 编译并运行单元测试
+      - name: 编译原生应用和测试
         id: simulator_tests
         run: |
           mkdir -p build
           xcrun simctl boot "$SIM_ID" || true
-          set +e
-          xcodebuild build-for-testing \
+          if ! xcodebuild build-for-testing \
             -project ios/PersonalGrowthOS.xcodeproj \
             -scheme PersonalGrowthOS \
             -destination "id=$SIM_ID" \
             -derivedDataPath build/dd \
-            CODE_SIGNING_ALLOWED=NO \
-            > build/xcodebuild.log 2>&1
-          code=$?
-          if [ $code -eq 0 ]; then
-            echo "built=true" >> "$GITHUB_OUTPUT"
-            APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
-            /usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP/Info.plist" | tee build/build-number.txt
-            if [ "${{ inputs.recordings }}" = "true" ]; then
-              mkdir -p build/recordings
-              xcrun simctl status_bar "$SIM_ID" override --time "7:12" --batteryState charged --batteryLevel 100 || true
-              xcrun simctl io "$SIM_ID" recordVideo --codec=h264 --force build/recordings/native-regression.mp4 > build/record.log 2>&1 &
-              REC=$!
-              trap 'kill -INT "$REC" 2>/dev/null || true; wait "$REC" 2>/dev/null || true' EXIT
-            fi
-            xcodebuild test-without-building \
-              -project ios/PersonalGrowthOS.xcodeproj \
-              -scheme PersonalGrowthOS \
-              -destination "id=$SIM_ID" \
-              -derivedDataPath build/dd \
-              -parallel-testing-enabled NO \
-              -only-testing:PersonalGrowthOSTests -only-testing:PersonalGrowthOSUITests/TakeoverFlows \
-              -resultBundlePath build/Tests.xcresult \
-              >> build/xcodebuild.log 2>&1
-            code=$?
+            CODE_SIGNING_ALLOWED=NO > build/xcodebuild.log 2>&1; then
+            grep -E "error:|warning: .*\.swift|\*\* (TEST|BUILD)" build/xcodebuild.log | tail -120 || true
+            exit 1
           fi
-          set -e
-          grep -E "error:|warning: .*\.swift|✔|✘|Test run|passed|failed|\*\* (TEST|BUILD)" build/xcodebuild.log | tail -120 || true
-          exit $code
+          echo "built=true" >> "$GITHUB_OUTPUT"
+          APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
+          /usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP/Info.plist" | tee build/build-number.txt
+          git rev-parse HEAD > build/build-source.txt
 
-      - name: 测试摘要
+      - name: 完整 Store 与界面回归及真实操作录屏
+        run: |
+          cleanup() {
+            if [ -n "${REC:-}" ]; then
+              kill -INT "$REC" 2>/dev/null || true
+              for _ in 1 2 3 4 5; do
+                kill -0 "$REC" 2>/dev/null || break
+                sleep 1
+              done
+              kill -TERM "$REC" 2>/dev/null || true
+              wait "$REC" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+          if [ "${{ inputs.recordings }}" = "true" ]; then
+            mkdir -p build/recordings
+            xcrun simctl bootstatus "$SIM_ID" -b
+            xcrun simctl status_bar "$SIM_ID" override --time "7:12" --batteryState charged --batteryLevel 100 || true
+            xcrun simctl io "$SIM_ID" recordVideo --codec=h264 --force build/recordings/native-regression.mp4 > build/record.log 2>&1 &
+            REC=$!
+          fi
+          set +e
+          xcodebuild test-without-building \
+            -project ios/PersonalGrowthOS.xcodeproj \
+            -scheme PersonalGrowthOS \
+            -destination "id=$SIM_ID" \
+            -derivedDataPath build/dd \
+            -parallel-testing-enabled NO \
+            -only-testing:PersonalGrowthOSTests -only-testing:PersonalGrowthOSUITests/TakeoverFlows \
+            -resultBundlePath build/Tests.xcresult \
+            >> build/xcodebuild.log 2>&1
+          code=$?
+          grep -E "error:|✔|✘|Test run|passed|failed|\*\* (TEST|BUILD)" build/xcodebuild.log | tail -120 || true
+          exit "$code"
+
+      - name: 测试摘要与截图附件
         if: always()
         run: |
-          xcrun xcresulttool get test-results summary --path build/Tests.xcresult --compact || true
-          grep -E "error:" build/xcodebuild.log | head -40 || true
+          if [ -d build/Tests.xcresult ]; then
+            xcrun xcresulttool get test-results summary --path build/Tests.xcresult | tee build/test-summary.json
+            xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/uitest-attachments || true
+          fi
+
+      - name: Domain 业务规则回归
+        if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' }}
+        run: |
+          set -o pipefail
+          swift test --package-path ios/Packages/Domain 2>&1 | tee build/domain-tests.log
 
       - name: 模拟器截图
         if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' && (github.event_name == 'push' || inputs.screenshots) }}
@@ -141,6 +163,10 @@ jobs:
             build/restart
             build/xcodebuild.log
             build/build-number.txt
+            build/build-source.txt
+            build/test-summary.json
+            build/uitest-attachments
+            build/domain-tests.log
             build/record.log
             build/Tests.xcresult
             build/perf.log
