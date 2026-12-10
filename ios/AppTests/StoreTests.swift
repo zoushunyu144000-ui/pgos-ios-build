@@ -406,6 +406,9 @@ struct StoreTests {
         #expect(SlotMath.column(forX: 6 * 44 + 39, columnWidth: 40, spacing: 4) == 6)
         #expect(SlotMath.column(forX: 7 * 44 + 1, columnWidth: 40, spacing: 4) == nil)
         #expect(SlotMath.column(forX: -3, columnWidth: 40, spacing: 4) == nil)
+        // SpatialTapGesture 的 local x 已经以空白列层左边为 0，不再包含时间刻度 gutter。
+        let saturdayCenter: CGFloat = 5 * (43.0 + 3.0) + 43.0 / 2
+        #expect(SlotMath.column(forX: saturdayCenter, columnWidth: 43, spacing: 3) == 5)
     }
 
     @Test func 新增的约定立刻出现在当天且不覆盖固定行程() {

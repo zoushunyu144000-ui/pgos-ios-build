@@ -194,8 +194,10 @@ struct WeekBoard: View {
                         .simultaneousGesture(
                             SpatialTapGesture(coordinateSpace: .local)
                                 .onEnded { value in
-                                    let lx = value.location.x - gutter
-                                    guard let i = SlotMath.column(forX: lx, columnWidth: colW, spacing: spacing), i < week.count else { return }
+                                    // The clear hit layer already starts after the time gutter, so
+                                    // `value.location.x` is column-local. Subtracting `gutter` here
+                                    // shifts every real tap toward the previous day.
+                                    guard let i = SlotMath.column(forX: value.location.x, columnWidth: colW, spacing: spacing), i < week.count else { return }
                                     let m = SlotMath.minute(forY: value.location.y, hourHeight: hourH, firstHour: startH)
                                     onSlot(QuickSlot(day: Cal.key(week[i].0), start: m))
                                 }
@@ -205,7 +207,7 @@ struct WeekBoard: View {
                                 .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
                                 .onChanged { v in
                                     guard case .second(true, let d?) = v else { return }
-                                    let i = SlotMath.column(forX: d.startLocation.x - gutter, columnWidth: colW, spacing: spacing) ?? -1
+                                    let i = SlotMath.column(forX: d.startLocation.x, columnWidth: colW, spacing: spacing) ?? -1
                                     guard i >= 0, i < week.count else { return }
                                     let a = SlotMath.minute(forY: d.startLocation.y, hourHeight: hourH, firstHour: startH)
                                     let b = SlotMath.minute(forY: d.location.y, hourHeight: hourH, firstHour: startH)
@@ -215,7 +217,7 @@ struct WeekBoard: View {
                                     defer { sel = nil }
                                     guard case .second(true, let d?) = v, let s = sel else { return }
                                     // 手指拖出当天这一列就算取消
-                                    let endCol = SlotMath.column(forX: d.location.x - gutter, columnWidth: colW, spacing: spacing)
+                                    let endCol = SlotMath.column(forX: d.location.x, columnWidth: colW, spacing: spacing)
                                     guard endCol == s.col else { return }
                                     onSlot(QuickSlot(day: Cal.key(week[s.col].0), start: s.a, end: min(s.b, 24 * 60)))
                                 }

@@ -47,23 +47,21 @@ final class TakeoverFlows: XCTestCase {
         let app = launch(tab: "plan")
         let blank = app.descendants(matching: .any).matching(identifier: "plan.weekBlank").firstMatch
         XCTAssertTrue(blank.waitForExistence(timeout: 10), app.debugDescription)
-        // 周视图现在可横向滚动：先滑到最右，周六那一列才在屏幕内
-        let win = app.windows.firstMatch
-        win.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).press(forDuration: 0.05, thenDragTo: win.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
-        // 周六那一列、傍晚偏晚的位置（示例数据里周末晚上是空的）
-        // 竖向翻到傍晚（周末晚上是空的），再点最右一列
-        for _ in 0..<2 { win.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.7)).press(forDuration: 0.05, thenDragTo: win.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.15))) }
+        // iPhone 13 上七列完整落在看板内。直接以空白层自身为坐标系，点击
+        // 示例数据确定空闲的周六 14:00（周六 13:00–16:00 为空），避免整窗
+        // 滚动后用固定屏幕坐标误点 9:00–18:00 的「上班」时间块。
+        let saturday1400 = blank.coordinate(withNormalizedOffset: CGVector(dx: 5.5 / 7.0, dy: 7.0 / 16.0))
         Self.dump(app, "1-before-tap")
-        win.coordinate(withNormalizedOffset: CGVector(dx: 0.64, dy: 0.33)).tap()
+        saturday1400.tap()
         Self.dump(app, "2-after-tap")
 
         let title = app.textFields["quickadd.title"]
+        let save = app.buttons["保存"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "点周六 14:00 空白后没有弹出新增面板：\(app.debugDescription)")
         // 面板打开后，「做什么」在清单挑选区下面，列表懒加载，要往上翻才出现
-        let sheetUp = app.buttons["保存"].waitForExistence(timeout: 5)
         var tries = 0
-        while sheetUp && !title.exists && tries < 6 { app.swipeUp(); tries += 1 }
-        let ids = app.descendants(matching: .any).allElementsBoundByIndex.prefix(40).map { $0.identifier + "/" + $0.label }.joined(separator: " | ")
-        XCTAssertTrue(title.waitForExistence(timeout: 3), "点空白后没有弹出新增面板 保存按钮=\(sheetUp) " + ids)
+        while !title.exists && tries < 3 { app.swipeUp(); tries += 1 }
+        XCTAssertTrue(title.waitForExistence(timeout: 3), "新增面板已打开，但没有找到标题输入框：\(app.debugDescription)")
         title.typeText("T1209 空白新增")
         let hour = app.buttons["quickadd.dur.60"]
         XCTAssertTrue(hour.exists)
