@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var swipeAllowsControlActivation: @MainActor @Sendable () -> Bool = { true }
+}
+
 struct TaskShortcut: Identifiable {
     var title: String
     var symbol: String
@@ -18,6 +22,7 @@ struct SwipeTaskRow<Content: View>: View {
 
     @State private var position: CGFloat = 0
     @GestureState private var translation: CGFloat = 0
+    @State private var lastSwipe: ContinuousClock.Instant?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let buttonWidth: CGFloat = 56
 
@@ -27,6 +32,7 @@ struct SwipeTaskRow<Content: View>: View {
 
     var body: some View {
         content()
+            .environment(\.swipeAllowsControlActivation, allowsControlActivation)
             .offset(x: x)
             .background {
                 HStack {
@@ -55,8 +61,12 @@ struct SwipeTaskRow<Content: View>: View {
                 transaction.animation = nil
                 delta = value.translation.width
             }
+            .onChanged { value in
+                if horizontal(value.translation) { lastSwipe = .now }
+            }
             .onEnded { value in
                 guard horizontal(value.translation) else { return }
+                lastSwipe = .now
                 let projected = position + value.translation.width
                 position = projected > 36 ? widthLeading : projected < -36 ? -widthTrailing : 0
                 if position != 0 { revealed = id }
@@ -65,6 +75,11 @@ struct SwipeTaskRow<Content: View>: View {
     }
 
     private func horizontal(_ distance: CGSize) -> Bool { abs(distance.width) > abs(distance.height) * 1.35 }
+
+    private func allowsControlActivation() -> Bool {
+        guard position == 0, translation == 0 else { return false }
+        return lastSwipe.map { $0.duration(to: .now) > .milliseconds(230) } ?? true
+    }
 
     private func close() {
         position = 0

@@ -209,6 +209,7 @@ struct TaskCard: View {
     var onCheck: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.swipeAllowsControlActivation) private var allowsControlActivation
     @ScaledMetric(relativeTo: .subheadline) private var titleSize = 14.0
 
     var body: some View {
@@ -226,7 +227,9 @@ struct TaskCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let onMore {
-                Button(action: onMore) {
+                Button {
+                    if allowsControlActivation() { onMore() }
+                } label: {
                     Image(systemName: "ellipsis").font(.caption.weight(.semibold))
                         .foregroundStyle(V4.t2)
                         .frame(width: V4.touchTarget, height: V4.touchTarget).contentShape(Rectangle())
@@ -241,7 +244,9 @@ struct TaskCard: View {
                     .frame(width: V4.touchTarget, height: V4.touchTarget)
                     .accessibilityHidden(true)
             } else if let onFocus {
-                Button(action: onFocus) {
+                Button {
+                    if allowsControlActivation() { onFocus() }
+                } label: {
                     Group {
                         if typeSize.isAccessibilitySize { Image(systemName: "play.fill") }
                         else { Label("开始", systemImage: "play.fill").labelStyle(.titleAndIcon) }
@@ -256,7 +261,10 @@ struct TaskCard: View {
                 .accessibilityIdentifier("now.start")
                 .accessibilityLabel("开始专注")
             } else if let onCheck {
-                CheckCircle(on: done, action: onCheck).padding(.trailing, -7)
+                CheckCircle(on: done) {
+                    if allowsControlActivation() { onCheck() }
+                }
+                .padding(.trailing, -7)
             }
         }
         .padding(.horizontal, V4.cardInset)

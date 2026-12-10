@@ -107,10 +107,13 @@ final class TakeoverFlows: XCTestCase {
         let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: rowY))
         let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: rowY))
         right.press(forDuration: 0.06, thenDragTo: left)
-        XCTAssertTrue(app.buttons["swipe.folder"].waitForExistence(timeout: 4))
+        let move = app.buttons["swipe.folder"]
+        XCTAssertTrue(move.waitForExistence(timeout: 4) && move.isHittable)
+        XCTAssertFalse(app.buttons["编辑事项"].exists, "左滑不能同时打开更多操作")
         attach(app, "精进 · 清单左滑")
         left.press(forDuration: 0.06, thenDragTo: right)
-        XCTAssertTrue(app.buttons["swipe.calendar"].waitForExistence(timeout: 4))
+        let schedule = app.buttons["swipe.calendar"]
+        XCTAssertTrue(schedule.waitForExistence(timeout: 4) && schedule.isHittable)
         attach(app, "精进 · 清单右滑")
     }
 
