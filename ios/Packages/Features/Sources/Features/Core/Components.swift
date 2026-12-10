@@ -459,14 +459,27 @@ enum AppTab: String, CaseIterable, Hashable, Sendable {
 struct ToastView: View {
     var text: String
     var undo: (() -> Void)?
+    var dismiss: () -> Void
+
     var body: some View {
-        HStack(spacing: 12) {
-            Text(text).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
+        HStack(spacing: 6) {
+            Text(text).font(.system(size: 13.5, weight: .medium))
             if let undo {
-                Button("撤销", action: undo)
-                    .font(.subheadline.weight(.medium)).foregroundStyle(Color(uiColor: UIColor(v4: 0xB9AAFF)))
-                    .frame(minWidth: V4.touchTarget, minHeight: V4.touchTarget)
-                    .accessibilityIdentifier("toast.undo")
+                Button(action: undo) {
+                    Text("撤销")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color(uiColor: UIColor(v4: 0xB9AAFF)))
+                        .frame(minWidth: V4.touchTarget, minHeight: V4.touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("toast.undo")
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.footnote)
+                        .frame(width: V4.touchTarget, height: V4.touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("关闭提示")
             }
         }
         .foregroundStyle(V4.bg).padding(.horizontal, 16).frame(minHeight: V4.touchTarget).background(V4.ink, in: Capsule())

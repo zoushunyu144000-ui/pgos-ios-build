@@ -146,14 +146,25 @@ public struct AppRootView: View {
         }
         .overlay(alignment: .bottom) {
             if let t = router.toast {
-                    ToastView(text: t.text, undo: t.undo.map { id in { store.undo(id); router.toast = ToastMsg(text: "已撤销", undo: nil) } })
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .task(id: t.id) {
-                            try? await Task.sleep(for: .seconds(8))
-                            if router.toast?.id == t.id { withAnimation { router.toast = nil } }
+                ToastView(
+                    text: t.text,
+                    undo: t.undo.map { id in
+                        {
+                            store.undo(id)
+                            router.toast = ToastMsg(text: "已撤销", undo: nil)
                         }
-                    .padding(.horizontal, V4.pad)
-                    .padding(.bottom, V4.navigationHeight + 14)
+                    },
+                    dismiss: { router.toast = nil }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .task(id: t.id) {
+                    // An action stays available until it is used, dismissed, or replaced.
+                    guard t.undo == nil else { return }
+                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                    if router.toast?.id == t.id { router.toast = nil }
+                }
+                .padding(.horizontal, V4.pad)
+                .padding(.bottom, V4.navigationHeight + 14)
             }
         }
         .animation(.easeOut(duration: 0.2), value: router.toast)

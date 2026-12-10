@@ -39,8 +39,13 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 4))
         attach(app, "精进 · 完成面板")
         save.tap()
-        XCTAssertTrue(app.buttons["toast.undo"].waitForExistence(timeout: 3))
-        app.buttons["toast.undo"].tap()
+        let undo = app.buttons["toast.undo"]
+        let canTapUndo = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: undo)
+        XCTAssertEqual(XCTWaiter.wait(for: [canTapUndo], timeout: 8), .completed)
+        let undoDisappeared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: undo)
+        undoDisappeared.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [undoDisappeared], timeout: 9), .completed)
+        undo.tap()
         XCTAssertTrue(active.waitForExistence(timeout: 4))
 
         tabs[3].tap()
