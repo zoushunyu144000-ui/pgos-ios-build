@@ -9,7 +9,7 @@ struct ReorderableStack<Item: Identifiable, Row: View>: View where Item.ID == UU
     var canMove: (Item) -> Bool = { _ in true }
     var handleHeight: CGFloat? = nil
     let move: (UUID, UUID, Bool) -> Void
-    @ViewBuilder var row: (Item) -> Row
+    @ViewBuilder var row: (Item, @escaping () -> Bool) -> Row
 
     @Namespace private var space
     @GestureState private var holding = false
@@ -17,13 +17,14 @@ struct ReorderableStack<Item: Identifiable, Row: View>: View where Item.ID == UU
     @State private var source: UUID?
     @State private var destination: UUID?
     @State private var translation: CGFloat = 0
+    @State private var lastDrop: ContinuousClock.Instant?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: spacing) {
             ForEach(items) { item in
                 ZStack {
-                    row(item)
+                    row(item, allowsActivation)
                         .shadow(color: source == item.id ? .black.opacity(0.11) : .clear,
                                 radius: 8, y: 4)
                         .offset(y: offset(item.id))
@@ -50,6 +51,11 @@ struct ReorderableStack<Item: Identifiable, Row: View>: View where Item.ID == UU
     }
 
     private var order: [UUID] { items.filter(canMove).map(\.id) }
+
+    private func allowsActivation() -> Bool {
+        guard source == nil else { return false }
+        return lastDrop.map { $0.duration(to: .now) > .milliseconds(230) } ?? true
+    }
 
     private func drag(_ id: UUID) -> some Gesture {
         LongPressGesture(minimumDuration: 0.34, maximumDistance: 10)
@@ -100,6 +106,7 @@ struct ReorderableStack<Item: Identifiable, Row: View>: View where Item.ID == UU
     }
 
     private func clear() {
+        if source != nil { lastDrop = .now }
         source = nil
         destination = nil
         translation = 0

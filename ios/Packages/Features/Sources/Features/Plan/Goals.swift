@@ -24,8 +24,10 @@ struct GoalsList: View {
             }
             ReorderableStack(items: store.displayedGoals, move: { id, target, after in
                 store.placeGoal(id, relativeTo: target, after: after)
-            }) { goal in
-                Button { router.sheet = .goal(goal.id) } label: { GoalCard(goal: goal) }
+            }) { goal, allowsActivation in
+                Button {
+                    if allowsActivation() { router.sheet = .goal(goal.id) }
+                } label: { GoalCard(goal: goal) }
                     .buttonStyle(PressStyle())
                     .accessibilityIdentifier("goal.card.\(goal.title)")
             }

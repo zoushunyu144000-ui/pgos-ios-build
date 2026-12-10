@@ -32,12 +32,12 @@ final class TakeoverFlows: XCTestCase {
         let complete = app.buttons["task.quick.checkmark"]
         XCTAssertTrue(complete.waitForExistence(timeout: 4))
         XCTAssertGreaterThan(complete.frame.minY, app.frame.height * 0.5)
-        attach(app, "Build 16 快速详情")
+        attach(app, "精进 · 快速详情")
 
         complete.tap()
         let save = app.buttons["completion.save"]
         XCTAssertTrue(save.waitForExistence(timeout: 4))
-        attach(app, "Build 16 完成面板")
+        attach(app, "精进 · 完成面板")
         save.tap()
         XCTAssertTrue(app.buttons["toast.undo"].waitForExistence(timeout: 3))
         app.buttons["toast.undo"].tap()
@@ -47,14 +47,14 @@ final class TakeoverFlows: XCTestCase {
         let total = app.descendants(matching: .any).matching(identifier: "review.completed").firstMatch
         XCTAssertTrue(total.waitForExistence(timeout: 4))
         XCTAssertEqual(total.label, "完成事项 0，有效成果 0")
-        attach(app, "Build 16 撤销后的回顾")
+        attach(app, "精进 · 撤销后的回顾")
     }
 
     func testListSelectAllAndMove() {
         let app = launch(tab: "lists")
         let inbox = app.buttons["list.fixed.inbox"]
         XCTAssertTrue(inbox.waitForExistence(timeout: 8))
-        attach(app, "Build 16 清单首页")
+        attach(app, "精进 · 清单首页")
         inbox.tap()
         let multiselect = app.buttons["lists.multi"]
         XCTAssertTrue(multiselect.waitForExistence(timeout: 4))
@@ -63,7 +63,7 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(all.waitForExistence(timeout: 4))
         all.tap()
         XCTAssertEqual(all.label, "取消全选")
-        attach(app, "Build 16 清单多选")
+        attach(app, "精进 · 清单多选")
         app.buttons["移动"].firstMatch.tap()
         let automation = app.buttons["自动化"].firstMatch
         XCTAssertTrue(automation.waitForExistence(timeout: 4))
@@ -92,7 +92,7 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 4))
         list.tap()
         XCTAssertTrue(app.buttons["查看全部"].waitForExistence(timeout: 4))
-        attach(app, "Build 16 展开的自定义清单")
+        attach(app, "精进 · 展开的自定义清单")
     }
 
     func testFixedListSwipesRevealDifferentShortcuts() {
@@ -108,10 +108,10 @@ final class TakeoverFlows: XCTestCase {
         let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: rowY))
         right.press(forDuration: 0.06, thenDragTo: left)
         XCTAssertTrue(app.buttons["swipe.folder"].waitForExistence(timeout: 4))
-        attach(app, "Build 16 清单左滑")
+        attach(app, "精进 · 清单左滑")
         left.press(forDuration: 0.06, thenDragTo: right)
         XCTAssertTrue(app.buttons["swipe.calendar"].waitForExistence(timeout: 4))
-        attach(app, "Build 16 清单右滑")
+        attach(app, "精进 · 清单右滑")
     }
 
     func testGoalLongPressReordersCards() {
@@ -131,7 +131,8 @@ final class TakeoverFlows: XCTestCase {
         let moved = app.buttons[movedID]
         let remaining = app.buttons[remainingID]
         XCTAssertGreaterThan(moved.frame.midY, remaining.frame.midY)
-        attach(app, "Build 16 目标拖动排序")
+        XCTAssertFalse(app.buttons["关闭"].exists, "拖放后不能打开目标详情")
+        attach(app, "精进 · 目标拖动排序")
     }
 
     private func attach(_ app: XCUIApplication, _ title: String) {

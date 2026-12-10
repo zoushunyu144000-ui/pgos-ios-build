@@ -236,13 +236,13 @@ struct TodayView: View {
             section(id: "any", title: "随时", symbol: "clock", fill: V4.any, count: any.count) {
                 ReorderableStack(items: any, move: { id, target, after in
                     store.placeTask(id, relativeTo: target, after: after)
-                }) { task in
+                }) { task, allowsActivation in
                     let occurrence = store.occ(for: task)
                     let card = TaskCard(emoji: task.emoji, tint: Palette.task.tintColor(), title: task.title,
                              subtitle: task.estimate.map { "约 \(Cal.dur($0))" } ?? "",
                              done: false, accent: task.deadline.map { store.deadlineText($0).text },
                              onCheck: { check(occurrence) })
-                    .onTapGesture { router.sheet = .occ(occurrence) }
+                    .onTapGesture { if allowsActivation() { router.sheet = .occ(occurrence) } }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(task.title)
                     .accessibilityIdentifier("today.unscheduledTask")

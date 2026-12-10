@@ -106,8 +106,8 @@ struct ListsView: View {
         }
 
         ReorderableStack(items: store.personalLists, handleHeight: V4.listHeaderHeight,
-                         move: { id, target, after in store.placePersonalList(id, relativeTo: target, after: after) }) { list in
-            personalCard(list)
+                         move: { id, target, after in store.placePersonalList(id, relativeTo: target, after: after) }) { list, allowsActivation in
+            personalCard(list, allowsActivation: allowsActivation)
         }
 
         if !store.deadlineTasks.isEmpty {
@@ -136,13 +136,14 @@ struct ListsView: View {
         .accessibilityIdentifier("list.fixed.\(list.rawValue)")
     }
 
-    private func personalCard(_ list: PersonalList) -> some View {
+    private func personalCard(_ list: PersonalList, allowsActivation: @escaping () -> Bool) -> some View {
         let scope = Scope.personal(list.id)
         let tasks = tasks(in: scope, done: false)
         let open = expanded.contains(list.id)
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Button {
+                    guard allowsActivation() else { return }
                     if open { expanded.remove(list.id) } else { expanded.insert(list.id) }
                     revealed = nil
                 } label: {
@@ -238,12 +239,13 @@ struct ListsView: View {
         } else {
             ReorderableStack(items: flexible, move: { id, target, after in
                 store.placeTask(id, relativeTo: target, after: after)
-            }) { task in taskRow(task) }
+            }) { task, allowsActivation in taskRow(task, allowsActivation: allowsActivation) }
             ForEach(scheduled) { task in taskRow(task) }
         }
     }
 
-    @ViewBuilder private func taskRow(_ task: TaskItem, selecting: Bool = false) -> some View {
+    @ViewBuilder private func taskRow(_ task: TaskItem, selecting: Bool = false,
+                                          allowsActivation: @escaping () -> Bool = { true }) -> some View {
         let completed = task.doneAt != nil
         let occurrence = store.occ(for: task)
         let disposition = task.day == nil ? nil : store.disposition(occurrence.key, day: occurrence.day, start: occurrence.start)
@@ -271,7 +273,7 @@ struct ListsView: View {
                 TaskShortcut(title: "移动", symbol: "folder") { router.sheet = .moveTasks([task.id]) },
                 TaskShortcut(title: "删除", symbol: "trash", color: .red) { confirmDelete([task.id]) }
             ]) {
-                card.onTapGesture { router.sheet = .occ(store.occ(for: task)) }
+                card.onTapGesture { if allowsActivation() { router.sheet = .occ(store.occ(for: task)) } }
                     .accessibilityAction { router.sheet = .occ(store.occ(for: task)) }
             }
             .accessibilityElement(children: .contain)
