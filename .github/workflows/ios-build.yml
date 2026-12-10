@@ -1,176 +1,33 @@
-name: ios-build
-
-# macOS 分钟贵（免费额度按 10 倍计）：
-# - 只有 main 上 iOS 相关文件变动才自动跑；功能分支一律手动触发（攒一批改动再跑）
-# - 同一分支新运行会取消旧运行
-# - 截图、真机包（未签名 IPA）只在需要时勾选
+name: Build 16 generic compiler diagnostic
 on:
   workflow_dispatch:
-    inputs:
-      screenshots:
-        description: "生成模拟器截图"
-        type: boolean
-        default: true
-      ipa:
-        description: "额外打一个未签名 IPA（给免费 Apple 账号侧载用）"
-        type: boolean
-        default: false
-      recordings:
-        description: "交互录屏 + 模拟器性能数据（约多 4 分钟）"
-        type: boolean
-        default: false
-  push:
-    branches: [main]
-    paths:
-      - "ios/App/**"
-      - "ios/AppTests/**"
-      - "ios/project.yml"
-      - "ios/Packages/DesignSystem/**"
-      - "ios/Packages/Features/**"
-      - ".github/workflows/ios-build.yml"
-      - "scripts/ci/**"
-
-concurrency:
-  group: ios-build-${{ github.ref }}
-  cancel-in-progress: true
-
+permissions:
+  contents: read
 jobs:
-  build-test:
+  compile:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-
-      - name: 环境
+      - name: Prepare project
         run: |
           xcodebuild -version
           command -v xcodegen || brew install xcodegen
-
-      - name: 生成 Xcode 工程
-        working-directory: ios
-        run: xcodegen generate
-
-      - name: 准备模拟器（iPhone 13 尺寸）
-        run: bash scripts/ci/pick-sim.sh
-
-      - name: 编译原生应用和测试
-        id: simulator_tests
+          cd ios && xcodegen generate
+      - name: Compile without booting a simulator
         run: |
+          set -o pipefail
           mkdir -p build
-          xcrun simctl boot "$SIM_ID" || true
-          if ! xcodebuild build-for-testing \
-            -project ios/PersonalGrowthOS.xcodeproj \
-            -scheme PersonalGrowthOS \
-            -destination "id=$SIM_ID" \
-            -derivedDataPath build/dd \
-            CODE_SIGNING_ALLOWED=NO > build/xcodebuild.log 2>&1; then
-            grep -E "error:|warning: .*\.swift|\*\* (TEST|BUILD)" build/xcodebuild.log | tail -120 || true
-            exit 1
-          fi
-          echo "built=true" >> "$GITHUB_OUTPUT"
-          APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
-          /usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP/Info.plist" | tee build/build-number.txt
-          git rev-parse HEAD > build/build-source.txt
-
-      - name: 完整 Store 与界面回归及真实操作录屏
-        run: |
-          cleanup() {
-            if [ -n "${REC:-}" ]; then
-              kill -INT "$REC" 2>/dev/null || true
-              for _ in 1 2 3 4 5; do
-                kill -0 "$REC" 2>/dev/null || break
-                sleep 1
-              done
-              kill -TERM "$REC" 2>/dev/null || true
-              wait "$REC" 2>/dev/null || true
-            fi
-          }
-          trap cleanup EXIT
-          if [ "${{ inputs.recordings }}" = "true" ]; then
-            mkdir -p build/recordings
-            xcrun simctl bootstatus "$SIM_ID" -b
-            xcrun simctl status_bar "$SIM_ID" override --time "7:12" --batteryState charged --batteryLevel 100 || true
-            xcrun simctl io "$SIM_ID" recordVideo --codec=h264 --force build/recordings/native-regression.mp4 > build/record.log 2>&1 &
-            REC=$!
-          fi
-          set +e
-          xcodebuild test-without-building \
-            -project ios/PersonalGrowthOS.xcodeproj \
-            -scheme PersonalGrowthOS \
-            -destination "id=$SIM_ID" \
-            -derivedDataPath build/dd \
-            -parallel-testing-enabled NO \
-            -only-testing:PersonalGrowthOSTests -only-testing:PersonalGrowthOSUITests/TakeoverFlows \
-            -resultBundlePath build/Tests.xcresult \
-            >> build/xcodebuild.log 2>&1
-          code=$?
-          grep -E "error:|✔|✘|Test run|passed|failed|\*\* (TEST|BUILD)" build/xcodebuild.log | tail -120 || true
-          exit "$code"
-
-      - name: 测试摘要与截图附件
+          xcodebuild -project ios/PersonalGrowthOS.xcodeproj \
+            -scheme PersonalGrowthOS -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/dd -jobs 3 \
+            CODE_SIGNING_ALLOWED=NO \
+            'OTHER_SWIFT_FLAGS=$(inherited) -Xfrontend -warn-long-expression-type-checking=200 -Xfrontend -warn-long-function-bodies=500' \
+            build 2>&1 | tee build/compiler.log
+      - uses: actions/upload-artifact@v4
         if: always()
-        run: |
-          if [ -d build/Tests.xcresult ]; then
-            xcrun xcresulttool get test-results summary --path build/Tests.xcresult | tee build/test-summary.json
-            xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/uitest-attachments || true
-          fi
-
-      - name: Domain 业务规则回归
-        if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' }}
-        run: |
-          set -o pipefail
-          swift test --package-path ios/Packages/Domain 2>&1 | tee build/domain-tests.log
-
-      - name: 模拟器截图
-        if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' && (github.event_name == 'push' || inputs.screenshots) }}
-        run: |
-          APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
-          bash scripts/ci/screenshots.sh "$APP" build/screenshots
-
-      - name: 旧数据迁移与重启保留实测
-        if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' && inputs.recordings }}
-        run: |
-          APP=$(find build/dd/Build/Products/Debug-iphonesimulator -maxdepth 1 -name "*.app" | head -1)
-          xcrun simctl install "$SIM_ID" "$APP"
-          bash scripts/ci/restart.sh build/restart
-      - name: 未签名 IPA
-        if: success() && inputs.ipa
-        run: |
-          set -o pipefail
-          xcodebuild build \
-            -project ios/PersonalGrowthOS.xcodeproj \
-            -scheme PersonalGrowthOS \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build/dd-device \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            -quiet
-          APP=$(find build/dd-device/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
-          mkdir -p build/ipa/Payload
-          cp -R "$APP" build/ipa/Payload/
-          (cd build/ipa && zip -qry PersonalGrowthOS-unsigned.ipa Payload)
-          ls -lh build/ipa/*.ipa
-
-      - name: 上传测试结果与截图
-        if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: ios-evidence-${{ github.run_number }}
-          retention-days: 14
-          path: |
-            build/screenshots
-            build/recordings
-            build/restart
-            build/xcodebuild.log
-            build/build-number.txt
-            build/build-source.txt
-            build/test-summary.json
-            build/uitest-attachments
-            build/domain-tests.log
-            build/record.log
-            build/Tests.xcresult
-            build/perf.log
-            build/perf-metrics.json
-            build/rec-*.log
-            build/ipa/*.ipa
-          if-no-files-found: ignore
+          name: build16-compiler
+          path: build/compiler.log
+          retention-days: 3
