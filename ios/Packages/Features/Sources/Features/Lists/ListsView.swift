@@ -274,6 +274,8 @@ struct ListsView: View {
                 card.onTapGesture { router.sheet = .occ(store.occ(for: task)) }
                     .accessibilityAction { router.sheet = .occ(store.occ(for: task)) }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(task.title)
             .accessibilityIdentifier("list.task.\(task.title)")
         }
     }

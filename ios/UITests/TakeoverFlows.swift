@@ -25,9 +25,10 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(app.staticTexts["模型尚未接入"].waitForExistence(timeout: 4))
         tabs[0].tap()
 
-        let title = app.staticTexts["晨间表达练习"].firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 4))
-        title.tap()
+        let active = app.descendants(matching: .any).matching(identifier: "today.activeTask")
+            .matching(NSPredicate(format: "label == %@", "晨间表达练习")).firstMatch
+        XCTAssertTrue(active.waitForExistence(timeout: 5), app.debugDescription)
+        active.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).tap()
         let complete = app.buttons["task.quick.checkmark"]
         XCTAssertTrue(complete.waitForExistence(timeout: 4))
         XCTAssertGreaterThan(complete.frame.minY, app.frame.height * 0.5)
@@ -40,7 +41,13 @@ final class TakeoverFlows: XCTestCase {
         save.tap()
         XCTAssertTrue(app.buttons["toast.undo"].waitForExistence(timeout: 3))
         app.buttons["toast.undo"].tap()
-        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        XCTAssertTrue(active.waitForExistence(timeout: 4))
+
+        tabs[3].tap()
+        let total = app.descendants(matching: .any).matching(identifier: "review.completed").firstMatch
+        XCTAssertTrue(total.waitForExistence(timeout: 4))
+        XCTAssertEqual(total.label, "完成事项 0，有效成果 0")
+        attach(app, "Build 16 撤销后的回顾")
     }
 
     func testListSelectAllAndMove() {
@@ -93,9 +100,10 @@ final class TakeoverFlows: XCTestCase {
         let fixed = app.buttons["list.fixed.next"]
         XCTAssertTrue(fixed.waitForExistence(timeout: 8))
         fixed.tap()
-        let title = app.staticTexts["交电费"].firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 4))
-        let rowY = (title.frame.midY - app.frame.minY) / app.frame.height
+        let row = app.descendants(matching: .any).matching(identifier: "list.task.交电费")
+            .matching(NSPredicate(format: "label == %@", "交电费")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        let rowY = (row.frame.midY - app.frame.minY) / app.frame.height
         let left = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: rowY))
         let right = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: rowY))
         right.press(forDuration: 0.06, thenDragTo: left)

@@ -149,7 +149,7 @@ public struct AppRootView: View {
                     ToastView(text: t.text, undo: t.undo.map { id in { store.undo(id); router.toast = ToastMsg(text: "已撤销", undo: nil) } })
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .task(id: t.id) {
-                            try? await Task.sleep(for: .seconds(4))
+                            try? await Task.sleep(for: .seconds(8))
                             if router.toast?.id == t.id { withAnimation { router.toast = nil } }
                         }
                     .padding(.horizontal, V4.pad)

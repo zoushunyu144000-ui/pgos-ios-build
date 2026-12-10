@@ -115,6 +115,18 @@ jobs:
             xcrun xcresulttool export attachments --path build/Tests.xcresult --output-path build/uitest-attachments || true
           fi
 
+      - name: 上传回归摘要
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build16-regression-summary
+          retention-days: 3
+          path: |
+            build/build-number.txt
+            build/test-summary.json
+            build/xcodebuild.log
+          if-no-files-found: ignore
+
       - name: Domain 业务规则回归
         if: ${{ !cancelled() && steps.simulator_tests.outputs.built == 'true' }}
         run: |

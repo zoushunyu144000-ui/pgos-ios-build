@@ -84,10 +84,14 @@ struct TaskEditor: View {
                 Section {
                     HStack(spacing: 10) {
                         EmojiField(emoji: $t.emoji)
-                        TextField("要做什么", text: $t.title).font(.system(size: 17))
+                        TextField("要做什么", text: $t.title).font(.system(size: 17)).submitLabel(.done)
                     }
                     TextField("为什么做（可不填）", text: $t.why)
                 }.v4Row()
+                Section {
+                    Toggle("有截止日期", isOn: $hasDeadline.animation())
+                    if hasDeadline { DatePicker("截止", selection: $deadline) }
+                } footer: { Text("截止日期是最晚完成的时间；什么时候做在下面单独排。") }.v4Row()
                 Section {
                     Menu {
                         ForEach(TaskList.allCases.filter { $0 != .someday }, id: \.self) { list in
@@ -126,10 +130,6 @@ struct TaskEditor: View {
                         Text(t.estimate.map { "大约要 \(Cal.dur($0))" } ?? "大约要多久（不填）")
                     }
                 }.v4Row()
-                Section {
-                    Toggle("有截止日期", isOn: $hasDeadline.animation())
-                    if hasDeadline { DatePicker("截止", selection: $deadline) }
-                } footer: { Text("截止日期是最晚完成的时间；什么时候做在下面单独排。") }.v4Row()
                 Section {
                     Toggle("排进日程", isOn: $scheduled.animation())
                     if scheduled {
@@ -192,6 +192,7 @@ struct TaskEditor: View {
                     }.v4Row()
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .onChange(of: hasDeadline) { suggestion = nil }
         .onChange(of: deadline) { suggestion = nil }

@@ -35,6 +35,8 @@ struct ReviewView: View {
         }
         let key = range.rawValue + ":" + startKey
         let reflection = store.data.reviewReflections?[key] ?? ReviewReflection()
+        let completionCount = completions.filter { !$0.key.hasPrefix("m:") }.count
+        let outcomeCount = completions.filter(\.countsForOutcome).count
 
         ScrollView {
             VStack(alignment: .leading, spacing: V4.sectionSpacing) {
@@ -45,7 +47,10 @@ struct ReviewView: View {
                     Divider()
                     ListRow(title: "计划目标投入", trailing: Cal.dur(plannedGoalMinutes), showChevron: false)
                     Divider()
-                    ListRow(title: "完成事项 / 有效成果", trailing: "\(completions.filter { $0.occurrenceID != nil || !$0.key.hasPrefix("m:") }.count) / \(completions.filter(\.countsForOutcome).count)", showChevron: false)
+                    ListRow(title: "完成事项 / 有效成果", trailing: "\(completionCount) / \(outcomeCount)", showChevron: false)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("完成事项 \(completionCount)，有效成果 \(outcomeCount)")
+                        .accessibilityIdentifier("review.completed")
                     Divider()
                     ListRow(title: "计划剩余自由时间", trailing: Cal.dur(plannedFree), showChevron: false)
                 }

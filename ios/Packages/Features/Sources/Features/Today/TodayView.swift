@@ -197,7 +197,7 @@ struct TodayView: View {
         let key = Cal.key(date)
         let current = isToday ? items.first { $0.kind != .life && !store.isDone($0.key) && store.disposition($0.key, day: key) == nil && $0.start <= nowMin && nowMin < $0.end } : nil
         let gaps = Schedule.gaps(items, awake: store.awake, min: 30)
-        let freeRemaining = gaps.reduce(0) { total, gap in
+        let freeRemaining = Schedule.gaps(items, awake: store.awake, min: 1).reduce(0) { total, gap in
             total + max(0, gap.1 - max(gap.0, isToday ? nowMin : 0))
         }
         let any = anytime
@@ -240,9 +240,8 @@ struct TodayView: View {
                     let occurrence = store.occ(for: task)
                     let card = TaskCard(emoji: task.emoji, tint: Palette.task.tintColor(), title: task.title,
                              subtitle: task.estimate.map { "约 \(Cal.dur($0))" } ?? "",
-                             done: false, accent: task.deadline.map { store.deadlineText($0).text }) {
-                        check(occurrence)
-                    }
+                             done: false, accent: task.deadline.map { store.deadlineText($0).text },
+                             onCheck: { check(occurrence) })
                     .onTapGesture { router.sheet = .occ(occurrence) }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(task.title)
@@ -304,6 +303,8 @@ struct TodayView: View {
                                 onCheck: disposition == nil ? { check(o) } : nil)
                 .contentShape(Rectangle())
                 .onTapGesture { router.sheet = .occ(o) }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(o.title)
                 .accessibilityAction { router.sheet = .occ(o) }
                 .accessibilityIdentifier(active ? "today.activeTask" : "today.timedTask")
             if typeSize.isAccessibilitySize {
