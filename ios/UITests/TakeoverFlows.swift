@@ -194,10 +194,14 @@ final class TakeoverFlows: XCTestCase {
         let title = app.textFields["quickadd.title"]
         let save = app.buttons["保存"]
         XCTAssertTrue(save.waitForExistence(timeout: 5), "点周六 14:00 空白后没有弹出新增面板：\(app.debugDescription)")
-        // 面板打开后，「做什么」在清单挑选区下面，列表懒加载，要往上翻才出现
+        // 第四版：先排目标、再挑清单，「自己写一件」在下面，点开才出现输入框（打开面板不再弹键盘）
+        let write = app.buttons["quickadd.write"]
         var tries = 0
-        while !title.exists && tries < 3 { app.swipeUp(); tries += 1 }
-        XCTAssertTrue(title.waitForExistence(timeout: 3), "新增面板已打开，但没有找到标题输入框：\(app.debugDescription)")
+        while !write.isHittable && tries < 4 { app.swipeUp(); tries += 1 }
+        XCTAssertTrue(write.waitForExistence(timeout: 3), "新增面板已打开，但没有找到「自己写一件」：\(app.debugDescription)")
+        write.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 3), "点了「自己写一件」没有出现输入框：\(app.debugDescription)")
+        title.tap()
         title.typeText("T1209 空白新增")
         let hour = app.buttons["quickadd.dur.60"]
         XCTAssertTrue(hour.exists)

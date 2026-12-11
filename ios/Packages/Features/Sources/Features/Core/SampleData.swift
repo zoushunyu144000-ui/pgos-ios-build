@@ -27,7 +27,28 @@ enum SampleData {
                                  Stage(title: "稳定月入 3000", months: "明年")])
         let jp = Goal(title: "考过日语 N2", area: "学习", due: "明年 7 月", emoji: "🇯🇵", color: 5, priority: 4, status: .paused, pausedNote: "先把演讲练起来",
                       stages: [Stage(title: "N2 词汇", months: "11 – 12 月", status: .active, weeklyOutcome: "每天 30 个词", weeklyTarget: 7)])
-        d.goals = [speak, read, app, shop, jp]
+        d.goals = [speak, read, app, shop, jp].map { g in
+            // 示例：当前阶段到本月底（演讲那个精确到日），后面的阶段每个往后推 2 个月
+            var g = g
+            guard let ai = g.activeIndex else { return g }
+            for i in ai..<g.stages.count {
+                let m = Cal.cal.date(byAdding: .month, value: (i - ai) * 2, to: now) ?? now
+                g.stages[i].endDate = Stage.monthEnd(year: Cal.year(m), month: Cal.month(m))
+                g.stages[i].endByMonth = true
+            }
+            if g.title.hasPrefix("能在") {
+                g.stages[ai].endDate = Cal.add(Cal.cal.startOfDay(for: now), days: 9)
+                g.stages[ai].endByMonth = false
+            }
+            return g
+        }
+
+        // 示例心情：这周已过去的几天
+        var moods: [String: DayMood] = [:]
+        for (i, sc) in [4, 3, 5, 4, 2, 4, 5].enumerated() where Cal.add(mon, days: i) < Cal.cal.startOfDay(for: now) {
+            moods[day(i)] = DayMood(score: sc, at: Cal.add(mon, days: i))
+        }
+        d.moods = moods
 
         let wd = [0, 1, 2, 3, 4], we = [5, 6], all = [0, 1, 2, 3, 4, 5, 6]
         d.blocks = [

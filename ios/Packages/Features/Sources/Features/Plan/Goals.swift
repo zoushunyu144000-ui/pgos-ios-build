@@ -21,6 +21,8 @@ struct GoalsList: View {
 
             if store.activeGoals.isEmpty {
                 Text("还没有进行中的目标。点右上角 ＋ 新建一个。").font(V4Font.meta).foregroundStyle(V4.t2)
+            } else if store.activeGoals.count > 1 {
+                Text("越靠上越优先，长按拖动可以调顺序").font(.system(size: 12)).foregroundStyle(V4.t3)
             }
             ReorderableStack(items: store.displayedGoals, move: { id, target, after in
                 store.placeGoal(id, relativeTo: target, after: after)
@@ -48,6 +50,7 @@ struct GoalsList: View {
     }
 }
 
+/// 目标横卡：一行一张，按优先级从上到下；比清单卡高，能看到阶段、剩几天、这周进度和下一步
 struct GoalCard: View {
     var goal: Goal
     @Environment(AppStore.self) private var store
@@ -58,30 +61,60 @@ struct GoalCard: View {
         let n = store.outcomeCount(goal: goal)
         let time = store.goalWeekMinutes(goal)
         let next = goal.status == .active ? store.goalNextSession(goal) : nil
-        HStack(spacing: 12) {
-            Glyph(emoji: goal.emoji, tint: p.tintColor(), size: V4.taskGlyph)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(goal.title).font(V4Font.cardTitle).foregroundStyle(V4.ink).lineLimit(1)
-                if let st {
-                    Text(st.title).font(V4Font.meta).foregroundStyle(V4.t2).lineLimit(1)
-                }
-                HStack(spacing: 8) {
-                    if time.planned > 0 {
-                        Label("\(Cal.dur(time.done)) / \(Cal.dur(time.planned))", systemImage: "clock")
+        let nextStep = store.goalLatestNextStep(goal)
+        let rank = (store.activeGoals.firstIndex { $0.id == goal.id }).map { $0 + 1 }
+        let left = st?.daysLeft(store.now)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Glyph(emoji: goal.emoji, tint: p.tintColor(), size: V4.taskGlyph)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(goal.title).font(V4Font.cardTitle).foregroundStyle(V4.ink).lineLimit(1)
+                    if let st, let i = goal.activeIndex {
+                        HStack(spacing: 6) {
+                            Text("第 \(i + 1) 阶段 · \(st.title)").foregroundStyle(V4.t2).lineLimit(1)
+                            if let txt = st.daysLeftText(store.now) {
+                                Text(txt).foregroundStyle(left.map { $0 <= 7 } == true ? V4.warn : V4.t3)
+                                    .fixedSize()
+                            }
+                        }
+                        .font(V4Font.meta)
+                    } else if goal.status == .paused {
+                        Text("已暂停").font(V4Font.meta).foregroundStyle(V4.t3)
                     }
-                    if let next {
-                        Label("下次 " + store.whenLabel(next), systemImage: "arrow.right.circle")
-                    }
                 }
-                .font(.system(size: 11)).foregroundStyle(V4.t3).labelStyle(.titleAndIcon).lineLimit(1)
+                Spacer(minLength: 8)
+                if target > 0 {
+                    ProgressRing(value: n, total: target, color: p.dotColor())
+                        .accessibilityLabel("本周 \(n) / \(target)")
+                }
             }
-            Spacer(minLength: 8)
-            if target > 0 {
-                ProgressRing(value: n, total: target, color: p.dotColor())
-                    .accessibilityLabel("本周 \(n) / \(target)")
+            if goal.stages.count > 1 {
+                StageTrack(stages: goal.stages, palette: p)
+            }
+            // 下一步：先写下次什么时候做，再写上次记下的下一步
+            if next != nil || nextStep != nil || time.planned > 0 {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let nextStep {
+                        Label(nextStep, systemImage: "arrow.turn.down.right").lineLimit(1)
+                            .foregroundStyle(V4.ink)
+                    }
+                    HStack(spacing: 10) {
+                        if let next { Label("下次 " + store.whenLabel(next), systemImage: "calendar") }
+                        if time.planned > 0 { Label("本周 \(Cal.dur(time.done)) / \(Cal.dur(time.planned))", systemImage: "clock") }
+                    }
+                    .foregroundStyle(V4.t2)
+                }
+                .font(.system(size: 13)).labelStyle(.titleAndIcon)
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 62).v4Card(V4.panelRadius)
+        .padding(.horizontal, 14).padding(.vertical, 14)
+        .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
+        .overlay(alignment: .topTrailing) {
+            if let rank, goal.status == .active, target == 0 {
+                Text("\(rank)").font(.system(size: 11, weight: .semibold)).foregroundStyle(V4.t3).padding(10)
+            }
+        }
+        .v4Card(V4.panelRadius)
     }
 }
 
@@ -104,19 +137,55 @@ struct ProgressRing: View {
     }
 }
 
-/// 分段进度：每一段 = 一个真实阶段
+/// 分段进度：每一段 = 一个真实阶段。传了 selected 就可以点某一段看详情
 struct StageTrack: View {
     var stages: [Stage]
     var palette: Palette
+    var selected: Binding<Int?>? = nil
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(stages) { s in
+            ForEach(Array(stages.enumerated()), id: \.element.id) { i, s in
+                let isSel = selected?.wrappedValue == i
                 Capsule()
                     .fill(s.status == .accepted ? palette.dotColor() : s.status == .active ? palette.blockColor() : V4.soft)
-                    .overlay(s.status == .active ? Capsule().strokeBorder(palette.dotColor(), lineWidth: 1) : nil)
-                    .frame(height: 6)
+                    .overlay(s.status == .active || isSel ? Capsule().strokeBorder(isSel ? V4.ink : palette.dotColor(), lineWidth: isSel ? 1.5 : 1) : nil)
+                    .frame(height: selected == nil ? 6 : (isSel ? 12 : 10))
+                    .frame(maxWidth: .infinity, minHeight: selected == nil ? 6 : 30)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard let selected else { return }
+                        withAnimation(Anim.smooth) { selected.wrappedValue = isSel ? nil : i }
+                    }
+                    .accessibilityElement()
+                    .accessibilityLabel("第 \(i + 1) 阶段 \(s.title)")
+                    .accessibilityAddTraits(selected == nil ? [] : .isButton)
+                    .accessibilityIdentifier("goal.stage.\(i)")
             }
         }
+    }
+}
+
+/// 某个阶段的详情（点进度条展开）
+struct StageInfo: View {
+    var stage: Stage
+    var index: Int
+    var palette: Palette
+    @Environment(AppStore.self) private var store
+    var body: some View {
+        let state: String = stage.status == .accepted ? (stage.acceptedAt.map { "\(Cal.md($0))验收" } ?? "已验收")
+            : stage.status == .active ? "进行中" : "还没开始"
+        VStack(alignment: .leading, spacing: 4) {
+            Text("第 \(index + 1) 阶段 · \(stage.title)").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
+            Text([stage.endLabel ?? "没设结束时间", state].joined(separator: " · ")).font(V4Font.meta).foregroundStyle(V4.t2)
+            if stage.weeklyTarget > 0 {
+                Text("每周：\(stage.weeklyOutcome.isEmpty ? "成果" : stage.weeklyOutcome) · \(stage.weeklyTarget) 次").font(V4Font.meta).foregroundStyle(V4.t2)
+            }
+            if !stage.criteria.isEmpty {
+                Text("验收：\(stage.criteria)").font(V4Font.meta).foregroundStyle(V4.t2).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+        .background(V4.soft.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -128,8 +197,7 @@ struct GoalDetail: View {
     @State private var askAccept = false
     @State private var askDelete = false
     @State private var askComplete = false
-    @State private var showStages = false
-    @State private var showTime = false
+    @State private var pickedStage: Int? = nil
     @State private var showAllRecords = false
 
     var body: some View {
@@ -149,11 +217,30 @@ struct GoalDetail: View {
                             }
                         }
                         if let st = g.activeStage {
-                            // 1 现在在哪一步
+                            // 1 现在在哪一步：阶段、到哪天、还剩几天；点进度条看每个阶段
+                            let ai = g.activeIndex ?? 0
+                            let left = st.daysLeft(store.now)
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("现在在这一步").font(V4Font.cap).foregroundStyle(V4.t2)
+                                Text("现在 · 第 \(ai + 1) / \(g.stages.count) 阶段").font(V4Font.cap).foregroundStyle(V4.t2)
                                 Text(st.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
-                                StageTrack(stages: g.stages, palette: p)
+                                if let end = st.endLabel {
+                                    HStack(spacing: 6) {
+                                        Text(end).foregroundStyle(V4.t2)
+                                        if let txt = st.daysLeftText(store.now) {
+                                            Text("· " + txt).foregroundStyle(left.map { $0 <= 7 } == true ? V4.warn : V4.t2)
+                                        }
+                                    }
+                                    .font(V4Font.meta)
+                                    .accessibilityIdentifier("goal.stageEnd")
+                                }
+                                StageTrack(stages: g.stages, palette: p, selected: $pickedStage)
+                                if let i = pickedStage, g.stages.indices.contains(i) {
+                                    StageInfo(stage: g.stages[i], index: i, palette: p)
+                                        .transition(.opacity.combined(with: .move(edge: .top)))
+                                } else if let nx = g.nextStage {
+                                    Text("下一阶段：\(nx.title)" + (nx.endLabel.map { " · \($0)" } ?? ""))
+                                        .font(V4Font.meta).foregroundStyle(V4.t3).lineLimit(1)
+                                }
                             }
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading).v4Card(16)
 
@@ -253,90 +340,39 @@ struct GoalDetail: View {
                             .accessibilityIdentifier("goal.records")
                         }
 
-                        // 6 全部阶段（默认收起）
-                        VStack(alignment: .leading, spacing: 8) {
-                            Button { withAnimation(Anim.smooth) { showStages.toggle() } } label: {
+                        // 6 每周怎么安排：已有的固定时间 + 安排按钮
+                        if g.status == .active {
+                            let blocks = store.goalBlocks(g.id)
+                            VStack(alignment: .leading, spacing: 6) {
                                 HStack {
-                                    Text("全部阶段 · \(g.stages.count)").font(V4Font.cap).foregroundStyle(V4.t2)
+                                    Text("每周怎么安排").font(V4Font.cap).foregroundStyle(V4.t2)
                                     Spacer()
-                                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold)).foregroundStyle(V4.t2)
-                                        .rotationEffect(.degrees(showStages ? 0 : -90))
+                                    if !blocks.isEmpty {
+                                        Text("每周共 \(Cal.dur(store.weeklyMinutes(g.id)))").font(V4Font.meta).foregroundStyle(V4.t3)
+                                    }
                                 }
-                                .frame(minHeight: V4.touchTarget).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("goal.stages")
-                            Collapsible(open: showStages) {
-                                Group16 {
-                                    ForEach(Array(g.stages.enumerated()), id: \.element.id) { i, s in
-                                        if i > 0 { Divider() }
-                                        let acceptedText: String = s.acceptedAt.map { "\(Cal.md($0))验收" } ?? "已验收"
-                                        let stateText: String = s.status == .accepted ? acceptedText : s.status == .active ? "进行中" : ""
-                                        let stageMeta: String = [s.months, stateText].filter { !$0.isEmpty }.joined(separator: " · ")
+                                ForEach(blocks) { b in
+                                    Button { router.sheet = .block(b) } label: {
                                         HStack(spacing: 10) {
-                                            Image(systemName: s.status == .accepted ? "checkmark.circle.fill" : s.status == .active ? "circle.circle" : "circle")
-                                                .foregroundStyle(s.status == .planned ? V4.t3 : p.dotColor())
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(s.title).font(.system(size: 15)).foregroundStyle(V4.ink)
-                                                if !stageMeta.isEmpty {
-                                                    Text(stageMeta).font(V4Font.meta).foregroundStyle(V4.t2)
-                                                }
-                                            }
-                                            Spacer()
+                                            Circle().fill(p.dotColor()).frame(width: 7, height: 7)
+                                            Text(Cal.daysText(b.days)).foregroundStyle(V4.ink)
+                                            Text("\(Cal.hm(b.start))–\(Cal.hm(b.end))").monospacedDigit().foregroundStyle(V4.t2)
+                                            Spacer(minLength: 0)
+                                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(V4.t3)
                                         }
-                                        .frame(minHeight: 50)
+                                        .font(.system(size: 15)).frame(minHeight: 40).contentShape(Rectangle())
                                     }
-                                    if g.stages.isEmpty { Text("还没有分阶段，点右上角编辑").font(V4Font.meta).foregroundStyle(V4.t2).frame(minHeight: 50) }
+                                    .buttonStyle(.plain)
                                 }
-                            }
-                        }
-
-                        // 每周时间和优先级也收起来，需要时再展开
-                        VStack(alignment: .leading, spacing: 8) {
-                            Button { withAnimation(Anim.smooth) { showTime.toggle() } } label: {
-                                HStack {
-                                    Text("每周时间 · 共 \(Cal.dur(store.weeklyMinutes(g.id)))").font(V4Font.cap).foregroundStyle(V4.t2)
-                                    Spacer()
-                                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold)).foregroundStyle(V4.t2)
-                                        .rotationEffect(.degrees(showTime ? 0 : -90))
+                                if blocks.isEmpty {
+                                    Text("还没排进每周。排好后会自动出现在周视图和今天。").font(V4Font.meta).foregroundStyle(V4.t2)
                                 }
-                                .frame(minHeight: V4.touchTarget).contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("goal.weeklyTime")
-                            Collapsible(open: showTime) {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    MiniWeek(goalID: g.id, palette: p)
-                                    Group16 {
-                                        ForEach(store.goalBlocks(g.id)) { b in
-                                            Button { router.sheet = .block(b) } label: {
-                                                ListRow(title: b.title, subtitle: "\(Cal.daysText(b.days)) \(Cal.hm(b.start))–\(Cal.hm(b.end))")
-                                            }.buttonStyle(.plain)
-                                            Divider()
-                                        }
-                                        Button {
-                                            router.sheet = .block(TemplateBlock(kind: .grow, title: g.title.count > 8 ? String(g.title.prefix(8)) : g.title, emoji: g.emoji,
-                                                                                days: [0, 1, 2, 3, 4], start: 7 * 60, end: 7 * 60 + 30, goalID: g.id))
-                                        } label: {
-                                            HStack { Image(systemName: "plus"); Text("绑定每周时间"); Spacer() }
-                                                .font(.system(size: 15, weight: .medium)).foregroundStyle(V4.brandInk).frame(height: 48)
-                                        }.buttonStyle(.plain)
-                                    }
-                                    if g.status == .active {
-                                        let act = store.activeGoals
-                                        let i = act.firstIndex { $0.id == g.id } ?? 0
-                                        HStack {
-                                            Text("分配时间的优先级：第 \(i + 1) / \(act.count)").font(V4Font.body).foregroundStyle(V4.ink)
-                                            Spacer()
-                                            Button { store.move(g, by: -1); router.say("优先级提前了", store: store) } label: { Image(systemName: "arrow.up").frame(width: 44, height: 44) }
-                                                .disabled(i == 0).accessibilityLabel("提前")
-                                            Button { store.move(g, by: 1); router.say("优先级往后了", store: store) } label: { Image(systemName: "arrow.down").frame(width: 44, height: 44) }
-                                                .disabled(i >= act.count - 1).accessibilityLabel("往后")
-                                        }
-                                        .padding(.horizontal, 14).frame(minHeight: 52).v4Card(16)
-                                    }
+                                PillButton(title: blocks.isEmpty ? "排进每周" : "再排一段", kind: blocks.isEmpty ? .primary : .secondary, symbol: "calendar.badge.plus") {
+                                    router.sheet = .goalSchedule(g.id)
                                 }
+                                .accessibilityIdentifier("goal.schedule")
                             }
+                            .padding(14).frame(maxWidth: .infinity, alignment: .leading).v4Card(16)
                         }
 
                         HStack(spacing: 12) {

@@ -107,7 +107,7 @@ struct GoalHistoryChart: View {
         .chartXAxis {
             AxisMarks { _ in AxisValueLabel().font(.system(size: 10)) }
         }
-        .frame(height: 110)
+        .frame(height: 84)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("近 6 周成果：" + history.map { "\($0.label) \($0.count) 次" }.joined(separator: "，"))
         .accessibilityIdentifier("goal.history")

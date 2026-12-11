@@ -109,16 +109,16 @@ struct ListsView: View {
         let count = tasks(in: .fixed(list), done: false).count
         let icons: [TaskList: String] = [.inbox: "📥", .next: "💼", .automate: "🤖", .waiting: "🙏"]
         return Button { enter(.fixed(list)) } label: {
-            HStack(spacing: 9) {
-                Glyph(emoji: icons[list] ?? "📌", tint: list == .automate ? V4.brandSoft : V4.soft, size: V4.taskGlyph)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title(for: list)).font(.subheadline.weight(.medium)).foregroundStyle(V4.ink)
-                    Text("\(count) 件").font(.caption).foregroundStyle(V4.t2).monospacedDigit()
+            HStack(spacing: 10) {
+                Glyph(emoji: icons[list] ?? "📌", tint: list == .automate ? V4.brandSoft : V4.soft, size: V4.taskGlyph + 4)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title(for: list)).font(.body.weight(.medium)).foregroundStyle(V4.ink)
+                    Text("\(count) 件").font(.footnote).foregroundStyle(V4.t2).monospacedDigit()
                 }
                 Spacer(minLength: 2)
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(V4.t2)
             }
-            .padding(V4.cardInset).frame(maxWidth: .infinity, minHeight: 70, alignment: .leading)
+            .padding(V4.cardInset).frame(maxWidth: .infinity, minHeight: 90, alignment: .leading)
             .v4Card(16).contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())

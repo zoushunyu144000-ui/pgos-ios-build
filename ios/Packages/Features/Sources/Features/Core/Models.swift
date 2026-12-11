@@ -77,6 +77,42 @@ struct Goal: Codable, Sendable, Identifiable, Hashable {
     var practiceRules: [String] = []
 
     var activeStage: Stage? { stages.first { $0.status == .active } }
+    var activeIndex: Int? { stages.firstIndex { $0.status == .active } }
+    /// 当前阶段之后的下一个阶段
+    var nextStage: Stage? {
+        guard let i = activeIndex, stages.indices.contains(i + 1) else { return nil }
+        return stages[i + 1]
+    }
+}
+
+extension Stage {
+    /// 「到 1 月底」「到 1月15日」；没设日期就用旧的「月份」文字
+    var endLabel: String? {
+        if let d = endDate {
+            return endByMonth == true ? "到 \(Cal.month(d)) 月底" : "到 \(Cal.md(d))"
+        }
+        return months.isEmpty ? nil : months
+    }
+
+    /// 还剩几天（含今天）；没设日期为 nil，过期为负数
+    func daysLeft(_ now: Date) -> Int? {
+        guard let d = endDate else { return nil }
+        return Cal.cal.dateComponents([.day], from: Cal.cal.startOfDay(for: now), to: Cal.cal.startOfDay(for: d)).day
+    }
+
+    func daysLeftText(_ now: Date) -> String? {
+        guard let n = daysLeft(now) else { return nil }
+        if n < 0 { return "已过 \(-n) 天" }
+        if n == 0 { return "今天到期" }
+        return "还剩 \(n) 天"
+    }
+
+    /// 某个月的最后一天
+    static func monthEnd(year: Int, month: Int) -> Date {
+        let first = Cal.cal.date(from: DateComponents(year: year, month: month, day: 1)) ?? Date()
+        let next = Cal.cal.date(byAdding: .month, value: 1, to: first) ?? first
+        return Cal.add(next, days: -1)
+    }
 }
 
 enum TaskList: String, Codable, Sendable, CaseIterable {

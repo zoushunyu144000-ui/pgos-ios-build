@@ -83,6 +83,7 @@ enum SheetRoute: Identifiable, Hashable {
     case quickAdd(QuickSlot)
     case goal(UUID)
     case editGoal(Goal)
+    case goalSchedule(UUID)
     case paused, areas
     case finish(Occ)
 
@@ -103,6 +104,7 @@ enum SheetRoute: Identifiable, Hashable {
         case .quickAdd(let s): "quick" + s.day + "#\(s.start)"
         case .goal(let g): "goal" + g.uuidString
         case .editGoal(let g): "editGoal" + g.id.uuidString
+        case .goalSchedule(let g): "goalSchedule" + g.uuidString
         case .paused: "paused"
         case .areas: "areas"
         case .finish(let o): "finish" + o.id
@@ -140,6 +142,7 @@ public struct AppRootView: View {
         case "template": r.sheet = .template
         case "day": r.sheet = .day(Cal.key(st.now))
         case "goal": if let g = st.activeGoals.first { r.sheet = .goal(g.id) }
+        case "goalSchedule": if let g = st.activeGoals.first { r.sheet = .goalSchedule(g.id) }
         case "quick":
             if sample, let sampleOccurrence = st.day(st.now).items.first(where: { $0.kind == .task }) {
                 r.sheet = .occ(sampleOccurrence)
@@ -297,6 +300,7 @@ struct SheetHost: View {
         case .quickAdd(let s): QuickAddSheet(slot: s)
         case .goal(let id): GoalDetail(goalID: id)
         case .editGoal(let g): GoalEditor(goal: g)
+        case .goalSchedule(let id): GoalScheduleSheet(goalID: id)
         case .paused: PausedGoalsSheet()
         case .areas: AreasSheet()
         case .finish(let o): FinishSheet(occ: o)

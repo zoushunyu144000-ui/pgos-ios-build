@@ -504,42 +504,42 @@ struct AIAssistView: View {
 
     // MARK: 解析 AI 回答的小工具
 
-    private static func length(_ t: TaskItem) -> Int {
+    static func length(_ t: TaskItem) -> Int {
         if let s = t.start, let e = t.end, e > s { return e - s }
         return max(5, t.estimate ?? 30)
     }
 
-    private static func number(_ v: Any?) -> Int? {
+    static func number(_ v: Any?) -> Int? {
         if let n = v as? Int { return n }
         if let d = v as? Double { return Int(d) }
         if let s = v as? String { return Int(s.filter(\.isNumber)) }
         return nil
     }
 
-    private static func clampMinutes(_ v: Any?, fallback: Int, max hi: Int) -> Int {
+    static func clampMinutes(_ v: Any?, fallback: Int, max hi: Int) -> Int {
         let n = number(v) ?? fallback
         return min(hi, max(5, (n + 4) / 5 * 5))
     }
 
-    private static func day(_ v: Any?) -> String? {
+    static func day(_ v: Any?) -> String? {
         guard let s = v as? String, s.count == 10, Cal.key(Cal.date(s)) == s else { return nil }
         return s
     }
 
-    private static func minute(_ v: Any?) -> Int? {
+    static func minute(_ v: Any?) -> Int? {
         guard let s = v as? String else { return nil }
         let p = s.split(separator: ":").compactMap { Int($0) }
         guard p.count == 2, (0..<24).contains(p[0]), (0..<60).contains(p[1]) else { return nil }
         return p[0] * 60 + p[1]
     }
 
-    private static func indices(_ v: Any?, count: Int) -> [Int] {
+    static func indices(_ v: Any?, count: Int) -> [Int] {
         let raw = (v as? [Any]) ?? []
         var seen = Set<Int>()
         return raw.compactMap { number($0) }.filter { $0 >= 0 && $0 < count && seen.insert($0).inserted }
     }
 
-    private static func overlaps(_ s: (day: String, start: Int, end: Int), _ taken: [(day: String, start: Int, end: Int)]) -> Bool {
+    static func overlaps(_ s: (day: String, start: Int, end: Int), _ taken: [(day: String, start: Int, end: Int)]) -> Bool {
         taken.contains { $0.day == s.day && $0.start < s.end && s.start < $0.end }
     }
 }

@@ -241,6 +241,18 @@ struct ReviewView: View {
             }
             .chartYAxis(.hidden)
             .frame(height: 120)
+            // 心情：每天打过卡的那张脸，和上面的柱子对齐
+            let moods = days.map { store.mood(Cal.key($0)) }
+            if moods.contains(where: { $0 != nil }) {
+                HStack(spacing: 0) {
+                    ForEach(Array(moods.enumerated()), id: \.offset) { _, m in
+                        Text(m?.face ?? "·").font(.system(size: m == nil ? 13 : 17))
+                            .foregroundStyle(V4.t3)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .accessibilityIdentifier("review.moods")
+            }
             HStack(spacing: 12) {
                 ForEach(Feeling.all) { f in
                     HStack(spacing: 4) {

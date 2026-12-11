@@ -386,7 +386,7 @@ struct GoalEditor: View {
                                 TextField("阶段名称", text: $s.title).font(.system(size: 16, weight: .semibold))
                                 Text(s.status == .accepted ? "已验收" : s.status == .active ? "进行中" : "未开始").font(V4Font.meta).foregroundStyle(V4.t2)
                             }
-                            TextField("时间（例：12 月）", text: $s.months).font(V4Font.meta)
+                            StageEndField(stage: $s)
                             TextField("每周要做出的成果（例：录 5 段练习）", text: $s.weeklyOutcome).font(V4Font.meta)
                             Stepper("每周 \(s.weeklyTarget) 次", value: $s.weeklyTarget, in: 0...21).font(V4Font.meta)
                             TextField("验收标准（达到了才算这个阶段完成）", text: $s.criteria, axis: .vertical).font(V4Font.meta)
@@ -448,5 +448,64 @@ struct DirectionEditor: View {
             }
         }
         .onAppear { d = store.data.direction; if d.text.isEmpty { d.year = Cal.year(store.now) + 1 } }
+    }
+}
+
+
+/// 阶段大概到哪天结束：默认按月选（到几月底），需要时打开「精确到某天」
+struct StageEndField: View {
+    @Binding var stage: Stage
+    @Environment(AppStore.self) private var store
+
+    private var monthChoices: [(Int, Int)] {
+        let now = store.now
+        return (0..<18).map { i in
+            let d = Cal.cal.date(byAdding: .month, value: i, to: now) ?? now
+            return (Cal.year(d), Cal.month(d))
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("结束").font(V4Font.meta).foregroundStyle(V4.t2)
+                Spacer()
+                if stage.endByMonth == false, stage.endDate != nil {
+                    DatePicker("", selection: Binding(get: { stage.endDate ?? store.now }, set: { stage.endDate = $0 }),
+                               displayedComponents: .date)
+                        .labelsHidden()
+                } else {
+                    Menu {
+                        ForEach(monthChoices, id: \.1) { y, m in
+                            Button(y == Cal.year(store.now) ? "\(m) 月底" : "\(y) 年 \(m) 月底") {
+                                stage.endDate = Stage.monthEnd(year: y, month: m)
+                                stage.endByMonth = true
+                            }
+                        }
+                        Divider()
+                        Button("精确到某天") {
+                            stage.endDate = stage.endDate ?? Stage.monthEnd(year: Cal.year(store.now), month: Cal.month(store.now))
+                            stage.endByMonth = false
+                        }
+                        if stage.endDate != nil {
+                            Button("不设时间", role: .destructive) { stage.endDate = nil; stage.endByMonth = nil }
+                        }
+                    } label: {
+                        Text(stage.endDate == nil ? (stage.months.isEmpty ? "选到几月底" : stage.months + " · 选日期") : (stage.endLabel ?? ""))
+                            .font(.system(size: 14, weight: .medium)).foregroundStyle(V4.brandInk)
+                            .padding(.horizontal, 10).frame(height: 30)
+                            .background(V4.brandSoft, in: Capsule())
+                    }
+                    .accessibilityIdentifier("stage.end")
+                }
+            }
+            if stage.endByMonth == false, stage.endDate != nil {
+                Button("改回按月选") {
+                    if let d = stage.endDate { stage.endDate = Stage.monthEnd(year: Cal.year(d), month: Cal.month(d)) }
+                    stage.endByMonth = true
+                }
+                .font(.system(size: 12.5)).foregroundStyle(V4.brandInk)
+            }
+        }
     }
 }
