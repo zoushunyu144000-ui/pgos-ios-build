@@ -117,6 +117,12 @@ public struct AppRootView: View {
     @State private var store: AppStore
     @State private var router: Router
     private let tour = ProcessInfo.processInfo.arguments.contains("-pg.tour")
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var syncNonce = 0
+
+    private var outsideSyncKey: String {
+        "\(store.data.changes.first?.id.uuidString ?? "")|\(store.data.completions.count)|\(Cal.key(store.now))|\(syncNonce)"
+    }
 
     public init() {
         let args = ProcessInfo.processInfo.arguments
@@ -249,6 +255,14 @@ public struct AppRootView: View {
             FocusView().modifier(TourCaption()).environment(store).environment(router).tint(V4.brand)
         }
         .task { if tour { await Tour.run(store, router) } }
+        // 日程有改动、换了一天、回到 App 时：重排提醒和闹钟，更新「精进」日历（等 1.5 秒再做，连续改动只做一次）
+        .task(id: outsideSyncKey) {
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            await Reminders.shared.refreshPermissions()
+            await Reminders.shared.sync(store)
+            CalendarSync.shared.sync(store)
+        }
+        .onChange(of: scenePhase) { _, p in if p == .active { syncNonce += 1 } }
         .alert("出错了", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
             Button("知道了", role: .cancel) {}
         } message: { Text(store.lastError ?? "") }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>你标了「闹钟」的事，到点会像闹钟一样响，App 关着也会响。</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>把日程写进「精进」日历，并把其他日历里的安排当作忙碌时间，排时间时避开。</string>
+</dict>
+</plist>
