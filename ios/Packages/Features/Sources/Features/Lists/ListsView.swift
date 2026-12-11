@@ -86,6 +86,8 @@ struct ListsView: View {
         }
         .accessibilityIdentifier("lists.fixedGrid")
 
+        weeklyCard
+
         HStack {
             CapTitle(text: "我的清单")
             Spacer()
@@ -103,6 +105,28 @@ struct ListsView: View {
             CapTitle(text: "有截止的")
             ForEach(store.deadlineTasks) { task in taskRow(task) }
         }
+    }
+
+    /// v6：每周固定行程（上课、上班、礼拜），点进去加、改、删
+    private var weeklyCard: some View {
+        let fixed = store.data.blocks.filter { $0.kind == .fixed }
+            .sorted { ($0.days.min() ?? 0, $0.start) < ($1.days.min() ?? 0, $1.start) }
+        return Button { router.sheet = .template } label: {
+            HStack(spacing: 10) {
+                Glyph(emoji: "🔁", tint: V4.soft, size: V4.taskGlyph + 4)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("每周固定").font(.body.weight(.medium)).foregroundStyle(V4.ink)
+                    Text(fixed.isEmpty ? "上课、上班这类每周都有的" : fixed.prefix(3).map(\.title).joined(separator: "、") + (fixed.count > 3 ? " 等 \(fixed.count) 个" : ""))
+                        .font(.footnote).foregroundStyle(V4.t2).lineLimit(1)
+                }
+                Spacer(minLength: 2)
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(V4.t2)
+            }
+            .padding(V4.cardInset).frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+            .v4Card(16).contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityIdentifier("lists.weekly")
     }
 
     private func fixedCard(_ list: TaskList) -> some View {

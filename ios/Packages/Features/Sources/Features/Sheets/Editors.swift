@@ -64,6 +64,9 @@ struct TaskEditor: View {
     @State private var start: Int
     @State private var end: Int
     @State private var suggestion: (day: String, start: Int, end: Int)?
+    /// v6：每周重复 = 存成每周固定行程（上课、上班这类），不再是一件单次的事
+    @State private var weekly = false
+    @State private var weekDays: [Int]
     private let isNew: Bool
 
     init(task: TaskItem) {
@@ -76,10 +79,17 @@ struct TaskEditor: View {
         _day = State(initialValue: task.day.map(Cal.date) ?? Date())
         _start = State(initialValue: task.start ?? 20 * 60)
         _end = State(initialValue: task.end ?? 20 * 60 + 30)
+        _weekDays = State(initialValue: [Cal.weekday(task.day.map(Cal.date) ?? Date())])
+    }
+
+    private var canSave: Bool {
+        guard !t.title.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        if weekly { return end > start && !weekDays.isEmpty }
+        return !scheduled || end > start
     }
 
     var body: some View {
-        SheetFrame(title: isNew ? "新事项" : "事项", trailing: ("保存", save, !t.title.trimmingCharacters(in: .whitespaces).isEmpty && (!scheduled || end > start))) {
+        SheetFrame(title: isNew ? "新事项" : "事项", trailing: ("保存", save, canSave)) {
             Form {
                 Section {
                     HStack(spacing: 10) {
@@ -88,6 +98,27 @@ struct TaskEditor: View {
                     }
                     TextField("为什么做（可不填）", text: $t.why)
                 }.v4Row()
+                Section {
+                    Toggle("每周重复", isOn: $weekly.animation(Anim.smooth))
+                        .accessibilityIdentifier("task.weekly")
+                    if weekly {
+                        DayPicker(days: $weekDays)
+                        HStack {
+                            Button("工作日") { weekDays = [0, 1, 2, 3, 4] }
+                            Spacer()
+                            Button("周末") { weekDays = [5, 6] }
+                            Spacer()
+                            Button("每天") { weekDays = Array(0...6) }
+                        }
+                        .buttonStyle(.borderless).font(.system(size: 14))
+                        DatePicker("开始", selection: minuteBinding($start), displayedComponents: .hourAndMinute)
+                        DatePicker("结束", selection: minuteBinding($end), displayedComponents: .hourAndMinute)
+                        if end <= start { Text("结束要晚于开始").font(V4Font.meta).foregroundStyle(V4.warn) }
+                    }
+                } footer: {
+                    Text(weekly ? "会变成每周固定行程，每\(AIChatView.weeklyText(weekDays).dropFirst()) \(Cal.hm(start)) 都在日程里，不会被自动挪走。" : "上课、上班、礼拜这类每周都有的，打开这个。")
+                }.v4Row()
+                if !weekly {
                 Section {
                     Toggle("有截止日期", isOn: $hasDeadline.animation(Anim.smooth))
                     if hasDeadline { DatePicker("截止", selection: $deadline) }
@@ -166,11 +197,11 @@ struct TaskEditor: View {
                     } else {
                         LabeledContent("提醒", value: "排进日程后可设")
                     }
-                    LabeledContent("重复", value: "固定重复请用正常周")
                     if let completion = store.completion("t:" + t.id.uuidString) {
                         LabeledContent("完成信息", value: completion.minutes.map { "实际 " + Cal.dur($0) } ?? "实际未记录")
                     }
                 }.v4Row()
+                }
                 if !isNew {
                     Section {
                         if t.doneAt != nil {
@@ -204,6 +235,16 @@ struct TaskEditor: View {
     private func save() {
         var x = t
         x.title = x.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if weekly {
+            var b = TemplateBlock(kind: .fixed, title: x.title, days: weekDays.sorted(), start: start, end: end)
+            if !x.emoji.isEmpty && x.emoji != "📝" { b.emoji = x.emoji }
+            // 已有的事改成每周固定：换掉原来那件，不留两条
+            let old = store.data.tasks.first { $0.id == x.id }
+            store.commit("每周固定：" + b.title, upserts: [.block(b)], deletes: old.map { [.task($0)] } ?? [])
+            router.say("已设为每周固定：\(AIChatView.weeklyText(b.days)) \(Cal.hm(start))", store: store)
+            dismiss()
+            return
+        }
         if x.emoji.isEmpty { x.emoji = "📝" }
         x.deadline = hasDeadline ? deadline : nil
         if scheduled {

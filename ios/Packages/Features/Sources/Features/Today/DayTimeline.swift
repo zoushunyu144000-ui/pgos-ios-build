@@ -19,7 +19,7 @@ struct DayTimeline: View {
 
     /// 快到截止、还没定哪天做的事（3 天内或已过期）：今天页提醒一下，点一下放到今天
     private var dueSoon: [TaskItem] {
-        let limit = Cal.key(Cal.add(store.now, days: 3))
+        let limit = Cal.key(Cal.add(store.now, days: 7))
         return store.data.tasks.filter { t in
             t.doneAt == nil && t.day == nil && t.personalListID == nil && (t.deadline.map { Cal.key($0) <= limit } ?? false)
         }

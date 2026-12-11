@@ -108,7 +108,8 @@ struct QuickAddSheet: View {
     }
     private var hasPickable: Bool { !store.data.tasks.filter { $0.doneAt == nil && $0.day == nil }.isEmpty }
     private var canSave: Bool {
-        !title.trimmingCharacters(in: .whitespaces).isEmpty
+        if writing && weekly && goalPick == nil { return !title.trimmingCharacters(in: .whitespaces).isEmpty && end > start }
+        return !title.trimmingCharacters(in: .whitespaces).isEmpty
             && end > start
             && minutes <= freeMinutes
             && clashes.filter { $0.sourceID != picked?.id }.isEmpty
@@ -178,6 +179,8 @@ struct QuickAddSheet: View {
                             Text("事项").tag(true)
                         }
                         .pickerStyle(.segmented)
+                        Toggle("每周这个时候都有", isOn: $weekly.animation(Anim.smooth))
+                            .accessibilityIdentifier("quickadd.writeWeekly")
                     } else {
                         Button {
                             picked = nil
@@ -201,7 +204,10 @@ struct QuickAddSheet: View {
                         .accessibilityIdentifier("quickadd.write")
                     }
                 } footer: {
-                    if writing { Text(asTask ? "事项会排进这一天这个时段，也出现在清单里。" : "约定只放在这一天，不改正常周。") }
+                    if writing {
+                        Text(weekly ? "会变成每周固定行程：每周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.hm(start)) 都有。要改哪几天，之后在清单页的「每周固定」里改。"
+                             : asTask ? "事项会排进这一天这个时段，也出现在清单里。" : "约定只放在这一天。")
+                    }
                 }.v4Row()
                 Section {
                     Stepper(value: $start, in: 0...(23 * 60 + 45), step: SlotMath.snap) {
@@ -371,6 +377,12 @@ struct QuickAddSheet: View {
             t.goalID = g.id
             t.estimate = end - start
             guard store.scheduleTask(t, day: slot.day, start: start, minutes: end - start) else { return }
+        } else if writing && weekly {
+            let b = TemplateBlock(kind: .fixed, title: name, days: [Cal.weekday(date)], start: start, end: end)
+            store.saveBlock(b)
+            router.say("已设为每周固定：每周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.hm(start))，可撤销", store: store)
+            dismiss()
+            return
         } else if let p = picked, p.title == name {
             // 把清单里原来的条目排进来，不新建一条
             guard store.scheduleTask(p, day: slot.day, start: start, minutes: end - start) else { return }
