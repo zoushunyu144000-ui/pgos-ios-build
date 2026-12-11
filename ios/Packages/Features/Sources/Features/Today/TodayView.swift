@@ -13,9 +13,11 @@ struct TodayView: View {
     var body: some View {
         TimelineView(.everyMinute) { _ in
             ScrollView {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 14) {
                     topBar
                     weekStrip
+                        .padding(.vertical, 4)
+                        .background(V4.card.opacity(0.6), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     if store.data.isEmpty {
                         EmptyStart()
                     } else {
@@ -25,7 +27,7 @@ struct TodayView: View {
                     }
                 }
                 .padding(.horizontal, V4.pad)
-                .padding(.top, -2)
+                .padding(.top, 6)
                 .padding(.bottom, V4.navigationClearance)
             }
             .scrollIndicators(.hidden)
@@ -49,27 +51,36 @@ struct TodayView: View {
     // MARK: 顶部
 
 
+    /// 第一行：大号「周五」+ 日期 + 心情，右边是按钮；第二行：现在几点、还空多少。两行分开，不挤。
     private var topBar: some View {
-        HStack(spacing: 8) {
-            titleRow
-            Spacer(minLength: 0)
-            RoundButton(symbol: "plus", label: "快速收集") {
-                router.sheet = .task(TaskItem(title: "", list: .inbox))
-            }
-            if !isToday {
-                RoundButton(symbol: "arrow.uturn.backward", label: "回到今天") {
-                    withAnimation(Anim.smooth) { dayOffset = 0 }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    weekday
+                    Text(Cal.md(date)).font(.title3).foregroundStyle(V4.t2).lineLimit(1)
                 }
+                MoodButton(day: Cal.key(date))
+                Spacer(minLength: 0)
+                if !isToday {
+                    RoundButton(symbol: "arrow.uturn.backward", label: "回到今天") {
+                        withAnimation(Anim.smooth) { dayOffset = 0 }
+                    }
+                }
+                RoundButton(symbol: "plus", label: "快速收集") {
+                    router.sheet = .task(TaskItem(title: "", list: .inbox))
+                }
+                RoundButton(symbol: "gearshape", label: "设置") { router.sheet = .settings }
+                    .accessibilityIdentifier("today.settings")
             }
-            RoundButton(symbol: "gearshape", label: "设置") { router.sheet = .settings }
-                .accessibilityIdentifier("today.settings")
-        }
-    }
-
-    private var titleRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { weekday; dateAndClock }
-            VStack(alignment: .leading, spacing: 3) { weekday; dateAndClock }
+            HStack(spacing: 6) {
+                if isToday {
+                    Circle().fill(V4.brand).frame(width: 6, height: 6)
+                    Text("现在 " + Cal.hm(Cal.minute(store.now))).foregroundStyle(V4.brandInk)
+                    Text("·").foregroundStyle(V4.t3)
+                }
+                Text(freeText).foregroundStyle(V4.t2)
+            }
+            .font(.subheadline).monospacedDigit().lineLimit(1)
         }
     }
 
@@ -77,18 +88,6 @@ struct TodayView: View {
         Text("周" + Cal.dayNames[Cal.weekday(date)])
             .font(.system(size: titleSize, weight: .medium, design: .serif)).foregroundStyle(V4.ink)
             .accessibilityAddTraits(.isHeader)
-    }
-
-    private var dateAndClock: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Text(Cal.md(date)).font(.subheadline).foregroundStyle(V4.ink)
-                MoodButton(day: Cal.key(date))
-            }
-            Text((isToday ? "现在 " + Cal.hm(Cal.minute(store.now)) + " · " : "") + freeText)
-                .font(.caption).monospacedDigit().foregroundStyle(isToday ? V4.brandInk : V4.t2)
-                .lineLimit(1)
-        }
     }
 
     /// 这一天还剩多少空闲（今天从现在算起）

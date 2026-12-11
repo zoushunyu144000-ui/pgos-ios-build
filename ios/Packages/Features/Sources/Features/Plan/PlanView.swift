@@ -34,7 +34,7 @@ struct PlanView: View {
             .padding(.horizontal, V4.pad).padding(.top, 8).padding(.bottom, V4.navigationClearance)
         }
         .scrollIndicators(.hidden)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height - $0.safeAreaInsets.top - $0.safeAreaInsets.bottom } action: { viewHeight = $0 }
     }
 
     private func openDay(_ d: Date) { router.sheet = .day(Cal.key(d)) }
@@ -54,8 +54,8 @@ struct PlanView: View {
                 RoundButton(symbol: "chevron.right", label: "下一周") { withAnimation(Anim.smooth) { weekOffset += 1 } }
             }
 
-            // 时间格子按屏幕撑开：标题、日期行、底部导航大约占 310pt，其余都给格子
-            WeekBoard(week: week.map { ($0.date, $0.items) }, gridHeight: max(0, viewHeight - 310), onDay: openDay,
+            // 时间格子按屏幕撑开：上面的标题和日期行约 188pt，下面的提示和留白约 66pt，其余都给格子
+            WeekBoard(week: week.map { ($0.date, $0.items) }, gridHeight: max(0, viewHeight - 254), onDay: openDay,
                           onOcc: { router.sheet = .occ($0) },
                           onSlot: { router.sheet = .quickAdd($0) },
                           onMove: { occurrence, day, start, end in
@@ -208,8 +208,8 @@ struct WeekBoard: View {
         let last = min(24 * 60, ((max(aw.1, items.map(\.end).max() ?? aw.1) + 59) / 60) * 60)
         let band = WeekAxis.commonBand(week.map { $0.1 })
         let base = WeekAxis(first: first, last: last, band: band, hourH: baseHourH, bandH: baseBandH)
-        // 屏幕还有空就按比例放大（最多 1.6 倍），下面不再空一大块
-        let scale = gridHeight > base.height ? min(1.6, gridHeight / max(1, base.height)) : 1
+        // 屏幕还有空就按比例放大（最多 2.5 倍），格子撑到底部导航上面
+        let scale = gridHeight > base.height ? min(2.5, gridHeight / max(1, base.height)) : 1
         return WeekAxis(first: first, last: last, band: band, hourH: baseHourH * scale, bandH: baseBandH * scale)
     }
 
@@ -370,33 +370,43 @@ struct WeekBoard: View {
     @ViewBuilder private func block(_ o: Occ, col: Int, colW: CGFloat, stride: CGFloat, axis ax: WeekAxis, shown: (Int, Int)) -> some View {
         let p = store.palette(for: o)
         let w = o.half ? colW / 2 : colW
-        // 太短的块（比如压缩的上班时间里 20 分钟的事）至少 12pt 高，才放得下字
-        let h = max(o.kind == .life ? 4 : 12, ax.y(shown.1) - ax.y(shown.0) - 2)
-        let soft = o.kind == .life || o.kind == .fixed
+        let life = o.kind == .life
+        // 生活块很淡、不加框；其他块至少 18pt 高，保证放得下一行字（上班时间里插进去的约定也看得到名字）
+        let h = max(life ? 4 : 18, ax.y(shown.1) - ax.y(shown.0) - 2)
+        let soft = life || o.kind == .fixed
         let movable = o.kind == .appt || o.kind == .task
+        // 生活块的名字只在第一天写一次，后面几天同样的就不写，画面干净
+        let sameAsYesterday = life && col > 0 && week[col - 1].1.contains { $0.kind == .life && $0.title == o.title && $0.start == o.start }
+        let fontSize: CGFloat = life ? 10.5 : (h >= 30 ? 12 : 11)
+        let lineH = fontSize * 1.25
+        let lines = max(1, min(3, Int((h - 4) / lineH)))
+        let perLine = max(1, Int((w - 5) / fontSize))
         let label = ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
-                .fill(o.kind == .fixed ? Palette.fixed.blockColor() : o.kind == .life ? V4.lifeFill.opacity(0.7) : p.blockColor())
-            // 每块都写字：放不下就只写前两个字，再短就用小一号的字
-            if w >= 16 && h >= 9 {
+                .fill(o.kind == .fixed ? Palette.fixed.blockColor() : life ? V4.lifeFill.opacity(0.45) : p.blockColor())
+            if w >= 16 && h >= 9 && !sameAsYesterday {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(shortName(o.title, h: h, w: w))
-                        .font(.system(size: h >= 15 ? (o.kind == .life ? 10.5 : 11.5) : 9.5, weight: soft ? .regular : .medium))
-                        .lineLimit(h >= 32 ? 2 : 1)
-                    if drag?.id == o.id && h >= 32 {
+                    // 放不下就换行，最多三行；按格子宽度截字，不出现省略号
+                    Text(fullName(o.title, max: perLine * lines))
+                        .font(.system(size: fontSize, weight: soft ? .regular : .medium))
+                        .lineLimit(lines)
+                        .lineSpacing(0)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if drag?.id == o.id && h >= 40 {
                         Text("\(Cal.hm(shown.0))–\(Cal.hm(shown.1))").font(.system(size: 10.5))
                     }
                 }
-                .foregroundStyle(o.kind == .life ? V4.t3 : soft ? V4.t2 : p.inkColor()).minimumScaleFactor(0.75)
-                .padding(.horizontal, 3).padding(.top, h >= 22 ? 3 : 0)
-                .frame(maxWidth: .infinity, maxHeight: o.kind == .fixed || h < 22 ? .infinity : nil,
-                       alignment: o.kind == .fixed ? .center : h < 22 ? .leading : .topLeading)
+                .foregroundStyle(life ? V4.t3 : soft ? V4.t2 : p.inkColor())
+                .padding(.horizontal, 2.5).padding(.top, h >= 24 ? 3 : 0)
+                .frame(maxWidth: .infinity, maxHeight: o.kind == .fixed || h < 24 ? .infinity : nil,
+                       alignment: o.kind == .fixed ? .center : h < 24 ? .leading : .topLeading)
             }
             if o.conflictWith != nil || o.trimmedBy != nil {
-                Circle().fill(V4.warnDot).frame(width: 6, height: 6).offset(x: w - 3, y: -3)
+                Circle().fill(V4.warnDot).frame(width: 5, height: 5).offset(x: w - 7, y: 2)
             }
         }
         .frame(width: w, height: h)
+        .clipped()
         .opacity(store.isDone(o.key) ? 0.45 : 1)
         .contentShape(Rectangle())
         .shadow(color: .black.opacity(drag?.id == o.id ? 0.16 : 0), radius: 7, y: 3)
@@ -447,10 +457,10 @@ struct WeekBoard: View {
         .accessibilityLabel("\(o.title) \(Cal.hm(shown.0)) 到 \(Cal.hm(shown.1))")
     }
 
-    private func shortName(_ s: String, h: CGFloat, w: CGFloat) -> String {
-        let t = s.split(separator: " ").first.map(String.init) ?? s
-        if h >= 32 { return String(t.prefix(w >= 40 ? 6 : 4)) }
-        return String(t.prefix(w >= 40 ? 3 : 2))
+    /// 去掉空格和「·」，按能放下的字数截断（不加省略号）
+    private func fullName(_ s: String, max n: Int) -> String {
+        let t = s.replacingOccurrences(of: " · ", with: "·").replacingOccurrences(of: " ", with: "")
+        return String(t.prefix(n))
     }
 
     private func recordProbe(kind: String, x: CGFloat?, y: CGFloat?, column: Int?, minute: Int?, called: Bool, reason: String? = nil) {

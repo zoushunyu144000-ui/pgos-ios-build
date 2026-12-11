@@ -50,7 +50,7 @@ final class TakeoverFlows: XCTestCase {
         tabs[3].tap()
         let total = app.descendants(matching: .any).matching(identifier: "review.completed").firstMatch
         XCTAssertTrue(total.waitForExistence(timeout: 4))
-        XCTAssertEqual(total.label, "完成事项 0，有效成果 0")
+        XCTAssertTrue(total.label.hasPrefix("完成 0 件"), total.label)
         attach(app, "精进 · 撤销后的回顾")
     }
 

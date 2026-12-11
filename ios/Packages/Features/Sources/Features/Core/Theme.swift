@@ -60,7 +60,7 @@ enum V4 {
     static let taskGlyph: CGFloat = 28
     static let glyph: CGFloat = 38
     static let touchTarget: CGFloat = 44
-    static let dayCellHeight: CGFloat = 42
+    static let dayCellHeight: CGFloat = 54
     static let periodHeight: CGFloat = 27
     static let navigationHeight: CGFloat = 52
     static let navigationItemWidth: CGFloat = 56
