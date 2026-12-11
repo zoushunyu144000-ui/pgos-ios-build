@@ -345,12 +345,12 @@ struct RailRow<Content: View>: View {
                 .monospacedDigit()
                 .foregroundStyle(highlight ? V4.brandInk : isBig ? V4.meta2 : V4.t3)
                 .frame(width: timeW, alignment: .trailing)
-                .padding(.top, isBig ? 17 : 8)
+                .padding(.top, isBig ? 17 : 11)
             ZStack(alignment: .top) {
                 Color.clear
                 switch dot {
                 case .small:
-                    Circle().fill(V4.dash).frame(width: 6, height: 6).padding(.top, 13)
+                    Circle().fill(V4.dash).frame(width: 6, height: 6).padding(.top, 16)
                 case .big(let c):
                     Circle().fill(c).frame(width: 11, height: 11)
                         .overlay(Circle().strokeBorder(highlight ? V4.brand : V4.bg, lineWidth: 2))
@@ -360,6 +360,7 @@ struct RailRow<Content: View>: View {
             .frame(width: railW)
             .background(alignment: .center) { Rectangle().fill(V4.line).frame(width: 2) }
             content.frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, isBig ? 0 : 3)
         }
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
@@ -390,13 +391,16 @@ struct DayStrip: View {
 
     var body: some View {
         let r = range
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title).foregroundStyle(V4.t2)
-                Spacer()
-                Text(trailing).foregroundStyle(V4.t2).monospacedDigit()
+        VStack(alignment: .leading, spacing: 4) {
+            // 标题为空 = 紧凑模式：不单独占一行（今天页把空闲时长写在日期下面）
+            if !title.isEmpty {
+                HStack {
+                    Text(title).foregroundStyle(V4.t2)
+                    Spacer()
+                    Text(trailing).foregroundStyle(V4.t2).monospacedDigit()
+                }
+                .font(.caption)
             }
-            .font(.caption)
             GeometryReader { g in
                 let w = g.size.width
                 let span = CGFloat(max(1, r.1 - r.0))
@@ -431,7 +435,7 @@ struct DayStrip: View {
             .frame(height: 12)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title + "，" + trailing)
+        .accessibilityLabel((title.isEmpty ? "这一天" : title) + "，" + trailing)
         .accessibilityIdentifier("today.dayStrip")
     }
 }
@@ -572,33 +576,63 @@ enum AppTab: String, CaseIterable, Hashable, Sendable {
     }
 }
 
-/// 提示条（可撤销）
+/// 提示条（可撤销）。白底卡片、深色字；跳过/延期时上面多一排「原因」小按钮，可不点。
 struct ToastView: View {
     var text: String
     var undo: (() -> Void)?
     var dismiss: () -> Void
+    var reasons: ((SkipReason?) -> Void)? = nil
+    var picked: SkipReason? = nil
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(text).font(.system(size: 13.5, weight: .medium))
-            if let undo {
-                Button(action: undo) {
-                    Text("撤销")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Color(uiColor: UIColor(v4: 0xB9AAFF)))
-                        .frame(minWidth: V4.touchTarget, minHeight: V4.touchTarget)
-                        .contentShape(Rectangle())
+        VStack(alignment: .leading, spacing: 4) {
+            if let reasons {
+                HStack(spacing: 6) {
+                    Text("为什么？").font(.system(size: 12.5)).foregroundStyle(V4.t2)
+                    ForEach(SkipReason.allCases, id: \.self) { r in
+                        let on = picked == r
+                        Button { reasons(on ? nil : r) } label: {
+                            Text(r.title).font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(on ? Color.white : V4.ink)
+                                .padding(.horizontal, 9).frame(height: 28)
+                                .background(on ? V4.brand : V4.soft, in: Capsule())
+                                .frame(minHeight: 36).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("toast.reason.\(r.rawValue)")
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
                 }
-                .accessibilityIdentifier("toast.undo")
-                Button(action: dismiss) {
-                    Image(systemName: "xmark")
-                        .font(.footnote)
-                        .frame(width: V4.touchTarget, height: V4.touchTarget)
-                        .contentShape(Rectangle())
+                .padding(.top, 6)
+            }
+            HStack(spacing: 6) {
+                Text(text).font(.system(size: 13.5, weight: .medium))
+                if reasons != nil { Spacer(minLength: 0) }
+                if let undo {
+                    Button(action: undo) {
+                        Text("撤销")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(V4.brandInk)
+                            .frame(minWidth: V4.touchTarget, minHeight: V4.touchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("toast.undo")
+                    Button(action: dismiss) {
+                        Image(systemName: "xmark")
+                            .font(.footnote)
+                            .foregroundStyle(V4.t2)
+                            .frame(width: V4.touchTarget, height: V4.touchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("关闭提示")
                 }
-                .accessibilityLabel("关闭提示")
             }
         }
-        .foregroundStyle(V4.bg).padding(.horizontal, 16).frame(minHeight: V4.touchTarget).background(V4.ink, in: Capsule())
+        .foregroundStyle(V4.ink).padding(.horizontal, 16).frame(minHeight: V4.touchTarget)
+        .background(V4.sheet, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(V4.line, lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+        .shadow(color: .black.opacity(0.10), radius: 16, y: 8)
+        .accessibilityIdentifier("toast")
     }
 }

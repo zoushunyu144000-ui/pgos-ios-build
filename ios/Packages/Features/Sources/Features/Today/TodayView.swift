@@ -81,12 +81,24 @@ struct TodayView: View {
 
     private var dateAndClock: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(Cal.md(date)).font(.subheadline).foregroundStyle(V4.ink)
-            if isToday {
-                Text("现在 " + Cal.hm(Cal.minute(store.now)))
-                    .font(.caption).monospacedDigit().foregroundStyle(V4.brandInk)
+            HStack(spacing: 6) {
+                Text(Cal.md(date)).font(.subheadline).foregroundStyle(V4.ink)
+                MoodButton(day: Cal.key(date))
             }
+            Text((isToday ? "现在 " + Cal.hm(Cal.minute(store.now)) + " · " : "") + freeText)
+                .font(.caption).monospacedDigit().foregroundStyle(isToday ? V4.brandInk : V4.t2)
+                .lineLimit(1)
         }
+    }
+
+    /// 这一天还剩多少空闲（今天从现在算起）
+    private var freeText: String {
+        let items = store.day(date).items
+        let nowMin = Cal.minute(store.now)
+        let free = Schedule.gaps(items, awake: store.awake, min: 1).reduce(0) { total, gap in
+            total + max(0, gap.1 - max(gap.0, isToday ? nowMin : 0))
+        }
+        return free > 0 ? (isToday ? "空闲还剩 " : "空闲 ") + Cal.dur(free) : "排满了"
     }
 
     private var weekStrip: some View {

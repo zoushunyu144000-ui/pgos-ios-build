@@ -49,7 +49,8 @@ enum SlotMath {
     }
 }
 
-/// 轻量新增：点空白后弹出，日期和时间已带好，填名字、选时长就能存
+/// 轻量新增：点空白后弹出，日期和时间已带好。
+/// 从上到下：目标（点一个就排这个目标）→ 清单里的条目 → 自己写一件（点了才弹键盘）→ 时间。
 struct QuickAddSheet: View {
     var slot: QuickSlot
     @Environment(AppStore.self) private var store
@@ -60,9 +61,14 @@ struct QuickAddSheet: View {
     @State private var minutes = 30
     @State private var asTask = false
     @State private var picked: TaskItem?
+    @State private var goalPick: UUID?
+    @State private var weekly = false
+    @State private var writing = false
     @State private var scope = "all"
     @State private var query = ""
+    @State private var appeared = false
     @FocusState private var focused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let durations = [15, 30, 45, 60, 90, 120]
 
     init(slot: QuickSlot) {
@@ -78,7 +84,7 @@ struct QuickAddSheet: View {
     private var freeMinutes: Int {
         store.freeMinutes(day: slot.day, start: start, excluding: picked?.id)
     }
-    /// 清单里还没排、没做完、自己能做的条目，合适的排前面
+    /// 清单里还没排、没做完、自己能做的条目，放得下的排前面；不截断，列表能一直往下滑
     private var candidates: [TaskItem] {
         let free = freeMinutes
         var all = store.data.tasks.filter { $0.doneAt == nil && $0.day == nil && !($0.list == .someday && $0.personalListID == nil) }
@@ -94,7 +100,7 @@ struct QuickAddSheet: View {
         if !q.isEmpty { all = all.filter { $0.title.localizedCaseInsensitiveContains(q) } }
         let fit = all.filter { ($0.estimate ?? 30) <= free }
         let over = all.filter { ($0.estimate ?? 30) > free }
-        return Array((fit + over).prefix(8))
+        return Array((fit + over).prefix(60))
     }
     private var scopes: [(String, String)] {
         [("all", "全部"), ("inbox", "收集箱"), ("next", "自己做"), ("waiting", "交给别人"), ("automate", "待自动化")]
@@ -111,12 +117,35 @@ struct QuickAddSheet: View {
     var body: some View {
         SheetFrame(title: "\(Cal.md(date)) 周\(Cal.dayNames[Cal.weekday(date)])", trailing: ("保存", save, canSave)) {
             Form {
+                if !store.activeGoals.isEmpty {
+                    Section {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(Array(store.activeGoals.enumerated()), id: \.element.id) { i, g in
+                                    goalChip(g)
+                                        .opacity(appeared || reduceMotion ? 1 : 0)
+                                        .offset(y: appeared || reduceMotion ? 0 : 6)
+                                        .animation(reduceMotion ? nil : Anim.soft.delay(Double(i) * 0.04), value: appeared)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        if goalPick != nil {
+                            Toggle("每周这个时候都做", isOn: $weekly.animation(Anim.smooth))
+                                .accessibilityIdentifier("quickadd.weekly")
+                        }
+                    } header: { Text("排一个目标") } footer: {
+                        if goalPick != nil {
+                            Text(weekly ? "会放进正常周，每周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.hm(start)) 都有。" : "只排这一次；打开上面的开关就每周都有。")
+                        }
+                    }.v4Row()
+                }
                 if hasPickable {
                     Section {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(scopes, id: \.0) { s in
-                                    Button { scope = s.0 } label: {
+                                    Button { withAnimation(Anim.quick) { scope = s.0 } } label: {
                                         Text(s.1).font(.system(size: 13.5, weight: .semibold))
                                             .foregroundStyle(scope == s.0 ? Color.white : V4.ink)
                                             .padding(.horizontal, 11).frame(height: 30)
@@ -127,57 +156,66 @@ struct QuickAddSheet: View {
                                 }
                             }
                         }
-                        TextField("搜索条目", text: $query).font(.system(size: 15.5)).accessibilityIdentifier("quickadd.search")
                         if candidates.isEmpty { Text("这里没有可排的条目").font(V4Font.meta).foregroundStyle(V4.t2) }
-                        ForEach(candidates) { c in
-                            Button { pick(c) } label: {
-                                HStack(spacing: 8) {
-                                    Text(c.emoji).font(.system(size: 15))
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(c.title).font(.system(size: 15.5)).foregroundStyle(V4.ink)
-                                        if (c.estimate ?? 30) > freeMinutes {
-                                            Text("\(Cal.dur(c.estimate ?? 30))，比这段空档（\(Cal.dur(freeMinutes))）长").font(V4Font.meta).foregroundStyle(V4.warn)
-                                        } else {
-                                            Text(c.estimate.map { Cal.dur($0) } ?? "没填时长").font(V4Font.meta).foregroundStyle(V4.t2)
-                                        }
-                                    }
-                                    Spacer()
-                                    if picked?.id == c.id { Image(systemName: "checkmark").foregroundStyle(V4.brandInk) }
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("quickadd.pick")
+                        ForEach(Array(candidates.enumerated()), id: \.element.id) { i, c in
+                            candidateRow(c)
+                                .opacity(appeared || reduceMotion ? 1 : 0)
+                                .offset(y: appeared || reduceMotion ? 0 : 8)
+                                .animation(reduceMotion ? nil : Anim.soft.delay(min(0.3, 0.05 + Double(i) * 0.03)), value: appeared)
                         }
-                    } header: { Text("这段空 \(Cal.dur(freeMinutes))，从清单里选") } footer: { Text("选了就填进来，可以再改时间；不选就手动新增。") }.v4Row()
+                    } header: { Text("这段空 \(Cal.dur(freeMinutes))，从清单里选") }.v4Row()
                 }
                 Section {
-                    TextField("做什么", text: $title)
-                        .font(.system(size: 17))
-                        .focused($focused)
-                        .submitLabel(.done)
-                        .accessibilityIdentifier("quickadd.title")
-                    Picker("类别", selection: $asTask) {
-                        Text("约定").tag(false)
-                        Text("事项").tag(true)
+                    if writing {
+                        TextField("做什么", text: $title)
+                            .font(.system(size: 17))
+                            .focused($focused)
+                            .submitLabel(.done)
+                            .onSubmit { focused = false }
+                            .accessibilityIdentifier("quickadd.title")
+                        Picker("类别", selection: $asTask) {
+                            Text("约定").tag(false)
+                            Text("事项").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                    } else {
+                        Button {
+                            picked = nil
+                            goalPick = nil
+                            title = ""
+                            withAnimation(Anim.smooth) { writing = true }
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(250))
+                                focused = true
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "square.and.pencil")
+                                Text(title.isEmpty ? "自己写一件" : title).lineLimit(1)
+                                Spacer()
+                            }
+                            .font(.system(size: 15.5, weight: .medium)).foregroundStyle(title.isEmpty ? V4.brandInk : V4.ink)
+                            .frame(minHeight: V4.touchTarget).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("quickadd.write")
                     }
-                    .pickerStyle(.segmented)
                 } footer: {
-                    Text(asTask ? "事项会排进这一天这个时段，也出现在清单里。" : "约定只放在这一天，不改正常周。")
+                    if writing { Text(asTask ? "事项会排进这一天这个时段，也出现在清单里。" : "约定只放在这一天，不改正常周。") }
                 }.v4Row()
                 Section {
                     Stepper(value: $start, in: 0...(23 * 60 + 45), step: SlotMath.snap) {
                         HStack {
                             Text("开始")
                             Spacer()
-                            Text(Cal.hm(start)).monospacedDigit().foregroundStyle(V4.ink)
+                            Text(Cal.hm(start)).monospacedDigit().foregroundStyle(V4.ink).contentTransition(.numericText())
                         }
                     }
                     .accessibilityIdentifier("quickadd.start")
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(durations, id: \.self) { d in
-                                Button { minutes = d } label: {
+                                Button { withAnimation(Anim.quick) { minutes = d } } label: {
                                     Text(Cal.dur(d)).font(.system(size: 14, weight: .semibold))
                                         .foregroundStyle(minutes == d ? Color.white : V4.ink)
                                         .padding(.horizontal, 12).frame(height: 34)
@@ -191,7 +229,7 @@ struct QuickAddSheet: View {
                     HStack {
                         Text("到")
                         Spacer()
-                        Text(Cal.hm(end)).monospacedDigit().foregroundStyle(V4.t2)
+                        Text(Cal.hm(end)).monospacedDigit().foregroundStyle(V4.t2).contentTransition(.numericText())
                     }
                 }.v4Row()
                 Section {
@@ -227,22 +265,113 @@ struct QuickAddSheet: View {
                     }.v4Row()
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .presentationDetents([.medium, .large])
-        .onAppear { focused = true }
+        .presentationDragIndicator(.visible)
+        .sensoryFeedback(.selection, trigger: (picked?.id.uuidString ?? "") + (goalPick?.uuidString ?? ""))
+        .onAppear { appeared = true }
+    }
+
+    private func goalChip(_ g: Goal) -> some View {
+        let p = Palette.goal(g.color)
+        let on = goalPick == g.id
+        return Button { pickGoal(g) } label: {
+            HStack(spacing: 6) {
+                Text(g.emoji).font(.system(size: 15))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(g.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                    if let st = g.activeStage {
+                        Text(st.title).font(.system(size: 11)).lineLimit(1).opacity(0.75)
+                    }
+                }
+            }
+            .foregroundStyle(on ? p.inkColor() : V4.ink)
+            .padding(.horizontal, 12).frame(minHeight: 46)
+            .background(on ? p.blockColor() : V4.soft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(on ? p.dotColor() : .clear, lineWidth: 1.5))
+            .scaleEffect(on ? 1.03 : 1)
+            .animation(Anim.soft, value: on)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("quickadd.goal.\(g.title)")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func candidateRow(_ c: TaskItem) -> some View {
+        Button { pick(c) } label: {
+            HStack(spacing: 8) {
+                Text(c.emoji).font(.system(size: 15))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(c.title).font(.system(size: 15.5)).foregroundStyle(V4.ink)
+                    if (c.estimate ?? 30) > freeMinutes {
+                        Text("\(Cal.dur(c.estimate ?? 30))，比这段空档（\(Cal.dur(freeMinutes))）长").font(V4Font.meta).foregroundStyle(V4.warn)
+                    } else {
+                        Text(c.estimate.map { Cal.dur($0) } ?? "没填时长").font(V4Font.meta).foregroundStyle(V4.t2)
+                    }
+                }
+                Spacer()
+                if picked?.id == c.id {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(V4.brand)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .contentShape(Rectangle())
+            .scaleEffect(picked?.id == c.id ? 0.98 : 1)
+            .animation(Anim.soft, value: picked?.id)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("quickadd.pick")
+    }
+
+    private func pickGoal(_ g: Goal) {
+        withAnimation(Anim.smooth) {
+            if goalPick == g.id {
+                goalPick = nil
+                title = ""
+                weekly = false
+                return
+            }
+            goalPick = g.id
+            picked = nil
+            writing = false
+            focused = false
+            title = g.title
+            asTask = true
+        }
     }
 
     private func pick(_ c: TaskItem) {
-        picked = c
-        title = c.title
-        asTask = true
-        if let e = c.estimate { minutes = max(15, min(e, 480)) }
+        withAnimation(Anim.smooth) {
+            picked = c
+            goalPick = nil
+            weekly = false
+            writing = false
+            focused = false
+            title = c.title
+            asTask = true
+            if let e = c.estimate { minutes = max(15, min(e, 480)) }
+        }
     }
 
     private func save() {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, end > start else { return }
-        if let p = picked, p.title == name {
+        if let gid = goalPick, let g = store.goal(gid) {
+            if weekly {
+                let b = TemplateBlock(kind: .grow, title: g.title.count > 8 ? String(g.title.prefix(8)) : g.title, emoji: g.emoji,
+                                      days: [Cal.weekday(date)], start: start, end: end, goalID: g.id)
+                store.saveBlock(b)
+                router.say("已放进正常周：每周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.hm(start))，可撤销", store: store)
+                dismiss()
+                return
+            }
+            var t = TaskItem(title: name, emoji: g.emoji)
+            t.list = .next
+            t.goalID = g.id
+            t.estimate = end - start
+            guard store.scheduleTask(t, day: slot.day, start: start, minutes: end - start) else { return }
+        } else if let p = picked, p.title == name {
             // 把清单里原来的条目排进来，不新建一条
             guard store.scheduleTask(p, day: slot.day, start: start, minutes: end - start) else { return }
         } else if asTask {

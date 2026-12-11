@@ -59,7 +59,7 @@ struct DayTimeline: View {
                                  ink: store.palette(for: o).inkColor(),
                                  label: o.kind == .life ? "" : o.title)
             }, awake: store.awake, nowMin: isToday ? nowMin : nil,
-                     title: isToday ? "今天一整天" : "这一天",
+                     title: primary ? "" : (isToday ? "今天一整天" : "这一天"),
                      trailing: freeRemaining > 0 ? (isToday ? "空闲还剩 " : "空闲 ") + Cal.dur(freeRemaining) : "排满了")
             .padding(.bottom, 6)
         }

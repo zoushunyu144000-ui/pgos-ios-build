@@ -4,6 +4,7 @@ struct PlanView: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @State private var weekOffset = 0
+    @State private var viewHeight: CGFloat = 0
 
     var body: some View {
         @Bindable var router = router
@@ -33,6 +34,7 @@ struct PlanView: View {
             .padding(.horizontal, V4.pad).padding(.top, 8).padding(.bottom, V4.navigationClearance)
         }
         .scrollIndicators(.hidden)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewHeight = $0 }
     }
 
     private func openDay(_ d: Date) { router.sheet = .day(Cal.key(d)) }
@@ -52,7 +54,8 @@ struct PlanView: View {
                 RoundButton(symbol: "chevron.right", label: "下一周") { withAnimation(Anim.smooth) { weekOffset += 1 } }
             }
 
-            WeekBoard(week: week.map { ($0.date, $0.items) }, onDay: openDay,
+            // 时间格子按屏幕撑开：标题、日期行、底部导航大约占 310pt，其余都给格子
+            WeekBoard(week: week.map { ($0.date, $0.items) }, gridHeight: max(0, viewHeight - 310), onDay: openDay,
                           onOcc: { router.sheet = .occ($0) },
                           onSlot: { router.sheet = .quickAdd($0) },
                           onMove: { occurrence, day, start, end in
@@ -176,6 +179,8 @@ struct WeekAxis {
 /// 点空白新增，长按空白框选一段，长按色块拖到别天别的时间，拖下沿改长短；点日期打开那一天。
 struct WeekBoard: View {
     var week: [(Date, [Occ])]
+    /// 想让时间格子多高（0 = 用默认）；会按这个算每小时多高
+    var gridHeight: CGFloat = 0
     var onDay: (Date) -> Void
     var onOcc: (Occ) -> Void
     var onSlot: (QuickSlot) -> Void
@@ -186,8 +191,8 @@ struct WeekBoard: View {
     @State private var drag: BlockDrag?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let gutter: CGFloat = 30
-    private let hourH: CGFloat = 44
-    private let bandH: CGFloat = 96
+    private let baseHourH: CGFloat = 44
+    private let baseBandH: CGFloat = 96
 
     private struct BlockDrag: Equatable {
         var id: String
@@ -201,7 +206,11 @@ struct WeekBoard: View {
         let items = week.flatMap { $0.1 }
         let first = (min(aw.0, items.map(\.start).min() ?? aw.0) / 60) * 60
         let last = min(24 * 60, ((max(aw.1, items.map(\.end).max() ?? aw.1) + 59) / 60) * 60)
-        return WeekAxis(first: first, last: last, band: WeekAxis.commonBand(week.map { $0.1 }), hourH: hourH, bandH: bandH)
+        let band = WeekAxis.commonBand(week.map { $0.1 })
+        let base = WeekAxis(first: first, last: last, band: band, hourH: baseHourH, bandH: baseBandH)
+        // 屏幕还有空就按比例放大（最多 1.6 倍），下面不再空一大块
+        let scale = gridHeight > base.height ? min(1.6, gridHeight / max(1, base.height)) : 1
+        return WeekAxis(first: first, last: last, band: band, hourH: baseHourH * scale, bandH: baseBandH * scale)
     }
 
     var body: some View {
@@ -361,28 +370,27 @@ struct WeekBoard: View {
     @ViewBuilder private func block(_ o: Occ, col: Int, colW: CGFloat, stride: CGFloat, axis ax: WeekAxis, shown: (Int, Int)) -> some View {
         let p = store.palette(for: o)
         let w = o.half ? colW / 2 : colW
-        let h = max(4, ax.y(shown.1) - ax.y(shown.0) - 2)
+        // 太短的块（比如压缩的上班时间里 20 分钟的事）至少 12pt 高，才放得下字
+        let h = max(o.kind == .life ? 4 : 12, ax.y(shown.1) - ax.y(shown.0) - 2)
         let soft = o.kind == .life || o.kind == .fixed
         let movable = o.kind == .appt || o.kind == .task
         let label = ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
-                .fill(o.kind == .fixed ? Palette.fixed.blockColor() : o.kind == .life ? V4.lifeFill : p.blockColor())
-            if o.kind == .life {
-                RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
-                    .strokeBorder(V4.ink.opacity(0.08), lineWidth: 1)
-            }
-            // 有地方就写名字；生活必需不写字，免得满屏小字
-            if h >= 15 && w >= 20 && o.kind != .life {
+                .fill(o.kind == .fixed ? Palette.fixed.blockColor() : o.kind == .life ? V4.lifeFill.opacity(0.7) : p.blockColor())
+            // 每块都写字：放不下就只写前两个字，再短就用小一号的字
+            if w >= 16 && h >= 9 {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(shortName(o.title, h: h))
-                        .font(.system(size: 11.5, weight: soft ? .regular : .medium)).lineLimit(h >= 32 ? 2 : 1)
+                    Text(shortName(o.title, h: h, w: w))
+                        .font(.system(size: h >= 15 ? (o.kind == .life ? 10.5 : 11.5) : 9.5, weight: soft ? .regular : .medium))
+                        .lineLimit(h >= 32 ? 2 : 1)
                     if drag?.id == o.id && h >= 32 {
                         Text("\(Cal.hm(shown.0))–\(Cal.hm(shown.1))").font(.system(size: 10.5))
                     }
                 }
-                .foregroundStyle(soft ? V4.t2 : p.inkColor()).minimumScaleFactor(0.8)
+                .foregroundStyle(o.kind == .life ? V4.t3 : soft ? V4.t2 : p.inkColor()).minimumScaleFactor(0.75)
                 .padding(.horizontal, 3).padding(.top, h >= 22 ? 3 : 0)
-                .frame(maxWidth: .infinity, maxHeight: o.kind == .fixed ? .infinity : nil, alignment: o.kind == .fixed ? .center : .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: o.kind == .fixed || h < 22 ? .infinity : nil,
+                       alignment: o.kind == .fixed ? .center : h < 22 ? .leading : .topLeading)
             }
             if o.conflictWith != nil || o.trimmedBy != nil {
                 Circle().fill(V4.warnDot).frame(width: 6, height: 6).offset(x: w - 3, y: -3)
@@ -439,9 +447,10 @@ struct WeekBoard: View {
         .accessibilityLabel("\(o.title) \(Cal.hm(shown.0)) 到 \(Cal.hm(shown.1))")
     }
 
-    private func shortName(_ s: String, h: CGFloat) -> String {
+    private func shortName(_ s: String, h: CGFloat, w: CGFloat) -> String {
         let t = s.split(separator: " ").first.map(String.init) ?? s
-        return h >= 32 ? String(t.prefix(4)) : String(t.prefix(2))
+        if h >= 32 { return String(t.prefix(w >= 40 ? 6 : 4)) }
+        return String(t.prefix(w >= 40 ? 3 : 2))
     }
 
     private func recordProbe(kind: String, x: CGFloat?, y: CGFloat?, column: Int?, minute: Int?, called: Bool, reason: String? = nil) {

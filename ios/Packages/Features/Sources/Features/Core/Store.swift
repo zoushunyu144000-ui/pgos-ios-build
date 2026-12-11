@@ -154,7 +154,11 @@ final class AppStore {
     /// 撤销前检查：之后有没有被再改过
     func changedSince(_ id: UUID) -> Bool {
         guard let cs = data.changes.first(where: { $0.id == id }) else { return false }
-        if let state = cs.dispositionAfter, disposition(state.key, day: state.day, start: state.start) != state { return true }
+        if let state = cs.dispositionAfter {
+            var cur = disposition(state.key, day: state.day, start: state.start)
+            cur?.reason = state.reason   // 事后补的原因不算「又改过」
+            if cur != state { return true }
+        }
         return cs.records.contains { r in
             guard let a = r.after else { return false }
             return current(a) != a
@@ -260,6 +264,7 @@ final class AppStore {
             task.day = nil
             task.start = nil
             task.end = nil
+            if status == .deferred { task.deferCount = (task.deferCount ?? 0) + 1 }
             updates.append(.task(task))
         }
         let record = OccurrenceDispositionRecord(key: occurrence.key, day: occurrence.day,
@@ -271,22 +276,32 @@ final class AppStore {
     /// 任务状态、计时与完成记录使用同一个变更集。
     func complete(_ o: Occ, minutes: Int?, countsForOutcome: Bool, entry: TimeEntry? = nil,
                   note: String? = nil, difficulty: String? = nil, nextStep: String? = nil,
-                  result: String? = nil) {
+                  result: String? = nil, pauses: Int? = nil) {
         guard !isDone(o.key), disposition(o.key, day: o.day, start: o.start)?.status != .skipped else { return }
         let updates = completionChanges(o, minutes: minutes, countsForOutcome: countsForOutcome,
-                                        note: note, difficulty: difficulty, nextStep: nextStep, result: result)
+                                        note: note, difficulty: difficulty, nextStep: nextStep, result: result,
+                                        method: entry == nil ? (minutes == nil ? "tap" : "manual") : "timer",
+                                        entry: entry, pauses: pauses)
         commit("完成：\(o.title)", upserts: updates + (entry.map { [.entry($0)] } ?? []))
     }
 
     private func completionChanges(_ o: Occ, minutes: Int? = nil, countsForOutcome: Bool = false,
                                    note: String? = nil, difficulty: String? = nil, nextStep: String? = nil,
-                                   result: String? = nil) -> [Entity] {
+                                   result: String? = nil, method: String = "tap", entry: TimeEntry? = nil,
+                                   pauses: Int? = nil) -> [Entity] {
         let g = goal(o.goalID)
-        let record = Completion(key: o.key, day: o.day, title: o.title, minutes: minutes, plannedMinutes: o.plannedMinutes,
+        var record = Completion(key: o.key, day: o.day, title: o.title, minutes: minutes, plannedMinutes: o.plannedMinutes,
                                 goalID: o.goalID, stageID: g?.activeStage?.id, countsForOutcome: countsForOutcome,
                                 note: note, difficulty: difficulty, nextStep: nextStep,
                                 taskID: o.kind == .task ? o.sourceID : nil, occurrenceID: o.key,
                                 result: result, reviewTimeKind: o.kind)
+        record.method = method
+        record.startedAt = entry?.startedAt
+        record.endedAt = entry?.endedAt ?? now
+        if let entry {
+            record.pausedSeconds = max(0, Int(entry.endedAt.timeIntervalSince(entry.startedAt)) - entry.seconds)
+            record.pauses = pauses ?? 0
+        }
         var updates: [Entity] = [.completion(record)]
         if o.kind == .task, var task = data.tasks.first(where: { $0.id == o.sourceID }) {
             task.doneAt = now
@@ -301,7 +316,7 @@ final class AppStore {
             .map { occ(for: $0) }
             .filter { !isDone($0.key) && disposition($0.key, day: $0.day, start: $0.start)?.status != .skipped }
         if !occurrences.isEmpty {
-            commit("批量完成 \(occurrences.count) 件事项", upserts: occurrences.flatMap { completionChanges($0) })
+            commit("批量完成 \(occurrences.count) 件事项", upserts: occurrences.flatMap { completionChanges($0, method: "batch") })
         }
         return occurrences.count
     }
@@ -354,6 +369,39 @@ final class AppStore {
         let c = Completion(key: "m:" + UUID().uuidString, day: Cal.key(now), title: s.weeklyOutcome, minutes: nil, plannedMinutes: 0,
                            goalID: g.id, stageID: s.id, countsForOutcome: true)
         commit("记一次本周成果：\(g.title)", upserts: [.completion(c)])
+    }
+
+    // MARK: 心情与原因（轻量记录，直接存盘，不进撤销列表）
+
+    func mood(_ day: String) -> DayMood? { data.moods?[day] }
+
+    func setMood(_ day: String, score: Int?, note: String? = nil) {
+        var all = data.moods ?? [:]
+        if let score {
+            all[day] = DayMood(score: max(1, min(5, score)), note: note ?? all[day]?.note, at: now)
+        } else {
+            all[day] = nil
+        }
+        data.moods = all
+        save()
+    }
+
+    func setMoodNote(_ day: String, _ note: String) {
+        guard var m = data.moods?[day] else { return }
+        let t = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        m.note = t.isEmpty ? nil : String(t.prefix(60))
+        data.moods?[day] = m
+        save()
+    }
+
+    /// 跳过/延期之后点的原因，写回那一条处理记录
+    func setReason(_ key: String, day: String, start: Int?, reason: SkipReason?) {
+        guard var values = data.occurrenceDispositions,
+              let i = values.firstIndex(where: { $0.key == key && $0.day == day && (start == nil || $0.start == nil || $0.start == start) })
+        else { return }
+        values[i].reason = reason?.rawValue
+        data.occurrenceDispositions = values
+        save()
     }
 
     func saveBlock(_ b: TemplateBlock) { commit((data.blocks.contains { $0.id == b.id } ? "修改模板：" : "新建模板：") + b.title, upserts: [.block(b)]) }
@@ -428,6 +476,9 @@ final class AppStore {
             commit("调整约定：\(appointment.title)", upserts: [.appointment(appointment)])
         case .task:
             guard var task = data.tasks.first(where: { $0.id == occurrence.sourceID }) else { return nil }
+            if day > occurrence.day || (day == occurrence.day && start > occurrence.start) {
+                task.deferCount = (task.deferCount ?? 0) + 1
+            }
             task.day = day
             task.start = start
             task.end = end
@@ -663,6 +714,7 @@ final class AppStore {
             f.pausedAt = nil
         } else {
             f.pausedAt = now
+            f.pauses = (f.pauses ?? 0) + 1
         }
         data.focus = f
         save()
@@ -698,12 +750,17 @@ final class AppStore {
         data.focus = nil
         if var existing = completion(occurrence.key) {
             if existing.minutes == nil { existing.minutes = minutes }
+            existing.startedAt = existing.startedAt ?? entry.startedAt
+            existing.endedAt = entry.endedAt
+            existing.method = "timer"
+            existing.pauses = focus.pauses ?? 0
+            existing.pausedSeconds = max(0, Int(entry.endedAt.timeIntervalSince(entry.startedAt)) - entry.seconds)
             commit("完成专注：" + focus.title, upserts: [.completion(existing), .entry(entry)])
         } else if disposition(occurrence.key, day: occurrence.day, start: occurrence.start)?.status == .skipped {
             save()
             return nil
         } else {
-            complete(occurrence, minutes: minutes, countsForOutcome: countsForOutcome, entry: entry)
+            complete(occurrence, minutes: minutes, countsForOutcome: countsForOutcome, entry: entry, pauses: focus.pauses ?? 0)
         }
         return occurrence
     }

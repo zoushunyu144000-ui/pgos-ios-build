@@ -50,6 +50,10 @@ struct Stage: Codable, Sendable, Identifiable, Hashable {
     var weeklyTarget: Int = 0
     var criteria: String = ""
     var acceptedAt: Date?
+    /// 大概到哪天结束（v4 新增，可空）。按月选时存那个月最后一天。
+    var endDate: Date? = nil
+    /// true = 只按月选（显示「到 1 月底」），false/nil = 精确到某天
+    var endByMonth: Bool? = nil
 }
 
 enum GoalStatus: String, Codable, Sendable { case active, paused, done }
@@ -110,6 +114,8 @@ struct TaskItem: Codable, Sendable, Identifiable, Hashable {
     /// 属于哪个自己建的清单（书单、兴趣…）；没有就是 nil。旧数据里没有这个字段，读出来就是 nil。
     var personalListID: UUID?
     var goalID: UUID?
+    /// 被往后挪过几次（拖到更晚、延期都算），给 AI 分析用；旧数据为 nil
+    var deferCount: Int? = nil
 }
 
 /// 自己建的清单：名字、图标随便取，条目可选填预计时长、截止日期。
@@ -141,6 +147,36 @@ struct Completion: Codable, Sendable, Identifiable, Hashable {
     var reviewTimeKind: OccKind? = nil
     /// 完成后的感受：1 吃力、2 还行、3 顺利。不点就是 nil。
     var feeling: Int? = nil
+    /// v4 自动记录：真实开始/结束、完成方式（timer 计时 / tap 打勾 / batch 批量）、暂停次数和秒数
+    var startedAt: Date? = nil
+    var endedAt: Date? = nil
+    var method: String? = nil
+    var pauses: Int? = nil
+    var pausedSeconds: Int? = nil
+}
+
+/// 每天的心情：1 很差 … 5 很好，可附一句话
+struct DayMood: Codable, Sendable, Hashable {
+    var score: Int
+    var note: String? = nil
+    var at: Date
+
+    static let faces = ["😣", "🙁", "😐", "🙂", "😄"]
+    static let names = ["很差", "不太好", "一般", "不错", "很好"]
+    var face: String { Self.faces[max(1, min(5, score)) - 1] }
+}
+
+/// 跳过、延期时可点的原因
+enum SkipReason: String, Codable, Sendable, CaseIterable {
+    case noTime, noEnergy, forgot, unwilling
+    var title: String {
+        switch self {
+        case .noTime: "没时间"
+        case .noEnergy: "没精力"
+        case .forgot: "忘了"
+        case .unwilling: "不想做"
+        }
+    }
 }
 
 /// 计时记录（真实开始、结束）
@@ -165,6 +201,7 @@ struct RunningFocus: Codable, Sendable, Hashable {
     var pausedSeconds: Int = 0
     var pausedAt: Date?
     var kind: OccKind?
+    var pauses: Int? = nil
 }
 
 struct Direction: Codable, Sendable, Hashable {
@@ -221,6 +258,8 @@ struct OccurrenceDispositionRecord: Codable, Sendable, Hashable {
     let title: String
     let status: OccurrenceDisposition
     var start: Int?
+    /// v4：跳过/延期的原因（SkipReason.rawValue），可不填
+    var reason: String? = nil
 }
 
 struct ReviewReflection: Codable, Sendable {
@@ -268,6 +307,8 @@ struct AppData: Codable, Sendable {
     var updatedAt: Date?
     var revision: Int?
     var deletions: [DeletionRecord]?
+    /// v4：每天的心情，键是 yyyy-MM-dd
+    var moods: [String: DayMood]?
 
     var isEmpty: Bool { blocks.isEmpty && goals.isEmpty && tasks.isEmpty && appointments.isEmpty }
 }

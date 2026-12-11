@@ -23,9 +23,9 @@ final class Router {
     init(tab: AppTab = .today) { self.tab = tab }
 
     /// 提示刚做的修改，带「撤销」（撤销按变更记录还原）
-    func say(_ text: String, store: AppStore, undoable: Bool = true) {
+    func say(_ text: String, store: AppStore, undoable: Bool = true, reasonFor: ReasonTarget? = nil) {
         feedback = nil
-        toast = ToastMsg(text: text, undo: undoable ? store.data.changes.first?.id : nil)
+        toast = ToastMsg(text: text, undo: undoable ? store.data.changes.first?.id : nil, reasonFor: reasonFor)
     }
 
     func toggleCompletion(_ occurrence: Occ, store: AppStore) {
@@ -62,6 +62,14 @@ struct ToastMsg: Identifiable, Equatable {
     let id = UUID()
     var text: String
     var undo: UUID?
+    /// 跳过、延期后可点原因：哪一次（key、哪天、几点）
+    var reasonFor: ReasonTarget? = nil
+}
+
+struct ReasonTarget: Equatable {
+    var key: String
+    var day: String
+    var start: Int?
 }
 
 enum SheetRoute: Identifiable, Hashable {
@@ -186,7 +194,13 @@ public struct AppRootView: View {
                             router.toast = ToastMsg(text: "已撤销", undo: nil)
                         }
                     },
-                    dismiss: { router.toast = nil }
+                    dismiss: { router.toast = nil },
+                    reasons: t.reasonFor.map { target in
+                        { (r: SkipReason?) in store.setReason(target.key, day: target.day, start: target.start, reason: r) }
+                    },
+                    picked: t.reasonFor.flatMap { target in
+                        store.disposition(target.key, day: target.day, start: target.start)?.reason.flatMap(SkipReason.init(rawValue:))
+                    }
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: t.id) {

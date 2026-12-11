@@ -109,7 +109,8 @@ struct OccSheet: View {
 
     private func resolve(_ status: OccurrenceDisposition) {
         if store.resolve(occ, as: status) {
-            router.say(status.title + "，可撤销", store: store)
+            router.say(status.title + "，可撤销", store: store,
+                       reasonFor: status == .cancelled ? nil : ReasonTarget(key: occ.key, day: occ.day, start: occ.start))
             dismiss()
         }
     }
