@@ -31,6 +31,7 @@ for MODE in light dark; do
   xcrun simctl ui "$SIM_ID" appearance "$MODE"
   shot "01-today-$MODE"   -pg.sample -pg.now "$NOW" -pg.tab today
   shot "02-week-$MODE"    -pg.sample -pg.now "$NOW" -pg.tab plan
+  shot "02b-weekgrid-$MODE" -pg.sample -pg.now "$NOW" -pg.tab plan -pg.week grid
   shot "03-goals-$MODE"   -pg.sample -pg.now "$NOW" -pg.tab plan -pg.plan goals
   shot "04-lists-$MODE"   -pg.sample -pg.now "$NOW" -pg.tab lists
 done
@@ -43,6 +44,7 @@ shot "09-focus-light"    -pg.sample -pg.now "$NOW" -pg.tab today -pg.focus
 shot "10-settings-light" -pg.sample -pg.now "$NOW" -pg.tab today -pg.sheet settings
 shot "12-quick-light"    -pg.sample -pg.now "$NOW" -pg.tab today -pg.sheet quick
 shot "13-finish-light"   -pg.sample -pg.now "$NOW" -pg.tab today -pg.sheet finish
+shot "14-day-light"      -pg.sample -pg.now "$NOW" -pg.tab plan -pg.sheet day
 
 xcrun simctl ui "$SIM_ID" content_size accessibility-extra-extra-extra-large || true
 shot "11-today-ax3-light" -pg.sample -pg.now "$NOW" -pg.tab today
