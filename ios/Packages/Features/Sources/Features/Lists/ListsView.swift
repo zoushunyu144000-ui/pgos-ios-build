@@ -3,7 +3,6 @@ import SwiftUI
 struct ListsView: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
-    @State private var draft = ""
     @State private var showCompleted = false
     @State private var expanded: Set<UUID> = []
     @State private var current: Scope?
@@ -82,16 +81,6 @@ struct ListsView: View {
             Spacer()
             RoundButton(symbol: "plus", label: "新事项") { addTask(nil) }
         }
-        HStack(spacing: 8) {
-            TextField("收集一件事，回车放进收集箱", text: $draft)
-                .font(V4Font.body).submitLabel(.done).onSubmit(capture)
-            if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button("放入", action: capture).font(.subheadline.weight(.medium))
-                    .frame(minHeight: V4.touchTarget)
-            }
-        }
-        .padding(.horizontal, V4.cardInset).frame(minHeight: V4.cardH).v4Card()
-
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
             ForEach(fixedLists, id: \.self) { fixedCard($0) }
         }
@@ -398,14 +387,6 @@ struct ListsView: View {
 
     private func complete(_ task: TaskItem) {
         router.toggleCompletion(store.occ(for: task), store: store)
-    }
-
-    private func capture() {
-        let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        store.saveTask(TaskItem(title: title, list: .inbox), title: "收集：" + title)
-        draft = ""
-        router.say("已放进收集箱", store: store)
     }
 
     private func confirmDelete(_ ids: Set<UUID>) { deleteIDs = ids; askDelete = true }

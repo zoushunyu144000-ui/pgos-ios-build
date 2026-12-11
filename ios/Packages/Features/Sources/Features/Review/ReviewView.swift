@@ -1,17 +1,18 @@
 import SwiftUI
+import Charts
 
 private enum ReviewRange: String, CaseIterable {
     case day = "日"
     case week = "周"
 }
 
-/// 回顾 L1：只使用真实计划、完成记录和计时数据；未记录实际时长时明确显示“未记录”。
+/// 回顾（图表版）：一句重点 + 三个数 + 三张图 + 最多三条偏差。
+/// 只用真实的计划和完成记录；没记录的实际时长不估算，所以图里比的是次数和计划时间。
 struct ReviewView: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @State private var range: ReviewRange = .week
     @State private var offset = 0
-    @State private var showDetails = false
     @State private var editReflection = false
 
     var body: some View {
@@ -19,71 +20,37 @@ struct ReviewView: View {
         let startKey = Cal.key(days[0])
         let endKey = Cal.key(Cal.add(days[days.count - 1], days: 1))
         let completions = store.data.completions.filter { $0.day >= startKey && $0.day < endKey }
-        let schedules = days.map { store.day($0) }
-        let scheduled = schedules.flatMap(\.items)
-        let plannedGoal = scheduled.filter { $0.goalID != nil || $0.kind == .grow }
-        let plannedGoalMinutes = plannedGoal.reduce(0) { $0 + $1.minutes }
-        let actualGoalMinutes = recordedMinutes(completions.filter { $0.goalID != nil })
-        let plannedFree = schedules.reduce(0) { total, day in
-            total + Schedule.gaps(day.items, awake: store.awake, min: 1).reduce(0) { $0 + $1.1 - $1.0 }
-        }
+        let scheduled = days.flatMap { store.day($0).items }
         let dispositions = (store.data.occurrenceDispositions ?? []).filter { $0.day >= startKey && $0.day < endKey }
         let today = Cal.key(store.now)
         let missed = scheduled.filter {
-            $0.kind != .life && ($0.day < today || ($0.day == today && $0.end <= Cal.minute(store.now))) &&
+            $0.kind != .life && $0.kind != .fixed && ($0.day < today || ($0.day == today && $0.end <= Cal.minute(store.now))) &&
                 !store.isDone($0.key) && store.disposition($0.key, day: $0.day, start: $0.start) == nil
         }
         let key = range.rawValue + ":" + startKey
         let reflection = store.data.reviewReflections?[key] ?? ReviewReflection()
         let completionCount = completions.filter { !$0.key.hasPrefix("m:") }.count
         let outcomeCount = completions.filter(\.countsForOutcome).count
+        let plannedGoalMinutes = scheduled.filter { $0.goalID != nil || $0.kind == .grow }.reduce(0) { $0 + $1.minutes }
+        let empty = completions.isEmpty && scheduled.allSatisfy { $0.kind == .life || $0.kind == .fixed }
 
         ScrollView {
             VStack(alignment: .leading, spacing: V4.sectionSpacing) {
                 header
-
-                Group16 {
-                    ListRow(title: "实际目标投入", trailing: actualGoalMinutes.map(Cal.dur) ?? "未记录", showChevron: false)
-                    Divider()
-                    ListRow(title: "计划目标投入", trailing: Cal.dur(plannedGoalMinutes), showChevron: false)
-                    Divider()
-                    ListRow(title: "完成事项 / 有效成果", trailing: "\(completionCount) / \(outcomeCount)", showChevron: false)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("完成事项 \(completionCount)，有效成果 \(outcomeCount)")
-                        .accessibilityIdentifier("review.completed")
-                    Divider()
-                    ListRow(title: "计划剩余自由时间", trailing: Cal.dur(plannedFree), showChevron: false)
+                if empty {
+                    Text("这段时间还没有安排和完成记录。").font(V4Font.body).foregroundStyle(V4.t2).padding(.top, 24)
+                } else {
+                    Text(highlight(completions: completions, missed: missed, completionCount: completionCount, outcomeCount: outcomeCount))
+                        .font(.system(size: 20, weight: .medium, design: .serif)).foregroundStyle(V4.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 6)
+                        .accessibilityIdentifier("review.highlight")
+                    numbers(completionCount: completionCount, outcomeCount: outcomeCount, plannedGoalMinutes: plannedGoalMinutes)
+                    goalChart(completions: completions, planned: scheduled)
+                    timeChart(planned: scheduled)
+                    if range == .week { dayChart(days: days, completions: completions) }
+                    deviations(completions: completions, missed: missed, dispositions: dispositions, reflection: reflection)
                 }
-
-                distribution(planned: scheduled, completions: completions)
-                goalResults(completions: completions, planned: plannedGoal)
-                deviations(completions: completions, missed: missed, dispositions: dispositions)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        CapTitle(text: "本期反思")
-                        Spacer()
-                        Button("记录") { editReflection = true }
-                            .frame(minHeight: V4.touchTarget)
-                    }
-                    if !reflection.note.isEmpty || !reflection.nextStep.isEmpty {
-                        Group16 {
-                            if !reflection.note.isEmpty {
-                                ListRow(title: "反思", subtitle: reflection.note, showChevron: false)
-                            }
-                            if !reflection.nextStep.isEmpty {
-                                ListRow(title: "下一步", subtitle: reflection.nextStep, showChevron: false)
-                            }
-                        }
-                    }
-                }
-
-                DisclosureGroup(isExpanded: $showDetails) {
-                    details(completions: completions, days: days)
-                } label: {
-                    Text("详细记录与逐日数据").font(V4Font.cardTitle).foregroundStyle(V4.ink)
-                        .frame(minHeight: V4.touchTarget)
-                }
-                .padding(14).v4Card(16)
             }
             .padding(.horizontal, V4.pad).padding(.top, 8).padding(.bottom, V4.navigationClearance)
         }
@@ -127,148 +94,212 @@ struct ReviewView: View {
         return offset == 0 ? "本周" : offset == -1 ? "上周" : "\(Cal.md(periodDays[0]))起"
     }
 
-    private enum TimeGroup: String, CaseIterable {
-        case growth = "目标成长"
-        case work = "工作与固定安排"
-        case life = "生活必需"
-        case free = "自由活动与约定"
-        case unclassified = "历史未分类"
+    // MARK: 一句重点
 
-        var color: Color {
-            switch self {
-            case .growth: V4.brand
-            case .work: Palette.fixed.dotColor()
-            case .life: V4.t3
-            case .free: Palette.task.dotColor()
-            case .unclassified: V4.t2
-            }
-        }
-    }
-
-    private func timeGroup(kind: OccKind?, goalID: UUID?) -> TimeGroup {
-        if goalID != nil { return .growth }
-        switch kind {
-        case .grow: return .growth
-        case .fixed: return .work
-        case .life: return .life
-        case .task, .appt: return .free
-        case nil: return .unclassified
-        }
-    }
-
-    private func recordedMinutes(_ records: [Completion]) -> Int? {
-        let values = records.compactMap(\.minutes)
-        return values.isEmpty ? nil : values.reduce(0, +)
-    }
-
-    private struct Distribution {
-        let group: TimeGroup
-        let planned: Int
-        let actual: Int?
-    }
-
-    private func distribution(planned: [Occ], completions: [Completion]) -> some View {
-        let lookup = Dictionary(planned.map { ($0.key, $0.kind) }, uniquingKeysWith: { first, _ in first })
-        let values = TimeGroup.allCases.compactMap { group -> Distribution? in
-            let plan = planned.filter { timeGroup(kind: $0.kind, goalID: $0.goalID) == group }
-                .reduce(0) { $0 + $1.minutes }
-            let actual = recordedMinutes(completions.filter {
-                timeGroup(kind: $0.reviewTimeKind ?? lookup[$0.key], goalID: $0.goalID) == group
-            })
-            if group == .unclassified && actual == nil { return nil }
-            return Distribution(group: group, planned: plan, actual: actual)
-        }
-        let scale = max(1, values.map { max($0.planned, $0.actual ?? 0) }.max() ?? 0)
-        return VStack(alignment: .leading, spacing: 12) {
-            CapTitle(text: "时间分布")
-            ForEach(values, id: \.group) { value in
-                let (group, planned, actual) = (value.group, value.planned, value.actual)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(group.rawValue).font(.subheadline.weight(.medium))
-                    comparisonRow("计划", minutes: planned, ceiling: scale, color: V4.brandSoft, text: Cal.dur(planned))
-                    comparisonRow("实际", minutes: actual ?? 0, ceiling: scale, color: group.color, text: actual.map(Cal.dur) ?? "未记录")
+    /// 自动挑最值得说的一件：目标达标 > 计划了没做 > 完成情况
+    private func highlight(completions: [Completion], missed: [Occ], completionCount: Int, outcomeCount: Int) -> String {
+        let period = range == .day ? "今天" : "这周"
+        if range == .week {
+            for g in store.activeGoals {
+                if let st = g.activeStage, st.weeklyTarget > 0, store.outcomeCount(goal: g, weekOffset: offset) >= st.weeklyTarget {
+                    return "「\(g.title)」\(offset == 0 ? "这周" : "那周")的成果达标了。"
                 }
             }
+        }
+        let counts = Dictionary(missed.map { ($0.title, 1) }, uniquingKeysWith: +)
+        if let top = counts.max(by: { $0.value < $1.value }), top.value >= 2 {
+            return "「\(top.key)」计划了 \(top.value) 次没做成，值得看看是不是时间不合适。"
+        }
+        if completionCount == 0 { return "\(period)还没有完成记录。" }
+        return "\(period)完成 \(completionCount) 件，其中有效成果 \(outcomeCount) 个。"
+    }
+
+    // MARK: 三个数
+
+    private func numbers(completionCount: Int, outcomeCount: Int, plannedGoalMinutes: Int) -> some View {
+        HStack(spacing: 0) {
+            stat("\(completionCount)", "完成")
+            stat("\(outcomeCount)", "有效成果")
+            stat(Cal.dur(plannedGoalMinutes), "目标计划时间")
+        }
+        .padding(.vertical, 12).v4Card(16)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("完成事项 \(completionCount)，有效成果 \(outcomeCount)")
+        .accessibilityIdentifier("review.completed")
+    }
+
+    private func stat(_ value: String, _ title: String) -> some View {
+        VStack(spacing: 3) {
+            Text(value).font(.system(size: 22, weight: .semibold)).monospacedDigit().foregroundStyle(V4.ink)
+                .minimumScaleFactor(0.7).lineLimit(1)
+            Text(title).font(V4Font.meta).foregroundStyle(V4.t2)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: 图 1 目标：计划次数 vs 完成次数
+
+    private struct GoalBar: Identifiable {
+        var id: String { goal + series }
+        let goal: String
+        let series: String
+        let count: Int
+    }
+
+    @ViewBuilder private func goalChart(completions: [Completion], planned: [Occ]) -> some View {
+        let goals = store.activeGoals
+        let bars: [GoalBar] = goals.flatMap { g -> [GoalBar] in
+            let plan = planned.filter { $0.goalID == g.id }.count
+            let done = completions.filter { $0.goalID == g.id && !$0.key.hasPrefix("m:") }.count
+            return [GoalBar(goal: g.title, series: "计划", count: plan), GoalBar(goal: g.title, series: "完成", count: done)]
+        }
+        if !goals.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                CapTitle(text: "目标：计划了几次，做了几次")
+                Chart(bars) { b in
+                    BarMark(x: .value("次数", b.count), y: .value("目标", b.goal))
+                        .position(by: .value("类型", b.series))
+                        .foregroundStyle(by: .value("类型", b.series))
+                        .cornerRadius(4)
+                }
+                .chartForegroundStyleScale(["计划": V4.brandSoft, "完成": V4.brand])
+                .chartLegend(position: .top, alignment: .leading)
+                .chartXAxis(.hidden)
+                .frame(height: CGFloat(goals.count) * 46 + 34)
+            }
+            .padding(14).v4Card(16)
+        }
+    }
+
+    // MARK: 图 2 时间去哪了（按计划）
+
+    private struct Slice: Identifiable {
+        var id: String { name }
+        let name: String
+        let minutes: Int
+        let color: Color
+    }
+
+    private func slices(_ planned: [Occ]) -> [Slice] {
+        func sum(_ f: (Occ) -> Bool) -> Int { planned.filter(f).reduce(0) { $0 + $1.minutes } }
+        return [
+            Slice(name: "目标成长", minutes: sum { $0.goalID != nil || $0.kind == .grow }, color: V4.brand),
+            Slice(name: "工作和固定", minutes: sum { $0.goalID == nil && $0.kind == .fixed }, color: Palette.fixed.dotColor()),
+            Slice(name: "生活必需", minutes: sum { $0.goalID == nil && $0.kind == .life }, color: V4.t3),
+            Slice(name: "约定和事项", minutes: sum { $0.goalID == nil && ($0.kind == .appt || $0.kind == .task) }, color: Palette.task.dotColor()),
+        ].filter { $0.minutes > 0 }
+    }
+
+    @ViewBuilder private func timeChart(planned: [Occ]) -> some View {
+        let parts = slices(planned)
+        if !parts.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                CapTitle(text: "时间去哪了（按计划）")
+                HStack(spacing: 18) {
+                    Chart(parts) { s in
+                        SectorMark(angle: .value("分钟", s.minutes), innerRadius: .ratio(0.62), angularInset: 1.5)
+                            .foregroundStyle(s.color)
+                            .cornerRadius(3)
+                    }
+                    .frame(width: 112, height: 112)
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(parts) { s in
+                            HStack(spacing: 8) {
+                                Circle().fill(s.color).frame(width: 8, height: 8)
+                                Text(s.name).font(.system(size: 14)).foregroundStyle(V4.ink)
+                                Spacer(minLength: 4)
+                                Text(Cal.dur(s.minutes)).font(.system(size: 14)).monospacedDigit().foregroundStyle(V4.t2)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(14).v4Card(16)
+        }
+    }
+
+    // MARK: 图 3 每天完成（点的颜色是完成时的感受）
+
+    private struct DayBar: Identifiable {
+        var id: String { key }
+        let key: String
+        let label: String
+        let count: Int
+        let feeling: Double?
+    }
+
+    private func feelingColor(_ f: Double) -> Color {
+        f < 1.67 ? V4.warnDot : f < 2.34 ? V4.t3 : V4.brand
+    }
+
+    private func dayChart(days: [Date], completions: [Completion]) -> some View {
+        let bars = days.map { d -> DayBar in
+            let k = Cal.key(d)
+            let list = completions.filter { $0.day == k && !$0.key.hasPrefix("m:") }
+            let feelings = list.compactMap(\.feeling)
+            let avg: Double? = feelings.isEmpty ? nil : Double(feelings.reduce(0, +)) / Double(feelings.count)
+            return DayBar(key: k, label: Cal.dayNames[Cal.weekday(d)], count: list.count, feeling: avg)
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            CapTitle(text: "每天完成")
+            Chart(bars) { d in
+                BarMark(x: .value("日", d.label), y: .value("完成", d.count))
+                    .foregroundStyle(V4.brand.opacity(0.85))
+                    .cornerRadius(4)
+                    .annotation(position: .top, spacing: 3) {
+                        if let f = d.feeling {
+                            Circle().fill(feelingColor(f)).frame(width: 8, height: 8)
+                        }
+                    }
+            }
+            .chartYAxis(.hidden)
+            .frame(height: 120)
+            HStack(spacing: 12) {
+                ForEach(Feeling.all) { f in
+                    HStack(spacing: 4) {
+                        Circle().fill(feelingColor(Double(f.value))).frame(width: 7, height: 7)
+                        Text(f.label)
+                    }
+                }
+            }
+            .font(V4Font.meta).foregroundStyle(V4.t2)
         }
         .padding(14).v4Card(16)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("每天完成：" + bars.map { "周\($0.label) \($0.count) 件" }.joined(separator: "，"))
     }
 
-    private func comparisonRow(_ title: String, minutes: Int, ceiling: Int, color: Color, text: String) -> some View {
-        HStack(spacing: 8) {
-            Text(title).font(V4Font.meta).foregroundStyle(V4.t2).frame(width: 32, alignment: .leading)
-            GeometryReader { geo in
-                Capsule().fill(V4.soft)
-                    .overlay(alignment: .leading) {
-                        Capsule().fill(color).frame(width: minutes == 0 ? 0 : max(3, geo.size.width * CGFloat(minutes) / CGFloat(ceiling)))
-                    }
-            }
-            .frame(height: 10)
-            Text(text).font(V4Font.meta).foregroundStyle(V4.ink).frame(width: 66, alignment: .trailing)
+    // MARK: 偏差和下一步（最多 3 条）
+
+    private func deviations(completions: [Completion], missed: [Occ], dispositions: [OccurrenceDispositionRecord], reflection: ReviewReflection) -> some View {
+        var lines: [(String, String)] = []
+        let counts = Dictionary(missed.map { ($0.title, 1) }, uniquingKeysWith: +)
+        for (title, n) in counts.sorted(by: { $0.value > $1.value }) {
+            lines.append((title, n > 1 ? "计划了 \(n) 次没做" : "计划了没做"))
         }
-    }
-
-    private func goalResults(completions: [Completion], planned: [Occ]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            CapTitle(text: "目标投入与成果")
-            Group16 {
-                ForEach(Array(store.activeGoals.enumerated()), id: \.element.id) { index, goal in
-                    if index > 0 { Divider() }
-                    let goalCompletions = completions.filter { $0.goalID == goal.id }
-                    let actuals = goalCompletions.compactMap(\.minutes)
-                    let actualText = actuals.isEmpty ? "实际未记录" : "实际 \(Cal.dur(actuals.reduce(0, +)))"
-                    let plannedMinutes = planned.filter { $0.goalID == goal.id }.reduce(0) { $0 + $1.minutes }
-                    let count = goalCompletions.filter(\.countsForOutcome).count
-                    let outcome = goal.activeStage.map { " · \($0.title) · 本期成果 \(count)" } ?? " · 本期成果 \(count)"
-                    Button { router.sheet = .goal(goal.id) } label: {
-                        ListRow(title: goal.title, subtitle: "计划 \(Cal.dur(plannedMinutes)) · \(actualText)\(outcome)")
-                    }
-                    .buttonStyle(.plain)
-                }
-                if store.activeGoals.isEmpty { Text("还没有进行中的目标").font(V4Font.meta).foregroundStyle(V4.t2) }
-            }
-        }
-    }
-
-    private func deviations(completions: [Completion], missed: [Occ], dispositions: [OccurrenceDispositionRecord]) -> some View {
-        let difficulties = completions.compactMap { completion in completion.difficulty.map { (completion.title, $0) } }
-        let nextSteps = completions.compactMap { completion in completion.nextStep.map { (completion.title, $0) } }
+        for record in dispositions { lines.append((record.title, record.status.title)) }
+        for c in completions { if let next = c.nextStep, !next.isEmpty { lines.append((c.title, "下一步：" + next)) } }
+        let shown = Array(lines.prefix(3))
         return VStack(alignment: .leading, spacing: 8) {
-            CapTitle(text: "阻塞、偏差与下一步")
+            HStack {
+                CapTitle(text: "偏差和下一步")
+                Spacer()
+                Button(reflection.note.isEmpty && reflection.nextStep.isEmpty ? "写反思" : "改反思") { editReflection = true }
+                    .font(.subheadline.weight(.medium)).frame(minHeight: V4.touchTarget)
+            }
             Group16 {
-                if missed.isEmpty && dispositions.isEmpty && difficulties.isEmpty && nextSteps.isEmpty {
-                    Text("本期没有记录到偏差或跟进事项。")
-                        .font(V4Font.meta).foregroundStyle(V4.t2).frame(minHeight: 44)
+                if shown.isEmpty {
+                    Text("没有偏差。").font(V4Font.meta).foregroundStyle(V4.t2).frame(minHeight: 44)
                 }
-                ForEach(dispositions, id: \.self) { record in
-                    ListRow(title: record.title, subtitle: Cal.md(Cal.date(record.day)) + " · " + record.status.title,
-                            showChevron: false)
+                ForEach(Array(shown.enumerated()), id: \.offset) { i, line in
+                    if i > 0 { Divider() }
+                    ListRow(title: line.0, subtitle: line.1, showChevron: false)
                 }
-                ForEach(missed.prefix(4)) { occurrence in
-                    ListRow(title: occurrence.title, subtitle: "计划 \(Cal.md(Cal.date(occurrence.day))) \(Cal.hm(occurrence.start))，尚无完成记录", showChevron: false)
+                if !reflection.nextStep.isEmpty {
+                    if !shown.isEmpty { Divider() }
+                    ListRow(title: "我的下一步", subtitle: reflection.nextStep, showChevron: false)
                 }
-                ForEach(Array(difficulties.prefix(4).enumerated()), id: \.offset) { _, item in
-                    ListRow(title: item.0, subtitle: "困难：\(item.1)", showChevron: false)
-                }
-                ForEach(Array(nextSteps.prefix(4).enumerated()), id: \.offset) { _, item in
-                    ListRow(title: item.0, subtitle: "下一步：\(item.1)", showChevron: false)
-                }
-            }
-        }
-    }
-
-    private func details(completions: [Completion], days: [Date]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(completions.sorted { $0.at > $1.at }) { completion in
-                let actual = completion.minutes.map { Cal.dur($0) } ?? "未记录"
-                let subtitle = [completion.day, "实际 " + actual, completion.result, completion.note].compactMap { $0 }
-                ListRow(title: completion.title, subtitle: subtitle.joined(separator: " · "), showChevron: false)
-            }
-            if completions.isEmpty { Text("没有详细完成记录").font(V4Font.meta).foregroundStyle(V4.t2) }
-            Divider()
-            ForEach(days, id: \.self) { day in
-                let items = store.day(day).items
-                Text("\(Cal.md(day))：计划 \(items.count) 段，完成 \(completions.filter { $0.day == Cal.key(day) }.count) 件")
-                    .font(V4Font.meta).foregroundStyle(V4.t2).frame(minHeight: 32)
             }
         }
     }
