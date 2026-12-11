@@ -44,6 +44,7 @@ shot "09-focus-light"    -pg.sample -pg.now "$NOW" -pg.tab today -pg.focus
 shot "10-settings-light" -pg.sample -pg.now "$NOW" -pg.tab today -pg.sheet settings
 shot "12-quick-light"    -pg.sample -pg.now "$NOW" -pg.tab today -pg.sheet quick
 shot "13-finish-light"   -pg.sample -pg.now "$NOW" -pg.tab today -pg.sheet finish
+shot "15-goalschedule-light" -pg.sample -pg.now "$NOW" -pg.tab plan -pg.plan goals -pg.sheet goalSchedule
 shot "14-day-light"      -pg.sample -pg.now "$NOW" -pg.tab plan -pg.sheet day
 
 xcrun simctl ui "$SIM_ID" content_size accessibility-extra-extra-extra-large || true
