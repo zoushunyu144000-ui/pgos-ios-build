@@ -346,6 +346,7 @@ struct SettingsSheet: View {
     @State private var pending: AppData?
     @State private var pendingName = ""
     @State private var showBackups = false
+    @State private var showAI = false
 
     var body: some View {
         SheetFrame(title: "设置") {
@@ -367,7 +368,17 @@ struct SettingsSheet: View {
                     Toggle("操作音效", isOn: Binding(get: { Sounds.isEnabled }, set: { Sounds.isEnabled = $0 }))
                 } header: { Text("提醒和反馈") }.v4Row()
                 Section {
-                    LabeledContent("AI 服务", value: "还没接入")
+                    Button { showAI = true } label: {
+                        HStack {
+                            Label("AI 服务", systemImage: "sparkles").foregroundStyle(V4.ink)
+                            Spacer()
+                            Text(AIAccount.shared.isConnected ? AIAccount.shared.provider.name : "未连接").foregroundStyle(V4.t2)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(V4.t3)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings.ai")
                 } header: { Text("AI 助手") }.v4Row()
                 Section {
                     if let exportURL {
@@ -406,6 +417,7 @@ struct SettingsSheet: View {
             .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { r in
                 if case .success(let url) = r { load(url) }
             }
+            .sheet(isPresented: $showAI) { AIConnectSheet() }
             .sheet(isPresented: $showBackups) {
                 BackupList { url in showBackups = false; load(url) }
                     .environment(store)

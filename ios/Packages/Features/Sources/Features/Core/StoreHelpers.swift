@@ -26,13 +26,17 @@ extension AppStore {
         return Schedule.gaps(day(date).items, awake: (max(awake.0, start), min(awake.1, end)), min: 1)
     }
 
-    func firstFreeSlot(minutes: Int, before deadline: Date?, fromNow: Bool = true) -> (day: String, start: Int, end: Int)? {
+    func firstFreeSlot(minutes: Int, before deadline: Date?, fromNow: Bool = true,
+                       avoiding taken: [(day: String, start: Int, end: Int)] = [], from first: Int = 0) -> (day: String, start: Int, end: Int)? {
         guard minutes > 0, deadline.map({ $0 > now || !fromNow }) ?? true else { return nil }
         let today = Cal.cal.startOfDay(for: now)
-        for offset in 0..<21 {
+        for offset in max(0, first)..<21 {
             let date = Cal.add(today, days: offset)
             if let deadline, date > deadline { break }
-            if let gap = schedulingGaps(on: date, before: deadline, fromNow: fromNow).first(where: { $0.1 - $0.0 >= minutes }) {
+            let key = Cal.key(date)
+            let cuts = taken.filter { $0.day == key }.map { ($0.start, $0.end) }
+            let gaps = schedulingGaps(on: date, before: deadline, fromNow: fromNow).flatMap { Schedule.subtract($0.0, $0.1, cuts) }
+            if let gap = gaps.first(where: { $0.1 - $0.0 >= minutes }) {
                 return (Cal.key(date), gap.0, gap.0 + minutes)
             }
         }

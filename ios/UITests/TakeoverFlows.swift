@@ -25,7 +25,7 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(ai.waitForExistence(timeout: 4))
         XCTAssertGreaterThan(ai.frame.minX, tabs[3].frame.maxX)
         ai.tap()
-        XCTAssertTrue(app.staticTexts["模型尚未接入"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["ai.connect"].waitForExistence(timeout: 4))
         tabs[0].tap()
 
         let active = app.descendants(matching: .any).matching(identifier: "today.activeTask")

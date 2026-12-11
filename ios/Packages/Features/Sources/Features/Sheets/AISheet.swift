@@ -1,7 +1,7 @@
 import enum DesignSystem.Sounds
 import SwiftUI
 
-/// AI 页（第一版）：AI 还没接入就明说；先提供收集 + 按空档排期（确认后才写入）+ 最近修改的准确撤销
+/// AI 页：连上 AI 就用那 5 件事；没连就提示去连，同时保留不用 AI 的收集 + 找空档；底下是最近修改，可逐条撤销
 struct AISheet: View {
     var embedded = false
     @Environment(AppStore.self) private var store
@@ -15,7 +15,9 @@ struct AISheet: View {
     @State private var noSlot = false
     @State private var plan: (slots: [(day: String, start: Int, end: Int)], short: Int)?
     @State private var askUndo: ChangeSet?
+    @State private var showConnect = false
     @FocusState private var typing: Bool
+    private var ai: AIAccount { .shared }
 
     var body: some View {
         if embedded {
@@ -23,16 +25,6 @@ struct AISheet: View {
                 Text("AI 助手").font(V4Font.title).foregroundStyle(V4.ink)
                     .padding(.horizontal, V4.pad).padding(.top, 8)
                 content
-                HStack(spacing: 8) {
-                    Text("模型尚未接入").font(.footnote).foregroundStyle(V4.t2)
-                    Spacer()
-                    Image(systemName: "arrow.up.circle.fill").font(.title3).foregroundStyle(V4.t2)
-                        .accessibilityHidden(true)
-                }
-                .frame(minHeight: V4.touchTarget)
-                .padding(.horizontal, V4.cardInset).background(V4.soft, in: Capsule())
-                .accessibilityHint("聊天输入尚不可用")
-                .padding(.horizontal, V4.pad).padding(.vertical, 6)
             }
             .accessibilityIdentifier("ai.page")
         } else {
@@ -43,7 +35,21 @@ struct AISheet: View {
     private var content: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: V4.sectionSpacing) {
-                    Text(embedded ? "用本地日程找空档，确认后排入。" : "按日程找空档，确认后排入。")
+                  if ai.isConnected {
+                    AIAssistView()
+                  } else {
+                    HStack(spacing: 12) {
+                        Image(systemName: "sparkles").font(.system(size: 20, weight: .semibold)).foregroundStyle(V4.brand)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("还没连接 AI").font(.system(size: 16, weight: .semibold)).foregroundStyle(V4.ink)
+                            Text("连上后能一段话排计划、拆小步、估时间、重排今天、挑下一件").font(V4Font.meta).foregroundStyle(V4.t2)
+                        }
+                        Spacer(minLength: 0)
+                        PillButton(title: "去连接") { showConnect = true }
+                            .accessibilityIdentifier("ai.connect")
+                    }
+                    .padding(V4.cardInset).v4Card(V4.panelRadius)
+                    Text("不用 AI 也行：写下要做的事，按日程找空档，确认后排入。")
                         .font(V4Font.meta).foregroundStyle(V4.t2)
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -111,6 +117,8 @@ struct AISheet: View {
                         }
                     }
 
+                  }
+
                     VStack(alignment: .leading, spacing: 8) {
                         CapTitle(text: "最近的修改")
                         let cs = Array(store.data.changes.prefix(15))
@@ -145,6 +153,7 @@ struct AISheet: View {
                 .padding(V4.pad)
             }
             .scrollDismissesKeyboard(.interactively)
+            .sheet(isPresented: $showConnect) { AIConnectSheet() }
             .onChange(of: title) { clearProposal() }
             .onChange(of: estimate) { clearProposal() }
             .onChange(of: hasDeadline) { clearProposal() }

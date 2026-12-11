@@ -74,7 +74,7 @@ enum Tour {
         await open(.task(nt), "19 事项编辑：截止日期和「什么时候做」分开；帮我找一段空闲", 4)
 
         await tab(.review, "20 回顾：完成数、目标时间完成率、专注时长、时间分布", 5)
-        await open(.ai, "21 AI 页：收集、找空档排上（确认才生效）、最近的修改可逐条撤销", 5)
+        await open(.ai, "21 AI 页：连上 AI 后能排计划、拆小步、估时间、重排、挑下一件；没连也能收集、找空档", 5)
         await open(.settings, "22 设置：作息时间、导出全部数据、载入示例、清空", 4)
         await close()
 
