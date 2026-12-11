@@ -348,6 +348,8 @@ struct SettingsSheet: View {
     @State private var pendingName = ""
     @State private var showBackups = false
     @State private var showAI = false
+    @State private var reminders = Reminders.shared
+    @State private var calendar = CalendarSync.shared
 
     var body: some View {
         SheetFrame(title: "设置") {
@@ -365,9 +367,74 @@ struct SettingsSheet: View {
                     settingLink("暂停的目标", "pause.circle") { router.sheet = .paused }
                 } header: { Text("目标") }.v4Row()
                 Section {
+                    Toggle("到点通知我", isOn: Binding(get: { reminders.notifyEnabled }, set: { on in
+                        if on { Task { @MainActor in if !(await reminders.enableNotifications()) { router.say("通知被关了，到系统设置 › 精进 › 通知 里打开", store: store, undoable: false) } } }
+                        else { reminders.notifyEnabled = false }
+                    }))
+                    .accessibilityIdentifier("settings.notify")
+                    if reminders.notifyEnabled {
+                        Picker("默认", selection: Binding(get: { reminders.lead }, set: { reminders.lead = $0 })) {
+                            ForEach(Reminders.leadChoices, id: \.self) { Text(Reminders.leadText($0)).tag($0) }
+                        }
+                        Toggle("目标时间也提醒", isOn: Binding(get: { reminders.goalTime }, set: { reminders.goalTime = $0 }))
+                    }
+                    LabeledContent("闹钟", value: reminders.alarmState == .denied ? "权限被关了" : reminders.alarmCount > 0 ? "排了 \(reminders.alarmCount) 个" : "在每件事里设")
+                } header: { Text("提醒") } footer: {
+                    Text(reminders.notifyDenied ? "系统设置里关掉了精进的通知，要先到 设置 › 精进 › 通知 打开。"
+                         : "通知：到点在锁屏上提示一下。闹钟：在事项或约定里把提醒设成「闹钟」，到点会响，App 关着、静音时也会响。")
+                }.v4Row()
+                Section {
+                    Toggle("同步到 iPhone 日历", isOn: Binding(get: { calendar.enabled }, set: { on in
+                        if on {
+                            Task { @MainActor in
+                                var ok = calendar.hasAccess
+                                if !ok { ok = await calendar.requestAccess() }
+                                if ok {
+                                    calendar.enabled = true
+                                    calendar.makeCalendar()
+                                    calendar.sync(store)
+                                } else {
+                                    router.say("没有日历权限，到系统设置 › 精进 › 日历 里选「完全访问」", store: store, undoable: false)
+                                }
+                            }
+                        } else {
+                            calendar.clear()
+                            calendar.enabled = false
+                        }
+                    }))
+                    .accessibilityIdentifier("settings.calendar")
+                    if calendar.enabled && calendar.hasAccess {
+                        Picker("放在", selection: Binding(get: { calendar.calendar?.source.sourceIdentifier ?? "" }, set: { id in
+                            if let src = calendar.sources.first(where: { $0.sourceIdentifier == id }) {
+                                calendar.clear()
+                                calendar.makeCalendar(in: src)
+                                calendar.sync(store)
+                            }
+                        })) {
+                            ForEach(calendar.sources, id: \.sourceIdentifier) { Text($0.title).tag($0.sourceIdentifier) }
+                        }
+                        if let t = calendar.lastSync {
+                            LabeledContent("已写入", value: "\(calendar.written) 件 · \(t.formatted(date: .omitted, time: .shortened))")
+                        }
+                    }
+                    Toggle("避开其他日历里的安排", isOn: Binding(get: { calendar.readBusy }, set: { on in
+                        if on {
+                            Task { @MainActor in
+                                var ok = calendar.hasAccess
+                                if !ok { ok = await calendar.requestAccess() }
+                                if ok { calendar.readBusy = true }
+                                else { router.say("没有日历权限，到系统设置 › 精进 › 日历 里选「完全访问」", store: store, undoable: false) }
+                            }
+                        } else { calendar.readBusy = false }
+                    }))
+                    if let e = calendar.lastError { Text(e).font(V4Font.meta).foregroundStyle(V4.warn) }
+                } header: { Text("日历") } footer: {
+                    Text("在 iPhone 日历里建一个「精进」日历，放接下来两周的事项、约定和目标时间（单向：在日历 App 里改不会改回精进）。选 Google 账号就会同步到谷歌日历，前提是在 iPhone 设置里添加过这个 Google 账号。打开「避开其他日历」后，AI 排时间会绕开你别的日历里的事。")
+                }.v4Row()
+                Section {
                     Toggle("触觉反馈", isOn: Binding(get: { Haptics.isEnabled }, set: { Haptics.isEnabled = $0 }))
                     Toggle("操作音效", isOn: Binding(get: { Sounds.isEnabled }, set: { Sounds.isEnabled = $0 }))
-                } header: { Text("提醒和反馈") }.v4Row()
+                } header: { Text("反馈") }.v4Row()
                 Section {
                     Button { showAI = true } label: {
                         HStack {
@@ -396,7 +463,7 @@ struct SettingsSheet: View {
                 }.v4Row()
                 Section {
                     LabeledContent("版本", value: (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") + " (" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") + ")")
-                    LabeledContent("云同步", value: "还没接入")
+                    LabeledContent("云同步", value: "还没接入（日程可同步到 iPhone 日历）")
                 } header: { Text("关于") }.v4Row()
             }
             .confirmationDialog("载入示例会替换现在的全部安排、目标和事项。", isPresented: $askSample, titleVisibility: .visible) {

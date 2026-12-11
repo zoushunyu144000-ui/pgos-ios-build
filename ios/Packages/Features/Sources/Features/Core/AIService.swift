@@ -219,7 +219,7 @@ enum AIError: LocalizedError, Equatable {
         case .rateLimited: "请求太频繁，等一会儿再试。"
         case .server(let c): c == 0 ? "AI 服务暂时出错，稍后再试。" : "AI 服务暂时出错（\(c)），稍后再试。"
         case .badReply: "AI 的回答看不懂，换个说法再试一次。"
-        case .network: "连不上 AI 服务，检查一下网络。"
+        case .network: "这次没连上 AI（网络断了或等太久），点「重试」再来一次。"
         case .cancelled: "登录取消了。"
         }
     }
@@ -237,10 +237,55 @@ struct AIClient: Sendable {
     let key: String
 
     /// 发一轮对话，要求 AI 只回 JSON，并把 JSON 解析出来。
-    func json(system: String, user: String) async throws -> AIReply {
-        let sys = system + "\n只用 JSON 回答，不要别的文字。"
-        let text = provider == .chatgpt ? try await responses(system: sys, user: user) : try await chat(system: sys, user: user)
+    /// onReply：边收边把 JSON 里 "reply" 那段话交出来，用来一个字一个字地显示（目前只有 ChatGPT 是流式的）。
+    func json(system: String, user: String, onReply: (@Sendable (String) -> Void)? = nil) async throws -> AIReply {
+        let sys = system + "\n只用 JSON 回答，不要别的文字。先写 reply。"
+        let text: String
+        if provider == .chatgpt {
+            do {
+                text = try await responses(system: sys, user: user, lowEffort: !Self.effortUnsupported.value, onReply: onReply)
+            } catch AIError.server(400) where !Self.effortUnsupported.value {
+                // 有的模型不认「少想一点」这个参数，去掉再试一次，之后都不带
+                Self.effortUnsupported.value = true
+                text = try await responses(system: sys, user: user, lowEffort: false, onReply: onReply)
+            }
+        } else {
+            text = try await chat(system: sys, user: user)
+        }
         return AIReply(obj: try Self.parse(text))
+    }
+
+    private final class Flag: @unchecked Sendable { var value = false }
+    private static let effortUnsupported = Flag()
+
+    /// 从还没收完的 JSON 里取出 "reply" 的内容（处理常见转义）
+    static func partialReply(_ text: String) -> String? {
+        guard let r = text.range(of: "\"reply\"") else { return nil }
+        var i = r.upperBound
+        while i < text.endIndex, text[i] == " " || text[i] == ":" || text[i] == "\n" { i = text.index(after: i) }
+        guard i < text.endIndex, text[i] == "\"" else { return nil }
+        i = text.index(after: i)
+        var out = ""
+        var escaped = false
+        while i < text.endIndex {
+            let c = text[i]
+            if escaped {
+                switch c {
+                case "n": out.append("\n")
+                case "t": out.append(" ")
+                default: out.append(c)
+                }
+                escaped = false
+            } else if c == "\\" {
+                escaped = true
+            } else if c == "\"" {
+                break
+            } else {
+                out.append(c)
+            }
+            i = text.index(after: i)
+        }
+        return out
     }
 
     /// OpenAI 兼容的 chat/completions（OpenRouter、DeepSeek、xAI）
@@ -266,15 +311,17 @@ struct AIClient: Sendable {
     }
 
     /// ChatGPT 套餐：Responses 接口，按官方要求 store=false、stream=true，收到 response.completed 才算成功
-    private func responses(system: String, user: String) async throws -> String {
+    private func responses(system: String, user: String, lowEffort: Bool, onReply: (@Sendable (String) -> Void)?) async throws -> String {
         var req = request()
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": model,
             "input": [["role": "developer", "content": system], ["role": "user", "content": user]],
             "store": false,
             "stream": true,
         ]
+        // 排日程不需要长时间推理：少想一点，回得快，也不容易因为长时间没动静被断开
+        if lowEffort { body["reasoning"] = ["effort": "low"] }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let bytes: URLSession.AsyncBytes
         let resp: URLResponse
@@ -289,6 +336,7 @@ struct AIClient: Sendable {
                 switch ev["type"] as? String ?? "" {
                 case "response.output_text.delta":
                     text += ev["delta"] as? String ?? ""
+                    if let onReply, let r = Self.partialReply(text) { onReply(r) }
                 case "response.completed":
                     return text
                 case "response.failed", "error":
@@ -307,7 +355,8 @@ struct AIClient: Sendable {
     }
 
     private func request() -> URLRequest {
-        var req = URLRequest(url: provider.endpoint, timeoutInterval: 90)
+        // 推理模型可能好一会儿没有数据，等待时间放宽到 180 秒
+        var req = URLRequest(url: provider.endpoint, timeoutInterval: 180)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")

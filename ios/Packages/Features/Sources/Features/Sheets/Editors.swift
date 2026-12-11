@@ -161,13 +161,15 @@ struct TaskEditor: View {
                     }
                 }.v4Row()
                 Section {
-                    LabeledContent("提醒", value: "尚未接通")
+                    if scheduled {
+                        ReminderPicker(reminder: $t.reminder, before: $t.remindBefore)
+                    } else {
+                        LabeledContent("提醒", value: "排进日程后可设")
+                    }
                     LabeledContent("重复", value: "固定重复请用正常周")
                     if let completion = store.completion("t:" + t.id.uuidString) {
                         LabeledContent("完成信息", value: completion.minutes.map { "实际 " + Cal.dur($0) } ?? "实际未记录")
                     }
-                } footer: {
-                    Text("提醒目前不会发送系统通知；保存日期只用于截止和排期，不会假装已提醒。")
                 }.v4Row()
                 if !isNew {
                     Section {
@@ -246,6 +248,9 @@ struct AppointmentEditor: View {
                     DatePicker("开始", selection: minuteBinding($a.start), displayedComponents: .hourAndMinute)
                     DatePicker("结束", selection: minuteBinding($a.end), displayedComponents: .hourAndMinute)
                     if a.end <= a.start { Text("结束要晚于开始").font(V4Font.meta).foregroundStyle(V4.warn) }
+                }.v4Row()
+                Section {
+                    ReminderPicker(reminder: $a.reminder, before: $a.remindBefore)
                 }.v4Row()
 
                 if !isNew {

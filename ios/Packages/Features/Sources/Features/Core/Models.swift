@@ -36,6 +36,10 @@ struct Appointment: Codable, Sendable, Identifiable, Hashable {
     var day: String
     var start: Int
     var end: Int
+    /// v5 提醒：nil 跟着设置走；"off" 不提醒；"notify" 发通知；"alarm" 响闹钟
+    var reminder: String? = nil
+    /// 提前几分钟提醒；nil 用设置里的默认
+    var remindBefore: Int? = nil
 }
 
 enum StageStatus: String, Codable, Sendable { case planned, active, accepted }
@@ -150,6 +154,10 @@ struct TaskItem: Codable, Sendable, Identifiable, Hashable {
     /// 属于哪个自己建的清单（书单、兴趣…）；没有就是 nil。旧数据里没有这个字段，读出来就是 nil。
     var personalListID: UUID?
     var goalID: UUID?
+    /// v5 提醒：nil 跟着设置走；"off" 不提醒；"notify" 发通知；"alarm" 响闹钟
+    var reminder: String? = nil
+    /// 提前几分钟提醒；nil 用设置里的默认
+    var remindBefore: Int? = nil
     /// 被往后挪过几次（拖到更晚、延期都算），给 AI 分析用；旧数据为 nil
     var deferCount: Int? = nil
 }
