@@ -4,7 +4,8 @@ struct PlanView: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @State private var weekOffset = 0
-    @State private var zoomDay: Date?
+    /// 周视图默认是按天的文字列表；时间格是可选的另一种看法，记住上次的选择
+    @AppStorage("plan.weekGrid") private var grid = false
 
     var body: some View {
         @Bindable var router = router
@@ -14,9 +15,8 @@ struct PlanView: View {
                     ModeSwitch(goals: $router.planGoals)
                     Spacer()
                     if !router.planGoals {
-                        Chip(symbol: "repeat", title: "正常周") { router.sheet = .template }
                         RoundButton(symbol: "plus", label: "加约定") {
-                            let d = zoomDay ?? (weekOffset == 0 ? Cal.cal.startOfDay(for: store.now) : store.monday(offset: weekOffset))
+                            let d = weekOffset == 0 ? Cal.cal.startOfDay(for: store.now) : store.monday(offset: weekOffset)
                             let s = Cal.cal.isDate(d, inSameDayAs: store.now)
                                 ? max(store.data.awakeStart, min(20 * 60, ((Cal.minute(store.now) + 59) / 60) * 60))
                                 : min(23 * 60, store.data.awakeStart)
@@ -28,8 +28,6 @@ struct PlanView: View {
                 }
                 if router.planGoals {
                     GoalsList()
-                } else if let d = zoomDay {
-                    DayZoom(date: d) { withAnimation(Anim.smooth) { zoomDay = nil } }
                 } else {
                     weekBoard
                 }
@@ -39,52 +37,121 @@ struct PlanView: View {
         .scrollIndicators(.hidden)
     }
 
+    private func openDay(_ d: Date) { router.sheet = .day(Cal.key(d)) }
+
     private var weekBoard: some View {
         let week = store.week(offset: weekOffset)
         let mon = store.monday(offset: weekOffset)
-        let issues = week.flatMap(\.issues)
         let sign = weekOffset > 0 ? "+" : ""
         let weekTitle: String = weekOffset == 0 ? "本周" : weekOffset == 1 ? "下周" : weekOffset == -1 ? "上周" : "第 \(sign)\(weekOffset) 周"
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center) {
+            HStack(alignment: .center, spacing: 6) {
                 Text("\(Cal.md(mon)) – \(Cal.md(Cal.add(mon, days: 6)))")
                     .font(V4Font.cardTitle).foregroundStyle(V4.ink)
                     .accessibilityLabel("\(weekTitle)，\(Cal.md(mon))至\(Cal.md(Cal.add(mon, days: 6)))")
                 Spacer()
+                RoundButton(symbol: grid ? "list.bullet" : "square.grid.3x3", label: grid ? "按天列表" : "时间格") {
+                    withAnimation(Anim.smooth) { grid.toggle() }
+                }
+                .accessibilityIdentifier("plan.weekMode")
                 RoundButton(symbol: "chevron.left", label: "上一周") { withAnimation(Anim.smooth) { weekOffset -= 1 } }
                 RoundButton(symbol: "chevron.right", label: "下一周") { withAnimation(Anim.smooth) { weekOffset += 1 } }
             }
 
-            if !issues.isEmpty {
-                Button { router.sheet = .issues(week.map { Cal.key($0.date) }.joined(separator: ",")) } label: {
-                    HStack(spacing: 8) {
-                        Circle().fill(V4.warnDot).frame(width: 7, height: 7)
-                        Text("\(issues.count) 处安排需要处理").font(V4Font.cardTitle).foregroundStyle(V4.ink)
-                        Spacer()
-                        Image(systemName: "chevron.right").font(V4Font.meta).foregroundStyle(V4.t2)
-                    }
-                    .padding(.horizontal, 11).frame(minHeight: V4.touchTarget).v4Card(14)
-                }
-                .buttonStyle(.plain)
+            if grid {
+                WeekBoard(week: week.map { ($0.date, $0.items) }, onDay: openDay,
+                          onOcc: { router.sheet = .occ($0) },
+                          onSlot: { router.sheet = .quickAdd($0) },
+                          onMove: { occurrence, day, start, end in
+                              guard let conflicts = store.reschedule(occurrence, day: Cal.key(day), start: start, end: end) else {
+                                  router.say("固定安排请到正常周里修改", store: store, undoable: false)
+                                  return
+                              }
+                              if let conflict = conflicts.first {
+                                  router.say("已改到 \(Cal.md(day)) \(Cal.hm(start))–\(Cal.hm(end))，和「\(conflict.title)」重叠", store: store)
+                              } else {
+                                  router.say("已改到 \(Cal.md(day)) \(Cal.hm(start))–\(Cal.hm(end))", store: store)
+                              }
+                          })
+                Legend()
+            } else {
+                WeekList(week: week.map { ($0.date, $0.items, !$0.issues.isEmpty) }, onDay: openDay)
             }
-
-            WeekBoard(week: week.map { ($0.date, $0.items) }, onDay: { d in withAnimation(Anim.smooth) { zoomDay = d } },
-                      onOcc: { router.sheet = .occ($0) },
-                      onSlot: { router.sheet = .quickAdd($0) },
-                      onMove: { occurrence, day, start, end in
-                          guard let conflicts = store.reschedule(occurrence, day: Cal.key(day), start: start, end: end) else {
-                              router.say("固定安排请到正常周里修改", store: store, undoable: false)
-                              return
-                          }
-                          if let conflict = conflicts.first {
-                              router.say("已改到 \(Cal.md(day)) \(Cal.hm(start))–\(Cal.hm(end))，和「\(conflict.title)」重叠", store: store)
-                          } else {
-                              router.say("已改到 \(Cal.md(day)) \(Cal.hm(start))–\(Cal.hm(end))", store: store)
-                          }
-                      })
-
-            Legend()
         }
+    }
+}
+
+/// 周视图默认样子：一天一张卡，按时间写出要做的事。
+/// 固定行程和生活必需合成一行浅灰小字；有冲突只在日期旁放一个小橙点。点一天打开「这一天」。
+struct WeekList: View {
+    var week: [(Date, [Occ], Bool)]
+    var onDay: (Date) -> Void
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        let today = Cal.key(store.now)
+        VStack(spacing: V4.cardSpacing) {
+            ForEach(Array(week.enumerated()), id: \.element.0) { i, day in
+                let d = day.0
+                let warn = day.2
+                let isToday = Cal.key(d) == today
+                let doing = day.1.filter { $0.kind != .fixed && $0.kind != .life }.sorted { $0.start < $1.start }
+                let background = Self.uniqueTitles(day.1.filter { $0.kind == .fixed || $0.kind == .life })
+                Button { onDay(d) } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(spacing: 2) {
+                            Text(Cal.dayNames[Cal.weekday(d)]).font(V4Font.meta).foregroundStyle(isToday ? V4.brandInk : V4.t2)
+                            Text("\(Cal.dayNumber(d))").font(.system(size: 20, weight: .regular, design: .serif))
+                                .foregroundStyle(V4.ink)
+                            Circle().fill(warn ? V4.warnDot : Color.clear).frame(width: 6, height: 6)
+                        }
+                        .frame(width: 34)
+                        VStack(alignment: .leading, spacing: 5) {
+                            if doing.isEmpty {
+                                Text("留白").font(.system(size: 15)).foregroundStyle(V4.t3)
+                            }
+                            ForEach(doing.prefix(5)) { o in
+                                HStack(spacing: 8) {
+                                    Text(Cal.hm(o.start)).font(.system(size: 13)).monospacedDigit().foregroundStyle(V4.t2)
+                                        .frame(width: 42, alignment: .leading)
+                                    Circle().fill(store.palette(for: o).blockColor()).frame(width: 8, height: 8)
+                                    Text(o.title).font(.system(size: 15)).foregroundStyle(V4.ink).lineLimit(1)
+                                        .strikethrough(store.isDone(o.key), color: V4.t3)
+                                        .opacity(store.isDone(o.key) ? 0.5 : 1)
+                                }
+                            }
+                            if doing.count > 5 {
+                                Text("还有 \(doing.count - 5) 件").font(V4Font.meta).foregroundStyle(V4.t2)
+                            }
+                            if !background.isEmpty {
+                                Text(background.joined(separator: " · ")).font(V4Font.meta).foregroundStyle(V4.t3).lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 3)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous).fill(V4.card)
+                        if isToday {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(V4.brand.opacity(0.45), lineWidth: 1.5)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("周\(Cal.dayNames[Cal.weekday(d)]) \(Cal.dayNumber(d)) 日，\(doing.isEmpty ? "没有安排" : doing.map(\.title).joined(separator: "，"))\(warn ? "，有安排要看一下" : "")")
+                .accessibilityIdentifier("plan.day.\(i)")
+            }
+        }
+    }
+
+    /// 固定和生活按时间排，同名只写一次（比如一天两段「吃饭」）
+    static func uniqueTitles(_ items: [Occ]) -> [String] {
+        var seen = Set<String>()
+        return items.sorted { $0.start < $1.start }.map(\.title).filter { seen.insert($0).inserted }
     }
 }
 
@@ -146,7 +213,7 @@ struct WeekBoard: View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 Text("周总览").font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.ink)
-                Button("日详情") { onDay(week.first(where: { Cal.key($0.0) == today })?.0 ?? week[0].0) }
+                Button("今天") { onDay(week.first(where: { Cal.key($0.0) == today })?.0 ?? week[0].0) }
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(V4.t2)
                     .frame(minHeight: V4.touchTarget)
                 Spacer(minLength: 4)
@@ -178,7 +245,7 @@ struct WeekBoard: View {
                         .frame(maxWidth: .infinity).frame(height: V4.touchTarget).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("放大周\(Cal.dayNames[Cal.weekday(d)])")
+                    .accessibilityLabel("打开周\(Cal.dayNames[Cal.weekday(d)])")
                 }
             }
             .padding(.leading, gutter)
@@ -335,8 +402,7 @@ struct WeekBoard: View {
         let p = store.palette(for: o)
         let w = o.half ? colW / 2 : colW
         let h = max(3, CGFloat(shown.1 - shown.0) / 60 * hourH - 2)
-        let life = o.kind == .life
-        let soft = life || o.kind == .fixed
+        let soft = o.kind == .life || o.kind == .fixed
         let movable = o.kind == .appt || o.kind == .task
         let label = ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
@@ -345,16 +411,17 @@ struct WeekBoard: View {
                 RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
                     .strokeBorder(V4.ink.opacity(0.14), lineWidth: 1)
             }
-            if h >= 22 && w >= 20 && !life {
+            // 30 分钟以上的块都写字；固定和生活写淡字
+            if shown.1 - shown.0 >= 30 && h >= 15 && w >= 20 {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(shortName(o.title, h: h))
-                        .font(.system(size: 12, weight: .medium)).lineLimit(h >= 34 ? 2 : 1)
+                        .font(.system(size: 12, weight: soft ? .regular : .medium)).lineLimit(h >= 34 ? 2 : 1)
                     if drag?.id == o.id && h >= 32 {
-                        Text("\(Cal.hm(shown.0))–\(Cal.hm(shown.1))").font(.system(size: 9.5))
+                        Text("\(Cal.hm(shown.0))–\(Cal.hm(shown.1))").font(.system(size: 12))
                     }
                 }
-                .foregroundStyle(p.inkColor()).minimumScaleFactor(0.7)
-                .padding(.horizontal, 2).padding(.top, 2)
+                .foregroundStyle(soft ? V4.t2 : p.inkColor()).minimumScaleFactor(0.85)
+                .padding(.horizontal, 2).padding(.top, h >= 22 ? 2 : 0)
             }
             if o.conflictWith != nil || o.trimmedBy != nil {
                 Circle().fill(V4.warnDot).frame(width: 6, height: 6).offset(x: w - 3, y: -3)
@@ -450,219 +517,5 @@ struct Legend: View {
     }
     private func item(_ c: Color, _ t: String) -> some View {
         HStack(spacing: 4) { RoundedRectangle(cornerRadius: 2).fill(c).frame(width: 10, height: 10); Text(t) }
-    }
-}
-
-/// 单日放大：每小时 64pt，真实比例，小块也能看清
-struct DayZoom: View {
-    var date: Date
-    var onBack: () -> Void
-    @Environment(AppStore.self) private var store
-    @Environment(Router.self) private var router
-    @State private var showList = false
-    @State private var drag: DragState?
-    @State private var sel: (a: Int, b: Int)?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let hourH: CGFloat = 64
-    private let gutter: CGFloat = 40
-
-    struct DragState: Equatable { var id: String; var dy: CGFloat; var resize: Bool }
-
-    /// 长按拖动/拖下沿松手后落盘：只改约定和排了时间的事项；碰到固定行程不覆盖，只提示
-    private func commit(_ o: Occ, _ new: (Int, Int), in items: [Occ]) {
-        guard new.0 != o.start || new.1 != o.end else { return }
-        guard let conflicts = store.reschedule(o, day: o.day, start: new.0, end: new.1) else {
-            router.say("固定安排请到正常周里修改", store: store, undoable: false)
-            return
-        }
-        let hit = conflicts.filter { $0.kind == .fixed || $0.kind == .appt }
-        if let f = hit.first {
-            router.say("已改到 \(Cal.hm(new.0))–\(Cal.hm(new.1))，和「\(f.title)」重叠，固定行程没动", store: store)
-        } else {
-            router.say("已改到 \(Cal.hm(new.0))–\(Cal.hm(new.1))", store: store)
-        }
-    }
-
-    var body: some View {
-        let r = store.day(date)
-        let aw = store.awake
-        let startH = min(aw.0, r.items.map(\.start).min() ?? aw.0) / 60
-        let endH = (max(aw.1, r.items.map(\.end).max() ?? aw.1) + 59) / 60
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Button(action: onBack) {
-                    HStack(spacing: 4) { Image(systemName: "chevron.left"); Text("整周") }.font(.system(size: 15, weight: .medium))
-                }
-                Spacer()
-                Text("\(Cal.md(date)) 周\(Cal.dayNames[Cal.weekday(date)])").font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
-                Spacer()
-                Button(showList ? "时间轴" : "列表") { showList.toggle() }
-                    .frame(minHeight: V4.touchTarget)
-            }
-            ForEach(r.issues) { i in
-                HStack(alignment: .top, spacing: 8) {
-                    Circle().fill(V4.warnDot).frame(width: 7, height: 7).padding(.top, 6)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(i.title).font(.system(size: 14, weight: .medium)).foregroundStyle(V4.ink)
-                        Text(i.detail).font(V4Font.meta).foregroundStyle(V4.t2)
-                    }
-                }
-            }
-            if showList {
-                Group16 {
-                    ForEach(r.items) { o in
-                        Button { router.sheet = .occ(o) } label: {
-                            ListRow(title: o.title, subtitle: "\(Cal.hm(o.start))–\(Cal.hm(o.end))")
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    if r.items.isEmpty {
-                        Text("这一天还没有安排").font(V4Font.meta).foregroundStyle(V4.t2)
-                            .frame(minHeight: V4.touchTarget)
-                    }
-                }
-            } else {
-                timeline(r.items, startH: startH, endH: endH)
-            }
-        }
-    }
-
-    private func timeline(_ items: [Occ], startH: Int, endH: Int) -> some View {
-        GeometryReader { geo in
-            let w = geo.size.width - gutter
-            ZStack(alignment: .topLeading) {
-                Color.clear
-                    .frame(width: w, height: CGFloat(endH - startH) * hourH)
-                    .contentShape(Rectangle())
-                    .offset(x: gutter)
-                    .onTapGesture(count: 1, coordinateSpace: .local) { p in
-                        let m = SlotMath.minute(forY: p.y, hourHeight: hourH, firstHour: startH)
-                        router.sheet = .quickAdd(QuickSlot(day: Cal.key(date), start: m))
-                    }
-                    .gesture(
-                        LongPressGesture(minimumDuration: 0.4)
-                            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-                            .onChanged { v in
-                                guard case .second(true, let d?) = v else { return }
-                                let a = SlotMath.minute(forY: d.startLocation.y, hourHeight: hourH, firstHour: startH)
-                                let b = SlotMath.minute(forY: d.location.y, hourHeight: hourH, firstHour: startH)
-                                sel = (min(a, b), max(a, b) + SlotMath.snap)
-                            }
-                            .onEnded { v in
-                                defer { sel = nil }
-                                guard case .second(true, let d?) = v, let s = sel, d.location.x > gutter - 20, d.location.x < w + gutter + 20 else { return }
-                                router.sheet = .quickAdd(QuickSlot(day: Cal.key(date), start: s.a, end: min(s.b, 24 * 60)))
-                            }
-                    )
-                    .accessibilityElement()
-                    .accessibilityLabel("这一天的空白时间，点一下新增，长按拖动框选一段")
-                    .accessibilityIdentifier("plan.dayBlank")
-                if let s = sel {
-                    RoundedRectangle(cornerRadius: 8).fill(V4.brand.opacity(0.22))
-                        .overlay(alignment: .topLeading) {
-                            Text("\(Cal.hm(s.a))–\(Cal.hm(s.b)) · \(Cal.dur(s.b - s.a))").font(.system(size: 12, weight: .semibold)).foregroundStyle(V4.brandInk).padding(4)
-                        }
-                        .frame(width: w, height: CGFloat(s.b - s.a) / 60 * hourH)
-                        .offset(x: gutter, y: CGFloat(s.a - startH * 60) / 60 * hourH)
-                        .allowsHitTesting(false)
-                }
-                ForEach(startH...endH, id: \.self) { h in
-                    Text("\(h):00").font(.system(size: 11)).foregroundStyle(V4.t3).monospacedDigit()
-                        .offset(y: CGFloat(h - startH) * hourH - 7)
-                        .allowsHitTesting(false)
-                    Rectangle().fill(V4.line).frame(width: w, height: 0.5).offset(x: gutter, y: CGFloat(h - startH) * hourH)
-                        .allowsHitTesting(false)
-                }
-                ForEach(items) { o in
-                    let p = store.palette(for: o)
-                    let bw = o.half ? w / 2 - 2 : w
-                    let bh = CGFloat(o.minutes) / 60 * hourH
-                    let movable = o.kind == .appt || o.kind == .task
-                    let live = drag?.id == o.id ? drag : nil
-                    let shown: (Int, Int) = {
-                        guard let l = live else { return (o.start, o.end) }
-                        return l.resize
-                            ? SlotMath.resized(start: o.start, end: o.end, deltaY: l.dy, hourHeight: hourH)
-                            : SlotMath.moved(start: o.start, end: o.end, deltaY: l.dy, hourHeight: hourH, firstHour: startH)
-                    }()
-                    let sh = CGFloat(shown.1 - shown.0) / 60 * hourH
-                    let label = HStack(alignment: .top, spacing: 6) {
-                        if bh >= 40 { Text(o.emoji).font(.system(size: 13)) }
-                        if bh >= 16 {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(o.title).font(V4Font.meta).lineLimit(1)
-                                if bh >= 32 || live != nil {
-                                    Text("\(Cal.hm(shown.0))–\(Cal.hm(shown.1))").font(.system(size: 11.5))
-                                }
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        if bh >= 16 && (o.conflictWith != nil || o.trimmedBy != nil) { Circle().fill(V4.warnDot).frame(width: 7, height: 7) }
-                    }
-                    .foregroundStyle(o.kind == .life ? V4.t2 : p.inkColor())
-                    .padding(.horizontal, 8).padding(.vertical, bh >= 40 ? 4 : 0)
-                    .frame(width: bw, height: live != nil ? sh : bh, alignment: .topLeading)
-                    .background(o.kind == .life ? V4.lifeFill : p.blockColor(), in: RoundedRectangle(cornerRadius: min(8, bh / 2), style: .continuous))
-                    .clipped()
-                    .opacity(store.isDone(o.key) ? 0.5 : 1)
-                    .shadow(color: .black.opacity(live != nil ? 0.18 : 0), radius: 8, y: 3)
-                    .scaleEffect(live != nil ? 1.02 : 1)
-                    let yOff = CGFloat((live != nil ? shown.0 : o.start) - startH * 60) / 60 * hourH
-                    Group {
-                        if movable {
-                            label
-                                .contentShape(Rectangle())
-                                .onTapGesture { router.sheet = .occ(o) }
-                                .gesture(
-                                    LongPressGesture(minimumDuration: 0.35)
-                                        .sequenced(before: DragGesture(minimumDistance: 0))
-                                        .onChanged { v in
-                                            if case .second(true, let d) = v {
-                                                drag = DragState(id: o.id, dy: d?.translation.height ?? 0, resize: false)
-                                            }
-                                        }
-                                        .onEnded { v in
-                                            if case .second(true, let d?) = v, abs(d.translation.width) < 140 {
-                                                commit(o, SlotMath.moved(start: o.start, end: o.end, deltaY: d.translation.height, hourHeight: hourH, firstHour: startH), in: items)
-                                            }
-                                            drag = nil
-                                        }
-                                )
-                                .overlay(alignment: .bottom) {
-                                    if bh >= 24 {
-                                        Capsule().fill(p.inkColor().opacity(0.35)).frame(width: 26, height: 4).padding(.bottom, 3)
-                                            .frame(width: bw, height: 22)
-                                            .contentShape(Rectangle())
-                                            .gesture(
-                                                DragGesture(minimumDistance: 4)
-                                                    .onChanged { drag = DragState(id: o.id, dy: $0.translation.height, resize: true) }
-                                                    .onEnded { d in
-                                                        commit(o, SlotMath.resized(start: o.start, end: o.end, deltaY: d.translation.height, hourHeight: hourH), in: items)
-                                                        drag = nil
-                                                    }
-                                            )
-                                    }
-                                }
-                                .accessibilityAddTraits(.isButton)
-                                .accessibilityIdentifier("plan.block." + o.title)
-                        } else {
-                            Button { router.sheet = .occ(o) } label: { label }.buttonStyle(.plain)
-                        }
-                    }
-                    .accessibilityLabel("\(o.title)，\(Cal.hm(o.start))至\(Cal.hm(o.end))")
-                    .offset(x: gutter + (o.half ? w / 2 + 2 : 0), y: yOff)
-                    .zIndex(live != nil ? 2 : 0)
-                    .animation(reduceMotion ? nil : Anim.soft, value: live != nil)
-                }
-                if Cal.key(date) == Cal.key(store.now) {
-                    let m = Cal.minute(store.now)
-                    if m >= startH * 60 && m <= endH * 60 {
-                        Rectangle().fill(V4.brand).frame(width: w, height: 1.5)
-                            .offset(x: gutter, y: CGFloat(m - startH * 60) / 60 * hourH)
-                    }
-                }
-            }
-        }
-        .frame(height: CGFloat(endH - startH) * hourH + 8)
     }
 }

@@ -59,7 +59,7 @@ struct ListsView: View {
         .sheet(isPresented: $arrangeBatch) { batchSheet }
         .confirmationDialog("事项操作", isPresented: presence($more), presenting: more) { item in
             if item.doneAt == nil {
-                Button("完成") { router.sheet = .finish(store.occ(for: item)) }
+                Button("完成") { router.complete(store.occ(for: item), store: store) }
                 Button("安排时间") { openEditor(item, schedule: true) }
             } else {
                 Button("补充记录") { router.sheet = .finish(store.occ(for: item)) }

@@ -1,5 +1,6 @@
 import SwiftUI
 import func DesignSystem.pgHapticsEnabled
+import enum DesignSystem.Sounds
 
 /// 全局界面状态：当前页、弹出的面板、提示条
 @MainActor
@@ -8,6 +9,8 @@ final class Router {
     var tab: AppTab
     var sheet: SheetRoute?
     var toast: ToastMsg?
+    /// 打勾完成后底部浮出的反馈条（感受、写一句、撤销）
+    var feedback: FeedbackMsg?
     var showFocus = false
     var pendingFocusReview: Occ?
     var planGoals = false
@@ -21,6 +24,7 @@ final class Router {
 
     /// 提示刚做的修改，带「撤销」（撤销按变更记录还原）
     func say(_ text: String, store: AppStore, undoable: Bool = true) {
+        feedback = nil
         toast = ToastMsg(text: text, undo: undoable ? store.data.changes.first?.id : nil)
     }
 
@@ -32,9 +36,26 @@ final class Router {
                   status.status == .skipped {
             say(status.status.title, store: store, undoable: false)
         } else {
-            sheet = .finish(occurrence)
+            complete(occurrence, store: store)
         }
     }
+
+    /// 直接完成，不打断；底部浮出反馈条，可以点感受、写一句或撤销。
+    func complete(_ occurrence: Occ, store: AppStore) {
+        guard let change = store.quickComplete(occurrence) else { return }
+        Sounds.play(.done)
+        toast = nil
+        feedback = FeedbackMsg(key: occurrence.key, title: occurrence.title, undo: change,
+                               asksOutcome: store.asksOutcome(occurrence))
+    }
+}
+
+struct FeedbackMsg: Identifiable, Equatable {
+    let id = UUID()
+    var key: String
+    var title: String
+    var undo: UUID
+    var asksOutcome: Bool
 }
 
 struct ToastMsg: Identifiable, Equatable {
@@ -44,7 +65,7 @@ struct ToastMsg: Identifiable, Equatable {
 }
 
 enum SheetRoute: Identifiable, Hashable {
-    case ai, settings, direction, template, issues(String)
+    case ai, settings, direction, template, issues(String), day(String)
     case occ(Occ)
     case task(TaskItem)
     case scheduleTask(TaskItem)
@@ -64,6 +85,7 @@ enum SheetRoute: Identifiable, Hashable {
         case .direction: "direction"
         case .template: "template"
         case .issues(let k): "issues" + k
+        case .day(let k): "day" + k
         case .occ(let o): "occ" + o.id
         case .task(let t): "task" + t.id.uuidString
         case .scheduleTask(let t): "schedule" + t.id.uuidString
@@ -102,10 +124,13 @@ public struct AppRootView: View {
         let st = AppStore(ephemeral: sample, sample: sample, fixedNow: fixed)
         let r = Router(tab: arg("-pg.tab").flatMap(AppTab.init(rawValue:)) ?? .today)
         r.planGoals = arg("-pg.plan") == "goals"
+        // 示例模式下每次启动都按参数定周视图样子（默认按天列表），截图和测试不受上一次切换影响
+        if sample { UserDefaults.standard.set(arg("-pg.week") == "grid", forKey: "plan.weekGrid") }
         switch arg("-pg.sheet") ?? "" {
         case "ai": r.sheet = .ai
         case "settings": r.sheet = .settings
         case "template": r.sheet = .template
+        case "day": r.sheet = .day(Cal.key(st.now))
         case "goal": if let g = st.activeGoals.first { r.sheet = .goal(g.id) }
         case "quick":
             if sample, let sampleOccurrence = st.day(st.now).items.first(where: { $0.kind == .task }) {
@@ -140,12 +165,19 @@ public struct AppRootView: View {
             Tab(AppTab.review.title, systemImage: "chart.bar", value: AppTab.review) {
                 ReviewView().background(V4.bg.ignoresSafeArea())
             }
-            Tab(AppTab.ai.title, systemImage: "sparkles", value: AppTab.ai) {
+            // AI 用系统的「搜索」位：iOS 26 会把它画成底栏右侧单独的圆
+            Tab(AppTab.ai.title, systemImage: "sparkles", value: AppTab.ai, role: .search) {
                 AISheet(embedded: true).background(V4.bg.ignoresSafeArea())
             }
         }
         .overlay(alignment: .bottom) {
-            if let t = router.toast {
+            if let f = router.feedback {
+                FeedbackBar(msg: f)
+                    .id(f.id)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .padding(.horizontal, V4.pad)
+                    .padding(.bottom, V4.navigationHeight + 14)
+            } else if let t = router.toast {
                 ToastView(
                     text: t.text,
                     undo: t.undo.map { id in
@@ -168,6 +200,7 @@ public struct AppRootView: View {
             }
         }
         .animation(Anim.smooth, value: router.toast)
+        .animation(Anim.smooth, value: router.feedback)
         .sensoryFeedback(.success, trigger: store.data.completions.count) { before, after in
             after > before && pgHapticsEnabled()
         }
@@ -240,6 +273,7 @@ struct SheetHost: View {
         case .direction: DirectionEditor()
         case .template: TemplateSheet()
         case .issues(let k): IssuesSheet(dayKeys: k.split(separator: ",").map(String.init))
+        case .day(let k): DaySheet(date: Cal.date(k))
         case .occ(let o): OccSheet(occ: o)
         case .task(let t): TaskEditor(task: t)
         case .scheduleTask(let t): TaskScheduleSheet(task: t)

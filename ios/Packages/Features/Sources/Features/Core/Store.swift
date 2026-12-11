@@ -317,6 +317,22 @@ final class AppStore {
         }
     }
 
+    /// 打勾直接完成：不弹面板。目标练习默认算进本周成果，反馈条里可以改。
+    @discardableResult
+    func quickComplete(_ o: Occ) -> UUID? {
+        complete(o, minutes: nil, countsForOutcome: asksOutcome(o))
+        return isDone(o.key) ? data.changes.first?.id : nil
+    }
+
+    /// 反馈条：记感受、一句话、是否算成果。只改传进来的那一项。
+    func setFeedback(_ key: String, feeling: Int? = nil, note: String? = nil, counts: Bool? = nil) {
+        guard var c = completion(key) else { return }
+        if let feeling { c.feeling = feeling }
+        if let note { c.note = note.isEmpty ? nil : note }
+        if let counts { c.countsForOutcome = counts }
+        commit("完成反馈：\(c.title)", upserts: [.completion(c)])
+    }
+
     func saveCompletion(_ completion: Completion) {
         commit("补充完成记录：\(completion.title)", upserts: [.completion(completion)])
     }

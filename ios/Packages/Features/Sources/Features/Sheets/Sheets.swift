@@ -52,7 +52,7 @@ struct OccSheet: View {
                     Text(done.minutes.map { "已完成 · 实际 " + Cal.dur($0) } ?? "已完成 · 实际未记录")
                         .font(.footnote).foregroundStyle(V4.t2)
                     HStack(spacing: 6) {
-                        shortcut("完成记录", "square.and.pencil") { router.sheet = .finish(occ) }
+                        shortcut("补充记录", "square.and.pencil") { router.sheet = .finish(occ) }
                         shortcut("撤销完成", "arrow.uturn.backward") {
                             store.uncomplete(occ.key)
                             router.say("已取消完成，可撤销", store: store)
@@ -95,7 +95,10 @@ struct OccSheet: View {
             dismiss()
             router.showFocus = true
         }
-        shortcut("完成", "checkmark") { router.sheet = .finish(occ) }
+        shortcut("完成", "checkmark") {
+            dismiss()
+            router.complete(occ, store: store)
+        }
         if let task {
             shortcut("安排", "calendar") { router.sheet = .scheduleTask(task) }
             shortcut("移动", "folder") { router.sheet = .moveTasks([task.id]) }
@@ -352,18 +355,23 @@ struct SettingsSheet: View {
                                displayedComponents: .hourAndMinute)
                     DatePicker("睡觉", selection: minuteBinding(Binding(get: { store.data.awakeEnd }, set: { store.setAwake(store.data.awakeStart, max($0, store.data.awakeStart + 60)) })),
                                displayedComponents: .hourAndMinute)
-                } header: { Text("清醒时间") } footer: { Text("空闲时间只在这段里算。") }.v4Row()
+                    settingLink("正常的一周", "repeat") { router.sheet = .template }
+                } header: { Text("我的作息") }.v4Row()
+                Section {
+                    settingLink("长期方向", "scope") { router.sheet = .direction }
+                    settingLink("人生领域", "square.grid.2x2") { router.sheet = .areas }
+                    settingLink("暂停的目标", "pause.circle") { router.sheet = .paused }
+                } header: { Text("目标") }.v4Row()
                 Section {
                     Toggle("触觉反馈", isOn: Binding(get: { Haptics.isEnabled }, set: { Haptics.isEnabled = $0 }))
                     Toggle("操作音效", isOn: Binding(get: { Sounds.isEnabled }, set: { Sounds.isEnabled = $0 }))
-                } header: { Text("反馈") } footer: { Text("音效只在完成勾选、专注结束、确认 AI 排期时响，跟随静音键，不打断其他音频。") }.v4Row()
+                } header: { Text("提醒和反馈") }.v4Row()
                 Section {
-                    Button("正常的一周") { router.sheet = .template }
-                    Button("长期方向") { router.sheet = .direction }
-                }.v4Row()
+                    LabeledContent("AI 服务", value: "还没接入")
+                } header: { Text("AI 助手") }.v4Row()
                 Section {
                     if let exportURL {
-                        ShareLink(item: exportURL) { Label("导出全部数据（JSON）", systemImage: "square.and.arrow.up") }
+                        ShareLink(item: exportURL) { Label("导出全部数据", systemImage: "square.and.arrow.up") }
                     } else {
                         Button { exportURL = store.exportURL() } label: { Label("准备导出数据", systemImage: "square.and.arrow.up") }
                     }
@@ -372,13 +380,12 @@ struct SettingsSheet: View {
                     Button("载入示例数据") { askSample = true }
                     Button("清空全部数据", role: .destructive) { askErase = true }
                 } header: { Text("数据") } footer: {
-                    Text("数据只存在这台手机上（\(store.data.tasks.count) 件事项、\(store.data.goals.count) 个目标、\(store.data.completions.count) 条完成记录）。每天自动备份到「文件」App → 我的 iPhone → 精进 → 备份；覆盖安装不会丢。删除 App 会连备份一起删，重要数据请导出到 iCloud 云盘或电脑。")
+                    Text("数据只存在这台手机上，每天自动备份到「文件」App 的「精进」文件夹。删除 App 会连备份一起删。")
                 }.v4Row()
                 Section {
                     LabeledContent("版本", value: (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") + " (" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") + ")")
-                    LabeledContent("AI 排期", value: "还没接入")
                     LabeledContent("云同步", value: "还没接入")
-                }.v4Row()
+                } header: { Text("关于") }.v4Row()
             }
             .confirmationDialog("载入示例会替换现在的全部安排、目标和事项。", isPresented: $askSample, titleVisibility: .visible) {
                 Button("替换成示例", role: .destructive) {
@@ -414,6 +421,18 @@ struct SettingsSheet: View {
                 Text("\(pendingName)\n里面有 \(pending.map(AppStore.summary) ?? "")。\n现在的数据会先自动另存一份。")
             }
         }
+    }
+
+    private func settingLink(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Label(title, systemImage: symbol).foregroundStyle(V4.ink)
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(V4.t3)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func load(_ url: URL) {

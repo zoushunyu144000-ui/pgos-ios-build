@@ -75,7 +75,7 @@ enum V4 {
     static let cardInset: CGFloat = 10
     static let cardSpacing: CGFloat = 4
     static let weekHourHeights: [CGFloat] = [27, 33, 40]
-    static let defaultWeekZoom = 1
+    static let defaultWeekZoom = 2
     static let panelRadius: CGFloat = 16
     static let focusRing: CGFloat = 256
     static let focusRingStroke: CGFloat = 22

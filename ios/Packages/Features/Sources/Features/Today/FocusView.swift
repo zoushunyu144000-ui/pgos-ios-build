@@ -113,6 +113,7 @@ struct FinishSheet: View {
     @State private var nextStep = ""
     @State private var countsOutcome = false
     @State private var expanded = false
+    @State private var feeling: Int?
     @State private var initialized = false
 
     var body: some View {
@@ -130,26 +131,28 @@ struct FinishSheet: View {
                 }
                 .accessibilityIdentifier("completion.header")
 
-                if expanded {
-                    TextField("实际耗时（分钟）", text: $actual).keyboardType(.numberPad)
-                        .accessibilityIdentifier("completion.actual")
-                    TextField("完成结果", text: $result, axis: .vertical)
-                    TextField("一句话备注", text: $note, axis: .vertical)
-                    TextField("遇到的困难", text: $difficulty, axis: .vertical)
-                    TextField("下一步行动", text: $nextStep, axis: .vertical)
-                } else {
-                    Text("实际耗时 · " + (actualMinutes.map(Cal.dur) ?? "未记录"))
-                        .font(.footnote).foregroundStyle(V4.t2)
+                HStack(spacing: 8) {
+                    ForEach(Feeling.all) { f in
+                        Button { feeling = feeling == f.value ? nil : f.value } label: {
+                            Text(f.emoji).font(.system(size: 24))
+                                .frame(maxWidth: .infinity, minHeight: V4.touchTarget)
+                                .background(feeling == f.value ? V4.brandSoft : V4.soft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(f.label)
+                        .accessibilityAddTraits(feeling == f.value ? .isSelected : [])
+                    }
                 }
-                Button(expanded ? "收起补记" : "补充记录") { expanded.toggle() }
-                    .frame(minHeight: V4.touchTarget)
-                    .accessibilityIdentifier("completion.expand")
+                TextField("写一句（可不填）", text: $note, axis: .vertical)
+                    .accessibilityIdentifier("completion.note")
+                TextField("实际用了多少分钟（可不填）", text: $actual).keyboardType(.numberPad)
+                    .accessibilityIdentifier("completion.actual")
                 if store.asksOutcome(occ) || existing?.countsForOutcome == true {
                     Toggle("计入本周成果", isOn: $countsOutcome)
                         .font(.subheadline)
                 }
 
-                PillButton(title: existing == nil ? (expanded ? "完成并保存" : "直接完成") : "保存记录") {
+                PillButton(title: existing == nil ? "完成" : "保存记录") {
                     saveRecord()
                 }
                 .disabled(!actual.isEmpty && actualMinutes == nil)
@@ -176,6 +179,9 @@ struct FinishSheet: View {
                 difficulty = existing.difficulty ?? ""
                 nextStep = existing.nextStep ?? ""
                 countsOutcome = existing.countsForOutcome
+                feeling = existing.feeling
+            } else {
+                countsOutcome = store.asksOutcome(occ)
             }
         }
     }
@@ -193,12 +199,17 @@ struct FinishSheet: View {
             existing.difficulty = cleaned(difficulty)
             existing.nextStep = cleaned(nextStep)
             existing.countsForOutcome = countsOutcome
+            existing.feeling = feeling
             store.saveCompletion(existing)
         } else {
             store.complete(occ, minutes: actualMinutes, countsForOutcome: countsOutcome,
                            note: cleaned(note), difficulty: cleaned(difficulty), nextStep: cleaned(nextStep),
                            result: cleaned(result))
             guard store.isDone(occ.key) else { dismiss(); return }
+            if let feeling, var saved = store.completion(occ.key) {
+                saved.feeling = feeling
+                store.saveCompletion(saved)
+            }
             Sounds.play(.done)
         }
         router.say("完成记录已保存，可撤销", store: store)

@@ -7,21 +7,24 @@ final class TakeoverFlows: XCTestCase {
         try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
     }
 
-    private func launch(tab: String = "today") -> XCUIApplication {
+    private func launch(tab: String = "today", weekGrid: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-pg.sample", "-pg.now", "2026-12-09T07:12", "-pg.tab", tab]
+        app.launchArguments = ["-pg.sample", "-pg.now", "2026-12-09T07:12", "-pg.tab", tab,
+                               "-pg.week", weekGrid ? "grid" : "list"]
         app.launch()
         return app
     }
 
-    func testFiveTabsAndCompactTaskCompletion() {
+    func testTabsAndQuickCompletionFeedback() {
         let app = launch()
         let bar = app.tabBars.firstMatch
-        let tabs = ["今天", "计划", "清单", "回顾", "AI助手"].map { bar.buttons[$0] }
-        XCTAssertTrue(tabs[4].waitForExistence(timeout: 8))
-        XCTAssertEqual(bar.buttons.count, 5)
+        let tabs = ["今天", "计划", "清单", "回顾"].map { bar.buttons[$0] }
+        XCTAssertTrue(tabs[3].waitForExistence(timeout: 8))
         XCTAssertEqual(tabs.map(\.frame.minX), tabs.map(\.frame.minX).sorted())
-        tabs[4].tap()
+        let ai = app.buttons["AI助手"].firstMatch
+        XCTAssertTrue(ai.waitForExistence(timeout: 4))
+        XCTAssertGreaterThan(ai.frame.minX, tabs[3].frame.maxX)
+        ai.tap()
         XCTAssertTrue(app.staticTexts["模型尚未接入"].waitForExistence(timeout: 4))
         tabs[0].tap()
 
@@ -35,16 +38,12 @@ final class TakeoverFlows: XCTestCase {
         attach(app, "精进 · 快速详情")
 
         complete.tap()
-        let save = app.buttons["completion.save"]
-        XCTAssertTrue(save.waitForExistence(timeout: 4))
-        attach(app, "精进 · 完成面板")
-        save.tap()
-        let undo = app.buttons["toast.undo"]
-        let canTapUndo = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: undo)
-        XCTAssertEqual(XCTWaiter.wait(for: [canTapUndo], timeout: 8), .completed)
-        let undoDisappeared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: undo)
-        undoDisappeared.isInverted = true
-        XCTAssertEqual(XCTWaiter.wait(for: [undoDisappeared], timeout: 9), .completed)
+        let happy = app.buttons["feedback.feeling.3"]
+        XCTAssertTrue(happy.waitForExistence(timeout: 4))
+        happy.tap()
+        attach(app, "精进 · 完成反馈条")
+        let undo = app.buttons["feedback.undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 4))
         undo.tap()
         XCTAssertTrue(active.waitForExistence(timeout: 4))
 
@@ -182,7 +181,7 @@ final class TakeoverFlows: XCTestCase {
     /// 老板 12-09 真机反馈：周视图不能直接点空闲时间新增。
     /// 流程：计划页 → 点周视图空白 → 弹出轻量新增（日期时间已带好）→ 填名字、选 60 分钟 → 保存 → 周视图里出现这一条
     func testWeekBlankTapQuickAddAppears() {
-        let app = launch(tab: "plan")
+        let app = launch(tab: "plan", weekGrid: true)
         let blank = app.descendants(matching: .any).matching(identifier: "plan.weekBlank").firstMatch
         XCTAssertTrue(blank.waitForExistence(timeout: 10), app.debugDescription)
         // iPhone 13 上七列完整落在看板内。直接以空白层自身为坐标系，点击
@@ -213,7 +212,7 @@ final class TakeoverFlows: XCTestCase {
 
     /// 只输出周看板点按链路的可观测数据，不把诊断结果作为测试成败条件。
     func testWeekBlankTapDiagnostics() {
-        let app = launch(tab: "plan")
+        let app = launch(tab: "plan", weekGrid: true)
 
         func logProbe(_ step: String) {
             Thread.sleep(forTimeInterval: 2)
@@ -253,16 +252,22 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(true)
     }
 
-    func testViewedWeekOpensSelectedDayList() {
+    /// 第二版：周视图默认是按天文字列表，点某天打开「这一天」半屏（和今天页同一条时间线）。
+    func testWeekListOpensDaySheet() {
         let app = launch(tab: "plan")
         let next = app.buttons["下一周"]
         XCTAssertTrue(next.waitForExistence(timeout: 10))
         next.tap()
-        app.buttons["放大周一"].tap()
-        let list = app.buttons["列表"]
-        XCTAssertTrue(list.waitForExistence(timeout: 5))
-        list.tap()
-        XCTAssertTrue(app.buttons["时间轴"].exists)
-        XCTAssertTrue(app.staticTexts["上班"].exists)
+        let monday = app.descendants(matching: .any).matching(identifier: "plan.day.0").firstMatch
+        XCTAssertTrue(monday.waitForExistence(timeout: 5), app.debugDescription)
+        monday.tap()
+        XCTAssertTrue(app.buttons["day.add"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["上班"].exists, app.debugDescription)
+        app.buttons["关闭"].tap()
+        // 切到时间格再切回来
+        app.buttons["plan.weekMode"].tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "plan.weekBlank").firstMatch.waitForExistence(timeout: 5))
+        app.buttons["plan.weekMode"].tap()
+        XCTAssertTrue(monday.waitForExistence(timeout: 5))
     }
 }

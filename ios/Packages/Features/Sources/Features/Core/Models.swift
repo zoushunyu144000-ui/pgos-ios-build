@@ -139,6 +139,8 @@ struct Completion: Codable, Sendable, Identifiable, Hashable {
     var occurrenceID: String? = nil
     var result: String? = nil
     var reviewTimeKind: OccKind? = nil
+    /// 完成后的感受：1 吃力、2 还行、3 顺利。不点就是 nil。
+    var feeling: Int? = nil
 }
 
 /// 计时记录（真实开始、结束）
