@@ -400,7 +400,7 @@ struct DayStrip: View {
             GeometryReader { g in
                 let w = g.size.width
                 let span = CGFloat(max(1, r.1 - r.0))
-                func x(_ m: Int) -> CGFloat { CGFloat(m - r.0) / span * w }
+                let x: (Int) -> CGFloat = { CGFloat($0 - r.0) / span * w }
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: 7, style: .continuous).fill(V4.soft)
                     ForEach(segments) { s in
