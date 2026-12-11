@@ -50,7 +50,7 @@ struct SwipeTaskRow<Content: View>: View {
                 }
             }
             .simultaneousGesture(swipe)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: position)
+            .animation(reduceMotion ? nil : Anim.follow, value: position)
             .onChange(of: revealed) { _, value in if value != id { position = 0 } }
     }
 

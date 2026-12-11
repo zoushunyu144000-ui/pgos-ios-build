@@ -123,7 +123,7 @@ struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
+            .animation(Anim.quick, value: configuration.isPressed)
     }
 }
 
@@ -283,7 +283,7 @@ struct TaskCard: View {
             }
         }
         .modifier(V8CardMod(radius: 14))
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: done)
+        .animation(reduceMotion ? nil : Anim.quick, value: done)
     }
 }
 
@@ -393,7 +393,7 @@ struct BottomBar: View {
         HStack(spacing: 0) {
             ForEach(AppTab.allCases, id: \.self) { t in
                 Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.78)) { tab = t }
+                    withAnimation(reduceMotion ? nil : Anim.quick) { tab = t }
                 } label: {
                     icon(t)
                         .font(.system(size: 20))

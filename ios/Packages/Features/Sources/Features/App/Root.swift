@@ -167,7 +167,7 @@ public struct AppRootView: View {
                 .padding(.bottom, V4.navigationHeight + 14)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: router.toast)
+        .animation(Anim.smooth, value: router.toast)
         .sensoryFeedback(.success, trigger: store.data.completions.count) { before, after in
             after > before && pgHapticsEnabled()
         }

@@ -20,7 +20,7 @@ struct Collapsible<Content: View>: View {
             .opacity(open ? 1 : 0)
             .allowsHitTesting(open)
             .accessibilityHidden(!open)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: open)
+            .animation(reduceMotion ? nil : Anim.smooth, value: open)
     }
 }
 

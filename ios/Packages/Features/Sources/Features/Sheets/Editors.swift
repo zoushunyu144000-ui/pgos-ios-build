@@ -89,7 +89,7 @@ struct TaskEditor: View {
                     TextField("为什么做（可不填）", text: $t.why)
                 }.v4Row()
                 Section {
-                    Toggle("有截止日期", isOn: $hasDeadline.animation())
+                    Toggle("有截止日期", isOn: $hasDeadline.animation(Anim.smooth))
                     if hasDeadline { DatePicker("截止", selection: $deadline) }
                 } footer: { Text("截止日期是最晚完成的时间；什么时候做在下面单独排。") }.v4Row()
                 Section {
@@ -131,7 +131,7 @@ struct TaskEditor: View {
                     }
                 }.v4Row()
                 Section {
-                    Toggle("排进日程", isOn: $scheduled.animation())
+                    Toggle("排进日程", isOn: $scheduled.animation(Anim.smooth))
                     if scheduled {
                         DatePicker("哪天", selection: $day, displayedComponents: .date)
                         DatePicker("开始", selection: minuteBinding($start), displayedComponents: .hourAndMinute)
@@ -152,7 +152,7 @@ struct TaskEditor: View {
                                         return
                                     }
                                     day = d; start = s.start; end = s.end
-                                    withAnimation { scheduled = true }
+                                    withAnimation(Anim.smooth) { scheduled = true }
                                     suggestion = nil
                                 }
                                 .fontWeight(.semibold)

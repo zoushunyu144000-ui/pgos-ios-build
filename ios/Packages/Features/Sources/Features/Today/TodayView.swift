@@ -76,7 +76,7 @@ struct TodayView: View {
                     Button { router.sheet = .direction } label: { Label("今年方向：\(store.data.direction.text)", systemImage: "scope") }
                 }
                 if !isToday {
-                    Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { dayOffset = 0 } } label: { Label("回到今天", systemImage: "arrow.uturn.backward") }
+                    Button { withAnimation(Anim.smooth) { dayOffset = 0 } } label: { Label("回到今天", systemImage: "arrow.uturn.backward") }
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold)).foregroundStyle(V4.ink)
@@ -139,7 +139,7 @@ struct TodayView: View {
                 let k = Cal.key(d)
                 let sel = k == Cal.key(date)
                 Button {
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) {
+                    withAnimation(Anim.smooth) {
                         dayOffset = Cal.cal.dateComponents([.day], from: Cal.cal.startOfDay(for: store.now), to: d).day ?? 0
                     }
                 } label: {

@@ -5,7 +5,11 @@ import Observation
 @MainActor
 @Observable
 final class AppStore {
-    private(set) var data = AppData()
+    private(set) var data = AppData() {
+        didSet { scheduleCache.removeAll(keepingCapacity: true) }
+    }
+    /// 按天缓存排好的日程。数据一变就清空；界面刷新（比如专注计时每秒一跳）不再重算整周。
+    @ObservationIgnored private var scheduleCache: [String: (items: [Occ], issues: [Issue])] = [:]
     /// 截图 / 演示用：不落盘
     let ephemeral: Bool
     let backupsEnabled: Bool
@@ -188,7 +192,15 @@ final class AppStore {
 
     func monday(offset: Int) -> Date { Cal.add(Cal.monday(of: now), days: offset * 7) }
 
-    func day(_ d: Date) -> (items: [Occ], issues: [Issue]) { Schedule.build(day: d, data: data) }
+    func day(_ d: Date) -> (items: [Occ], issues: [Issue]) {
+        let snapshot = data // 读一次 data，界面才会在数据变化时刷新
+        let k = Cal.key(d)
+        if let hit = scheduleCache[k] { return hit }
+        let built = Schedule.build(day: d, data: snapshot)
+        if scheduleCache.count > 120 { scheduleCache.removeAll(keepingCapacity: true) }
+        scheduleCache[k] = built
+        return built
+    }
 
     func week(offset: Int) -> [(date: Date, items: [Occ], issues: [Issue])] {
         let m = monday(offset: offset)

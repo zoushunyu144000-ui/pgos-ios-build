@@ -29,7 +29,7 @@ struct ReorderableStack<Item: Identifiable, Row: View>: View where Item.ID == UU
                                 radius: 8, y: 4)
                         .offset(y: offset(item.id))
                 }
-                    .animation(source == item.id || reduceMotion ? nil : .easeOut(duration: 0.18), value: destination)
+                    .animation(source == item.id || reduceMotion ? nil : Anim.smooth, value: destination)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { bounds[item.id] = $0 }
                     .zIndex(source == item.id ? 1 : 0)
                     .simultaneousGesture(drag(item.id), isEnabled: canMove(item))

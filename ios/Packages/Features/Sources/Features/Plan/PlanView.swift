@@ -29,7 +29,7 @@ struct PlanView: View {
                 if router.planGoals {
                     GoalsList()
                 } else if let d = zoomDay {
-                    DayZoom(date: d) { withAnimation(.easeInOut(duration: 0.25)) { zoomDay = nil } }
+                    DayZoom(date: d) { withAnimation(Anim.smooth) { zoomDay = nil } }
                 } else {
                     weekBoard
                 }
@@ -51,8 +51,8 @@ struct PlanView: View {
                     .font(V4Font.cardTitle).foregroundStyle(V4.ink)
                     .accessibilityLabel("\(weekTitle)，\(Cal.md(mon))至\(Cal.md(Cal.add(mon, days: 6)))")
                 Spacer()
-                RoundButton(symbol: "chevron.left", label: "上一周") { withAnimation(.easeInOut(duration: 0.25)) { weekOffset -= 1 } }
-                RoundButton(symbol: "chevron.right", label: "下一周") { withAnimation(.easeInOut(duration: 0.25)) { weekOffset += 1 } }
+                RoundButton(symbol: "chevron.left", label: "上一周") { withAnimation(Anim.smooth) { weekOffset -= 1 } }
+                RoundButton(symbol: "chevron.right", label: "下一周") { withAnimation(Anim.smooth) { weekOffset += 1 } }
             }
 
             if !issues.isEmpty {
@@ -68,7 +68,7 @@ struct PlanView: View {
                 .buttonStyle(.plain)
             }
 
-            WeekBoard(week: week.map { ($0.date, $0.items) }, onDay: { d in withAnimation(.easeInOut(duration: 0.25)) { zoomDay = d } },
+            WeekBoard(week: week.map { ($0.date, $0.items) }, onDay: { d in withAnimation(Anim.smooth) { zoomDay = d } },
                       onOcc: { router.sheet = .occ($0) },
                       onSlot: { router.sheet = .quickAdd($0) },
                       onMove: { occurrence, day, start, end in
@@ -93,7 +93,7 @@ struct ModeSwitch: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach([false, true], id: \.self) { g in
-                Button { withAnimation(.easeInOut(duration: 0.2)) { goals = g } } label: {
+                Button { withAnimation(Anim.quick) { goals = g } } label: {
                     Text(g ? "目标" : "本周").font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(goals == g ? V4.ink : V4.t3)
                         .frame(width: 56, height: 30)
@@ -326,7 +326,7 @@ struct WeekBoard: View {
                 if scale < 0.92 { zoomLevel = max(0, zoomLevel - 1) }
             }
         )
-        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86), value: zoomLevel)
+        .animation(reduceMotion ? nil : Anim.smooth, value: zoomLevel)
         .padding(.vertical, 8)
         .v4Card(18)
     }
@@ -407,7 +407,7 @@ struct WeekBoard: View {
                     .accessibilityHint("固定安排已锁定，点按查看详情")
             }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.86), value: drag)
+        .animation(reduceMotion ? nil : Anim.follow, value: drag)
         .accessibilityLabel("\(o.title) \(Cal.hm(shown.0)) 到 \(Cal.hm(shown.1))")
     }
 
@@ -652,7 +652,7 @@ struct DayZoom: View {
                     .accessibilityLabel("\(o.title)，\(Cal.hm(o.start))至\(Cal.hm(o.end))")
                     .offset(x: gutter + (o.half ? w / 2 + 2 : 0), y: yOff)
                     .zIndex(live != nil ? 2 : 0)
-                    .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.85), value: live != nil)
+                    .animation(reduceMotion ? nil : Anim.soft, value: live != nil)
                 }
                 if Cal.key(date) == Cal.key(store.now) {
                     let m = Cal.minute(store.now)

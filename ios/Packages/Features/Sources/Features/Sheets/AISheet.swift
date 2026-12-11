@@ -50,7 +50,7 @@ struct AISheet: View {
                         TextField("要做什么？", text: $title, axis: .vertical)
                             .font(.system(size: 17)).focused($typing).lineLimit(1...3)
                         Divider()
-                        Toggle("有截止日期", isOn: $hasDeadline.animation())
+                        Toggle("有截止日期", isOn: $hasDeadline.animation(Anim.smooth))
                         if hasDeadline { DatePicker("截止", selection: $deadline) }
                         Stepper("大约要 \(Cal.dur(estimate))", value: $estimate, in: 5...480, step: 5)
                     }

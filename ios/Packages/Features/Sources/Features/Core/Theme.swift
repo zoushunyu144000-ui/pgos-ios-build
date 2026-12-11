@@ -147,8 +147,25 @@ enum V4Font {
     static let nowTitle = Font.system(size: 17, weight: .semibold)
     static let cardTitle = Font.system(size: 14, weight: .semibold)
     static let body = Font.system(size: 15)
-    static let meta = Font.system(size: 11.5)
+    static let meta = Font.system(size: 12)
     static let cap = Font.system(size: 12, weight: .semibold)
     static let pill = Font.system(size: 12, weight: .medium)
     static func num(_ s: CGFloat) -> Font { .system(size: s, design: .serif) }
+}
+
+/// 全 App 只用这 5 种动效（docs/05）。页面里不再自己写时长和弹簧参数。
+enum Anim {
+    /// 按下、勾选、切换选中
+    static let quick = Animation.spring(duration: 0.25, bounce: 0.1)
+    /// 展开收起、换周换天、提示条进出
+    static let smooth = Animation.spring(duration: 0.35, bounce: 0)
+    /// 完成后的回弹、拖动松手落位
+    static let soft = Animation.spring(duration: 0.45, bounce: 0.2)
+    /// 拖动跟手
+    static let follow = Animation.interactiveSpring(response: 0.25, dampingFraction: 0.86)
+    /// 系统开了「减少动态效果」时用的短淡入淡出
+    static let fade = Animation.easeInOut(duration: 0.2)
+
+    /// 开了减少动态效果：位移类动画换成淡入淡出
+    static func calm(_ a: Animation, _ reduceMotion: Bool) -> Animation { reduceMotion ? fade : a }
 }
