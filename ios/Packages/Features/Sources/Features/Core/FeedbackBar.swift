@@ -25,7 +25,7 @@ struct FeedbackBar: View {
                     router.feedback = nil
                 }
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Color(uiColor: UIColor(v4: 0xB9AAFF)))
+                .foregroundStyle(V4.brandInk)
                 .frame(minWidth: V4.touchTarget, minHeight: 32)
                 .accessibilityIdentifier("feedback.undo")
             }
@@ -36,7 +36,7 @@ struct FeedbackBar: View {
                         .submitLabel(.done)
                         .onSubmit(save)
                         .padding(.horizontal, 12).frame(minHeight: 36)
-                        .background(V4.bg.opacity(0.14), in: Capsule())
+                        .background(V4.soft, in: Capsule())
                         .accessibilityIdentifier("feedback.note")
                     Button("保存", action: save)
                         .font(.subheadline.weight(.semibold))
@@ -51,7 +51,7 @@ struct FeedbackBar: View {
                         } label: {
                             Text(f.emoji).font(.system(size: 20))
                                 .frame(width: 38, height: 34)
-                                .background(on ? V4.bg.opacity(0.22) : .clear, in: Capsule())
+                                .background(on ? V4.brandSoft : .clear, in: Capsule())
                         }
                         .accessibilityLabel(f.label)
                         .accessibilityAddTraits(on ? .isSelected : [])
@@ -81,10 +81,11 @@ struct FeedbackBar: View {
                 }
             }
         }
-        .foregroundStyle(V4.bg)
+        .foregroundStyle(V4.ink)
         .buttonStyle(.plain)
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(V4.ink, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        // 跟随白天 / 黑夜模式：白天白卡黑字，黑夜深卡浅字
+        .v4Card(20, strong: true)
         .task(id: [writing ? 1 : 0, tick]) {
             // 没在写的时候，6 秒后自己收起
             guard !writing else { return }

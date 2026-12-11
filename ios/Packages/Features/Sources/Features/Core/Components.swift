@@ -287,38 +287,155 @@ struct TaskCard: View {
     }
 }
 
+/// 生活必需（通勤、吃饭）：时间轴上一行小字；被别的安排占了就用橙色标出来，点一下看怎么处理
 struct LifeRow: View {
-    var time: String
     var title: String
-    var body: some View {
-        HStack(spacing: 10) {
-            Text(time).frame(width: 40, alignment: .leading).monospacedDigit()
-            Text(title)
-            Spacer()
-        }
-        .font(.caption).foregroundStyle(V4.t2).frame(minHeight: 26)
-    }
-}
-
-struct FreeRow: View {
-    var time: String
-    var minutes: Int
-    var action: () -> Void
+    var warning: String? = nil
+    var action: () -> Void = {}
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Text(time).frame(width: 40, alignment: .leading).monospacedDigit().foregroundStyle(V4.t3)
-                Text("空闲 \(Cal.dur(minutes))").foregroundStyle(V4.t2)
-                Spacer()
-                Text("安排").fontWeight(.semibold).foregroundStyle(V4.brandInk)
+                Text(title).foregroundStyle(V4.t2)
+                if let warning { Text(warning).foregroundStyle(V4.deadline) }
+                Spacer(minLength: 0)
             }
-            .font(.system(size: 13.5)).padding(.leading, 12).padding(.trailing, 13).frame(minHeight: V4.touchTarget).contentShape(Rectangle())
+            .font(.system(size: 13)).frame(minHeight: 30).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(warning == nil)
     }
 }
 
-/// 分组列表（白底圆角 16）
+/// 空闲：时间轴上一行，右边一个「＋ 加一件」，点开从清单里挑一件或自己写一件
+struct FreeRow: View {
+    var minutes: Int
+    var action: () -> Void
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("空闲 \(Cal.dur(minutes))").font(.system(size: 13)).foregroundStyle(V4.t3)
+            Spacer(minLength: 0)
+            Button(action: action) {
+                Label("加一件", systemImage: "plus").font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(V4.brandInk)
+                    .padding(.horizontal, 12).frame(height: 30)
+                    .background(V4.brandSoft, in: Capsule())
+                    .frame(minHeight: V4.touchTarget).contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityIdentifier("today.free.add")
+            .accessibilityLabel("在这段空闲里加一件事")
+        }
+    }
+}
+
+/// 竖线时间轴的一行：左边开始时间，中间竖线 + 圆点，右边内容。竖线由每行的背景接起来。
+struct RailRow<Content: View>: View {
+    enum Dot { case small, big(Color) }
+    var time: String
+    var dot: Dot
+    var highlight = false
+    @ViewBuilder var content: Content
+    private let timeW: CGFloat = 42
+    private let railW: CGFloat = 18
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(time)
+                .font(isBig ? .system(size: 13, weight: .medium) : .system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(highlight ? V4.brandInk : isBig ? V4.meta2 : V4.t3)
+                .frame(width: timeW, alignment: .trailing)
+                .padding(.top, isBig ? 17 : 8)
+            ZStack(alignment: .top) {
+                Color.clear
+                switch dot {
+                case .small:
+                    Circle().fill(V4.dash).frame(width: 6, height: 6).padding(.top, 13)
+                case .big(let c):
+                    Circle().fill(c).frame(width: 11, height: 11)
+                        .overlay(Circle().strokeBorder(highlight ? V4.brand : V4.bg, lineWidth: 2))
+                        .padding(.top, 20)
+                }
+            }
+            .frame(width: railW)
+            .background(alignment: .center) { Rectangle().fill(V4.line).frame(width: 2) }
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var isBig: Bool { if case .big = dot { true } else { false } }
+}
+
+/// 今天一整天的横条：从起床到睡前，每件事按真实长短画一段，竖线是现在
+struct DayStrip: View {
+    struct Segment: Identifiable {
+        let id: String
+        let start: Int, end: Int
+        let color: Color, ink: Color
+        let label: String
+    }
+    var segments: [Segment]
+    var awake: (Int, Int)
+    var nowMin: Int?
+    var title: String
+    var trailing: String
+
+    private var range: (Int, Int) {
+        let lo = min(awake.0, segments.map(\.start).min() ?? awake.0)
+        let hi = max(awake.1, segments.map(\.end).max() ?? awake.1)
+        return ((lo / 60) * 60, min(24 * 60, ((hi + 59) / 60) * 60))
+    }
+
+    var body: some View {
+        let r = range
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).foregroundStyle(V4.t2)
+                Spacer()
+                Text(trailing).foregroundStyle(V4.t2).monospacedDigit()
+            }
+            .font(.caption)
+            GeometryReader { g in
+                let w = g.size.width
+                let span = CGFloat(max(1, r.1 - r.0))
+                func x(_ m: Int) -> CGFloat { CGFloat(m - r.0) / span * w }
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(V4.soft)
+                    ForEach(segments) { s in
+                        let x0 = x(max(s.start, r.0)), x1 = x(min(s.end, r.1))
+                        RoundedRectangle(cornerRadius: 5, style: .continuous).fill(s.color)
+                            .frame(width: max(2, x1 - x0 - 1), height: 18)
+                            .overlay {
+                                if x1 - x0 >= CGFloat(s.label.count) * 11 + 8 {
+                                    Text(s.label).font(.system(size: 10.5, weight: .medium)).foregroundStyle(s.ink).lineLimit(1)
+                                }
+                            }
+                            .offset(x: x0 + 0.5, y: 2)
+                    }
+                    if let n = nowMin, n >= r.0, n <= r.1 {
+                        Capsule().fill(V4.brand).frame(width: 2, height: 28).offset(x: x(n) - 1, y: -3)
+                    }
+                }
+            }
+            .frame(height: 22)
+            GeometryReader { g in
+                let span = CGFloat(max(1, r.1 - r.0))
+                ForEach(Array(stride(from: ((r.0 + 179) / 180) * 180, through: r.1, by: 180)), id: \.self) { m in
+                    Text("\(m / 60)").font(.system(size: 9.5)).foregroundStyle(V4.t3).monospacedDigit()
+                        .fixedSize()
+                        .position(x: CGFloat(m - r.0) / span * g.size.width, y: 6)
+                }
+            }
+            .frame(height: 12)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title + "，" + trailing)
+        .accessibilityIdentifier("today.dayStrip")
+    }
+}
+
 struct Group16<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {

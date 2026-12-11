@@ -1,12 +1,11 @@
 import SwiftUI
 
-/// 「今天」页 · 第 8 版（照 Tiimo）：玻璃小按钮 + 大号衬线星期 + 周条 + 随时 / 早上 / 白天 / 晚上 可收起分组。
-/// 有截止日期、还没排时间的事永远在最上面的「随时」里，不会丢。完成的事留在原位划掉。
+/// 「今天」页 · 第 9 版：大号星期 + 周条 + 一天概览条 + 一条竖线的时间轴 + 底部「随时做」。
+/// 有截止日期、还没排时间的事放在底部「随时做」里，不会丢。完成的事留在原位划掉。
 struct TodayView: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @State private var dayOffset = 0
-    @State private var showRules = false
     @State private var compactDate = false
     @Namespace private var weekNS
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize = V4Font.todayTitleSize
@@ -17,9 +16,6 @@ struct TodayView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     topBar
                     weekStrip
-                    if store.practiceGoal != nil {
-                        practiceCard
-                    }
                     if store.data.isEmpty {
                         EmptyStart()
                     } else {
@@ -128,45 +124,6 @@ struct TodayView: View {
             }
         }
         .padding(.horizontal, -2)
-    }
-
-
-    private var practiceCard: some View {
-        VStack(spacing: 0) {
-            if let goal = store.practiceGoal {
-                practice(goal)
-            }
-        }
-        .modifier(V8CardMod(radius: 18))
-    }
-
-    private func practice(_ g: Goal) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { showRules.toggle() } label: {
-                HStack(spacing: 10) {
-                    Glyph(emoji: g.emoji, tint: V4.brandSoft, size: V4.taskGlyph)
-                    Text("今日精进 · \(g.practiceTheme)").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(V4.ink).lineLimit(1)
-                    Spacer()
-                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(V4.t2)
-                        .rotationEffect(.degrees(showRules ? 0 : -90))
-                }
-                .padding(.horizontal, 11).frame(minHeight: V4.touchTarget)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("practice.rules")
-            Collapsible(open: showRules) {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(g.practiceRules.enumerated()), id: \.offset) { i, r in
-                        HStack(alignment: .top, spacing: 8) {
-                            Text("\(i + 1)").font(.system(size: 12, weight: .semibold)).foregroundStyle(V4.brandInk).frame(width: 14)
-                            Text(r).font(.system(size: 14)).foregroundStyle(V4.ink)
-                        }
-                    }
-                }
-                .padding(.horizontal, 14).padding(.bottom, 12)
-            }
-        }
     }
 }
 

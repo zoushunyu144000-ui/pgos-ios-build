@@ -1,14 +1,14 @@
 import SwiftUI
 
 /// 一天的时间线：今天页和「这一天」半屏共用。
-/// primary 为 true 时（今天页）显示专注条和「随时」；半屏只看这一天的安排。
+/// 一条竖线串起来：顶部一天概览条，下面每件事一样高（长事件不拉高，真实比例看概览条），空闲处可以直接加事；
+/// primary 为 true 时（今天页）显示专注条和底部「随时做」；半屏只看这一天的安排。
 struct DayTimeline: View {
     var date: Date
     var primary: Bool = true
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var shut: Set<String> = []
     @State private var revealed: UUID?
 
     private var isToday: Bool { Cal.key(date) == Cal.key(store.now) }
@@ -17,25 +17,13 @@ struct DayTimeline: View {
         content
     }
 
-    private struct Sec {
-        let id: String, title: String, symbol: String, fill: Color, from: Int, to: Int
-    }
-    private var secs: [Sec] {
-        [
-            Sec(id: "am", title: "早上", symbol: "sunrise", fill: V4.am, from: 0, to: 12 * 60),
-            Sec(id: "day", title: "白天", symbol: "sun.max", fill: V4.pm, from: 12 * 60, to: 18 * 60),
-            Sec(id: "eve", title: "晚上", symbol: "moon.stars", fill: V4.eve, from: 18 * 60, to: 24 * 60),
-        ]
-    }
-
-    /// 只把缺少有效时段的本人事项和截止事项放进「随时」。
+    /// 只把缺少有效时段的本人事项和截止事项放进「随时做」。
     private var anytime: [TaskItem] {
         store.data.tasks
             .filter { t in
                 let scheduled = t.day != nil && (t.end ?? 0) > (t.start ?? Int.max)
                 return !scheduled && t.doneAt == nil && (t.list == .next || t.deadline != nil)
             }
-
     }
 
     @ViewBuilder private var content: some View {
@@ -44,7 +32,7 @@ struct DayTimeline: View {
         let nowMin = Cal.minute(store.now)
         let key = Cal.key(date)
         let current = isToday ? items.first { $0.kind != .life && !store.isDone($0.key) && store.disposition($0.key, day: key) == nil && $0.start <= nowMin && nowMin < $0.end } : nil
-        let gaps = Schedule.gaps(items, awake: store.awake, min: 30)
+        let gaps = Schedule.gaps(items, awake: store.awake, min: 30).filter { !isToday || $0.1 > nowMin }
         let freeRemaining = Schedule.gaps(items, awake: store.awake, min: 1).reduce(0) { total, gap in
             total + max(0, gap.1 - max(gap.0, isToday ? nowMin : 0))
         }
@@ -63,25 +51,46 @@ struct DayTimeline: View {
             }
             .buttonStyle(PressStyle())
         }
-        if !r.issues.isEmpty {
-            Button { router.sheet = .issues(key) } label: {
-                HStack(spacing: 8) {
-                    Circle().fill(V4.warnDot).frame(width: 7, height: 7)
-                    Text("\(r.issues.count) 处安排需要你看一下").foregroundStyle(V4.ink)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(V4.t3)
-                }
-                .font(.system(size: 14)).padding(.horizontal, 14).frame(height: 44).modifier(V8CardMod(radius: 16))
-            }
-            .buttonStyle(PressStyle())
+
+        if !items.isEmpty {
+            DayStrip(segments: items.map { o in
+                DayStrip.Segment(id: o.id, start: o.start, end: o.end,
+                                 color: o.kind == .life ? V4.soft : store.palette(for: o).blockColor(),
+                                 ink: store.palette(for: o).inkColor(),
+                                 label: o.kind == .life ? "" : o.title)
+            }, awake: store.awake, nowMin: isToday ? nowMin : nil,
+                     title: isToday ? "今天一整天" : "这一天",
+                     trailing: freeRemaining > 0 ? (isToday ? "空闲还剩 " : "空闲 ") + Cal.dur(freeRemaining) : "排满了")
+            .padding(.bottom, 6)
         }
 
-        if freeRemaining > 0 {
-            Text((isToday ? "剩余自由时间 " : "计划自由时间 ") + Cal.dur(freeRemaining))
-                .font(.caption).foregroundStyle(V4.meta2).monospacedDigit()
+        if !items.isEmpty || !gaps.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(rows(items, gaps), id: \.id) { row in
+                    switch row {
+                    case .occ(let o):
+                        occRow(o, current: current, nowMin: nowMin, dayKey: key)
+                    case .free(let a, let b):
+                        let from = isToday ? max(a, Self.roundUp(nowMin)) : a
+                        RailRow(time: Cal.hm(a), dot: .small) {
+                            FreeRow(minutes: b - max(a, isToday ? nowMin : a)) {
+                                router.sheet = .quickAdd(QuickSlot(day: key, start: min(from, b - 15), end: b))
+                            }
+                        }
+                        .accessibilityIdentifier("today.free")
+                    }
+                }
+            }
         }
+
         if !any.isEmpty {
-            section(id: "any", title: "随时", symbol: "clock", fill: V4.any, count: any.count) {
+            VStack(alignment: .leading, spacing: V4.cardSpacing) {
+                HStack(spacing: 6) {
+                    Text("随时做").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
+                    Text("\(any.count) 件，有空就做").font(.caption).foregroundStyle(V4.t2)
+                }
+                .padding(.top, 14).padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
                 ReorderableStack(items: any, move: { id, target, after in
                     store.placeTask(id, relativeTo: target, after: after)
                 }) { task, allowsActivation in
@@ -103,46 +112,31 @@ struct DayTimeline: View {
             }
         }
 
-        ForEach(secs, id: \.id) { s in
-            let its = items.filter { $0.start >= s.from && $0.start < s.to }
-            let fr = gaps.filter { $0.0 >= s.from && $0.0 < s.to && (!isToday || $0.1 > nowMin) }
-            if !its.isEmpty || !fr.isEmpty {
-                section(id: s.id, title: s.title, symbol: s.symbol, fill: s.fill, count: its.filter { $0.kind != .life }.count) {
-                    ForEach(rows(its, fr), id: \.id) { row in
-                        switch row {
-                        case .occ(let o):
-                            occRow(o, current: current, nowMin: nowMin)
-                        case .free(let a, let b):
-                            FreeRow(time: Cal.hm(a), minutes: b - a) {
-                                var t = TaskItem(title: "", list: .next)
-                                t.day = key
-                                t.start = a
-                                t.end = min(b, a + 30)
-                                router.sheet = .task(t)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         if items.isEmpty && any.isEmpty {
             Text("这一天还没有安排。在「计划」里设好正常周，这里会自动出现。")
                 .font(V4Font.meta).foregroundStyle(V4.t2).padding(.top, 20)
         }
     }
 
-    @ViewBuilder private func occRow(_ o: Occ, current: Occ?, nowMin: Int) -> some View {
+    /// 空闲里加事：从现在往后取整到 15 分钟
+    private static func roundUp(_ m: Int) -> Int { ((m + 14) / 15) * 15 }
+
+    @ViewBuilder private func occRow(_ o: Occ, current: Occ?, nowMin: Int, dayKey: String) -> some View {
         if o.kind == .life {
-            LifeRow(time: Cal.hm(o.start), title: o.title + (o.conflictWith.map { " · 被\($0)占用" } ?? ""))
+            RailRow(time: Cal.hm(o.start), dot: .small) {
+                LifeRow(title: o.title, warning: o.conflictWith.map { "被\($0)占了" }) {
+                    router.sheet = .issues(dayKey)
+                }
+            }
         } else {
             let done = store.isDone(o.key)
             let active = o.key == current?.key
             let disposition = store.disposition(o.key, day: o.day, start: o.start)
             let detail = subtitle(o)
+            let range = Cal.hm(o.start) + "–" + Cal.hm(o.end)
             let card = TaskCard(emoji: o.emoji, tint: store.palette(for: o).tintColor(), title: o.title,
-                                subtitle: disposition?.status.title ?? (done ? doneSubtitle(o) : active ? currentSubtitle(o, nowMin: nowMin) : detail.0),
-                                done: done, accent: active || done || disposition != nil ? nil : detail.1,
+                                subtitle: disposition?.status.title ?? (done ? range + " · " + doneSubtitle(o) : active ? currentSubtitle(o, nowMin: nowMin) : range),
+                                done: done, accent: active || done || disposition != nil ? nil : detail.1.map { range + " · " + $0 },
                                 progress: active ? Double(nowMin - o.start) / Double(max(1, o.minutes)) : nil,
                                 onFocus: active ? {
                                     store.startFocus(o)
@@ -155,28 +149,20 @@ struct DayTimeline: View {
                 .accessibilityLabel(o.title)
                 .accessibilityAction { router.sheet = .occ(o) }
                 .accessibilityIdentifier(active ? "today.activeTask" : "today.timedTask")
+            let swipeable = o.kind == .task && !done && disposition == nil
+            let task = swipeable ? store.data.tasks.first(where: { $0.id == o.sourceID }) : nil
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(Cal.hm(o.start) + " – " + Cal.hm(o.end)).font(.caption).monospacedDigit()
-                    if o.kind == .task, !done, disposition == nil,
-                       let task = store.data.tasks.first(where: { $0.id == o.sourceID }) {
-                        taskSwipe(task) { card }
-                    } else { card }
+                    Text(range).font(.caption).monospacedDigit()
+                    if let task { taskSwipe(task) { card } } else { card }
                 }
+                .padding(.vertical, 4)
             } else {
-                HStack(spacing: 6) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(Cal.hm(o.start)).font(.subheadline.weight(.medium))
-                        Text(Cal.hm(o.end)).font(.caption)
+                RailRow(time: Cal.hm(o.start), dot: .big(store.palette(for: o).blockColor()), highlight: active) {
+                    Group {
+                        if let task { taskSwipe(task) { card } } else { card }
                     }
-                    .monospacedDigit().fixedSize()
-                    .foregroundStyle(active ? V4.brandInk : V4.meta2)
-                    .frame(minWidth: V4.timelineTimeWidth, alignment: .leading)
-                    .accessibilityLabel(Cal.hm(o.start) + " 至 " + Cal.hm(o.end))
-                    if o.kind == .task, !done, disposition == nil,
-                       let task = store.data.tasks.first(where: { $0.id == o.sourceID }) {
-                        taskSwipe(task) { card }
-                    } else { card }
+                    .padding(.vertical, 4)
                 }
             }
         }
@@ -193,19 +179,6 @@ struct DayTimeline: View {
                 else { router.say("此事项含关联记录，已保留", store: store, undoable: false) }
             }
         ], content: content)
-    }
-
-    /// 一个可收起的时段：胶囊标题 + 卡片
-    private func section<C: View>(id: String, title: String, symbol: String, fill: Color, count: Int, @ViewBuilder content: () -> C) -> some View {
-        let open = !shut.contains(id)
-        let body = content()
-        return VStack(alignment: .leading, spacing: V4.cardSpacing) {
-            TimePill(symbol: symbol, title: title, count: count, fill: fill, open: open) {
-                if open { shut.insert(id) } else { shut.remove(id) }
-            }
-            .accessibilityIdentifier("fold.\(id)")
-            Collapsible(open: open) { VStack(spacing: V4.cardSpacing) { body } }
-        }
     }
 
     private enum Row: Identifiable {
