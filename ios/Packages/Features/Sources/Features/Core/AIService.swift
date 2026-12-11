@@ -7,31 +7,41 @@ import UIKit
 
 // MARK: 服务商
 
-/// 能连的 AI 服务。两家都走 OpenAI 兼容的 chat/completions 接口。
+/// 能连的 AI 服务。
+/// - ChatGPT：用 OpenAI 官方给开源 / 个人项目的「用 ChatGPT 登录」，花的是你 ChatGPT 套餐的额度。
+/// - OpenRouter：账号登录换一把你自己的密钥。
+/// - DeepSeek、Grok（xAI）：填各自控制台的密钥。
 enum AIProvider: String, CaseIterable, Identifiable, Sendable {
-    case openrouter, deepseek
+    case chatgpt, openrouter, deepseek, xai
     var id: String { rawValue }
     var name: String {
         switch self {
+        case .chatgpt: "ChatGPT"
         case .openrouter: "OpenRouter"
         case .deepseek: "DeepSeek"
+        case .xai: "Grok"
         }
     }
     var endpoint: URL {
         switch self {
+        case .chatgpt: URL(string: "https://api.openai.com/v1/responses")!
         case .openrouter: URL(string: "https://openrouter.ai/api/v1/chat/completions")!
         case .deepseek: URL(string: "https://api.deepseek.com/chat/completions")!
+        case .xai: URL(string: "https://api.x.ai/v1/chat/completions")!
         }
     }
+    /// ChatGPT 的模型要看账号能用哪些，登录后从列表里取
     var defaultModel: String {
         switch self {
+        case .chatgpt: ""
         case .openrouter: "deepseek/deepseek-chat"
         case .deepseek: "deepseek-chat"
+        case .xai: "grok-4.7"
         }
     }
 }
 
-// MARK: 钥匙串（密钥只存在这台手机的钥匙串里，不进数据文件、不进备份、不写日志）
+// MARK: 钥匙串（密钥和登录凭证只存在这台手机的钥匙串里，不进数据文件、不进备份、不写日志）
 
 enum AIKeychain {
     private static let service = "app.pgos.ai"
@@ -61,9 +71,20 @@ enum AIKeychain {
     }
 }
 
+/// ChatGPT 登录后保存的凭证（整条以 JSON 存进钥匙串）
+struct ChatGPTCredential: Codable, Sendable {
+    var clientID: String
+    var accessToken: String
+    var refreshToken: String
+    var idToken: String
+    var expiresAt: Date
+    var scopes: String
+    var email: String?
+}
+
 // MARK: 当前连接
 
-/// 用哪家、哪个模型。选择存在 UserDefaults，密钥存在钥匙串。
+/// 用哪家、哪个模型。选择存在 UserDefaults，密钥和凭证存在钥匙串。
 @MainActor @Observable
 final class AIAccount {
     static let shared = AIAccount()
@@ -74,11 +95,14 @@ final class AIAccount {
     var model: String {
         didSet { UserDefaults.standard.set(model, forKey: "ai.model.\(provider.rawValue)") }
     }
+    /// ChatGPT 账号能用的模型（登录后读一次）
+    var chatgptModels: [AIModelOption] = []
     /// 改过密钥后自增，界面据此刷新「已连接」
     private(set) var revision = 0
+    private var refreshing: Task<ChatGPTCredential, Error>?
 
     private init() {
-        let p = UserDefaults.standard.string(forKey: "ai.provider").flatMap(AIProvider.init(rawValue:)) ?? .openrouter
+        let p = UserDefaults.standard.string(forKey: "ai.provider").flatMap(AIProvider.init(rawValue:)) ?? .chatgpt
         provider = p
         model = UserDefaults.standard.string(forKey: "ai.model.\(p.rawValue)") ?? p.defaultModel
     }
@@ -88,10 +112,7 @@ final class AIAccount {
         model = UserDefaults.standard.string(forKey: "ai.model.\(p.rawValue)") ?? p.defaultModel
     }
 
-    var isConnected: Bool {
-        _ = revision
-        return AIKeychain.key(for: provider) != nil
-    }
+    var isConnected: Bool { connected(provider) }
 
     func connected(_ p: AIProvider) -> Bool {
         _ = revision
@@ -100,37 +121,114 @@ final class AIAccount {
 
     func save(key: String, for p: AIProvider) -> Bool {
         let ok = AIKeychain.setKey(key.trimmingCharacters(in: .whitespacesAndNewlines), for: p)
-        if ok { provider = p; revision += 1 }
+        if ok { select(p); revision += 1 }
         return ok
     }
 
     func disconnect(_ p: AIProvider) {
         AIKeychain.removeKey(for: p)
+        if p == .chatgpt { chatgptModels = [] }
         revision += 1
     }
 
-    var client: AIClient? {
-        guard let key = AIKeychain.key(for: provider) else { return nil }
-        return AIClient(provider: provider, model: model.isEmpty ? provider.defaultModel : model, key: key)
+    // ChatGPT 凭证
+    var chatgpt: ChatGPTCredential? {
+        _ = revision
+        return AIKeychain.key(for: .chatgpt).flatMap { try? JSONDecoder().decode(ChatGPTCredential.self, from: Data($0.utf8)) }
     }
+
+    func save(_ c: ChatGPTCredential) -> Bool {
+        guard let d = try? JSONEncoder().encode(c), let s = String(data: d, encoding: .utf8) else { return false }
+        let ok = AIKeychain.setKey(s, for: .chatgpt)
+        if ok { revision += 1 }
+        return ok
+    }
+
+    /// 准备好一次调用要用的凭证。ChatGPT 的通行证一小时过期，快过期时先换新的。
+    func makeClient() async throws -> AIClient {
+        let m = model.isEmpty ? provider.defaultModel : model
+        switch provider {
+        case .chatgpt:
+            guard var c = chatgpt else { throw AIError.notConnected }
+            if c.expiresAt.timeIntervalSinceNow < 300 { c = try await refreshChatGPT(c) }
+            var slug = m
+            if slug.isEmpty {
+                await loadChatGPTModels()
+                slug = chatgptModels.first?.slug ?? ""
+                if !slug.isEmpty { model = slug }
+            }
+            guard !slug.isEmpty else { throw AIError.noModel }
+            return AIClient(provider: .chatgpt, model: slug, key: c.accessToken)
+        default:
+            guard let key = AIKeychain.key(for: provider) else { throw AIError.notConnected }
+            return AIClient(provider: provider, model: m, key: key)
+        }
+    }
+
+    private func refreshChatGPT(_ c: ChatGPTCredential) async throws -> ChatGPTCredential {
+        if let refreshing { return try await refreshing.value }
+        let task = Task { try await ChatGPTLogin.refresh(c) }
+        refreshing = task
+        defer { refreshing = nil }
+        do {
+            let n = try await task.value
+            _ = save(n)
+            return n
+        } catch AIError.badKey {
+            disconnect(.chatgpt)
+            throw AIError.loginExpired
+        }
+    }
+
+    /// 读 ChatGPT 账号能用的模型
+    func loadChatGPTModels() async {
+        guard let c = chatgpt else { return }
+        var req = URLRequest(url: URL(string: "https://api.openai.com/v1/models")!, timeoutInterval: 30)
+        req.setValue("Bearer " + c.accessToken, forHTTPHeaderField: "Authorization")
+        guard let r = try? await URLSession.shared.data(for: req),
+              (r.1 as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: r.0) as? [String: Any],
+              let arr = (obj["models"] ?? obj["data"]) as? [[String: Any]] else { return }
+        chatgptModels = arr.compactMap { m -> AIModelOption? in
+            if let v = m["visibility"] as? String, v != "list" { return nil }
+            guard let slug = (m["slug"] ?? m["id"]) as? String else { return nil }
+            return AIModelOption(slug: slug, name: (m["display_name"] as? String) ?? slug)
+        }
+    }
+}
+
+struct AIModelOption: Hashable, Sendable {
+    var slug: String
+    var name: String
 }
 
 // MARK: 调用
 
 enum AIError: LocalizedError, Equatable {
-    case notConnected, badKey, noCredit, rateLimited, server(Int), badReply, network
+    case notConnected, badKey, loginExpired, noCredit, usageLimit, noPlan, noModel, rateLimited, server(Int), badReply, network, cancelled
 
     var errorDescription: String? {
         switch self {
         case .notConnected: "还没连接 AI，先到设置里连一个。"
         case .badKey: "密钥不对或已经失效，请到设置里重新连接。"
+        case .loginExpired: "登录过期了，请到设置里重新登录。"
         case .noCredit: "AI 账户余额不够了，充值后再试。"
+        case .usageLimit: "ChatGPT 套餐这段时间的额度用完了，等额度恢复，或者先换一家。"
+        case .noPlan: "这个 ChatGPT 账号现在不能把套餐额度给别的 App 用（需要 Plus 或 Pro）。"
+        case .noModel: "这个账号没有能用的模型。"
         case .rateLimited: "请求太频繁，等一会儿再试。"
-        case .server(let c): "AI 服务暂时出错（\(c)），稍后再试。"
+        case .server(let c): c == 0 ? "AI 服务暂时出错，稍后再试。" : "AI 服务暂时出错（\(c)），稍后再试。"
         case .badReply: "AI 的回答看不懂，换个说法再试一次。"
         case .network: "连不上 AI 服务，检查一下网络。"
+        case .cancelled: "登录取消了。"
         }
     }
+}
+
+/// AI 回的 JSON。只在拿到后读一次，不跨线程改动。
+struct AIReply: @unchecked Sendable {
+    let obj: [String: Any]
+    subscript(_ key: String) -> Any? { obj[key] }
 }
 
 struct AIClient: Sendable {
@@ -138,40 +236,101 @@ struct AIClient: Sendable {
     let model: String
     let key: String
 
-    /// 发一轮对话，要求 AI 只回 JSON，并把 JSON 解析成字典。
+    /// 发一轮对话，要求 AI 只回 JSON，并把 JSON 解析出来。
     func json(system: String, user: String) async throws -> AIReply {
-        var req = URLRequest(url: provider.endpoint, timeoutInterval: 60)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
-        if provider == .openrouter {
-            req.setValue("精进", forHTTPHeaderField: "X-Title")
-        }
+        let sys = system + "\n只用 JSON 回答，不要别的文字。"
+        let text = provider == .chatgpt ? try await responses(system: sys, user: user) : try await chat(system: sys, user: user)
+        return AIReply(obj: try Self.parse(text))
+    }
+
+    /// OpenAI 兼容的 chat/completions（OpenRouter、DeepSeek、xAI）
+    private func chat(system: String, user: String) async throws -> String {
+        var req = request()
         let body: [String: Any] = [
             "model": model,
             "temperature": 0.3,
             "response_format": ["type": "json_object"],
-            "messages": [["role": "system", "content": system + "\n只用 JSON 回答，不要别的文字。"],
-                         ["role": "user", "content": user]],
+            "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data: Data
         let resp: URLResponse
         do { (data, resp) = try await URLSession.shared.data(for: req) } catch { throw AIError.network }
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        switch code {
-        case 200: break
-        case 401, 403: throw AIError.badKey
-        case 402: throw AIError.noCredit
-        case 429: throw AIError.rateLimited
-        default: throw AIError.server(code)
-        }
+        try Self.check((resp as? HTTPURLResponse)?.statusCode ?? 0)
         guard let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = top["choices"] as? [[String: Any]],
               let msg = choices.first?["message"] as? [String: Any],
               let content = msg["content"] as? String
         else { throw AIError.badReply }
-        return AIReply(obj: try Self.parse(content))
+        return content
+    }
+
+    /// ChatGPT 套餐：Responses 接口，按官方要求 store=false、stream=true，收到 response.completed 才算成功
+    private func responses(system: String, user: String) async throws -> String {
+        var req = request()
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let body: [String: Any] = [
+            "model": model,
+            "input": [["role": "developer", "content": system], ["role": "user", "content": user]],
+            "store": false,
+            "stream": true,
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let bytes: URLSession.AsyncBytes
+        let resp: URLResponse
+        do { (bytes, resp) = try await URLSession.shared.bytes(for: req) } catch { throw AIError.network }
+        try Self.check((resp as? HTTPURLResponse)?.statusCode ?? 0)
+        var text = ""
+        do {
+            for try await line in bytes.lines {
+                guard line.hasPrefix("data:") else { continue }
+                let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                guard payload != "[DONE]", let ev = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { continue }
+                switch ev["type"] as? String ?? "" {
+                case "response.output_text.delta":
+                    text += ev["delta"] as? String ?? ""
+                case "response.completed":
+                    return text
+                case "response.failed", "error":
+                    throw Self.streamError(ev)
+                case "response.incomplete":
+                    throw AIError.badReply
+                default: break
+                }
+            }
+        } catch let e as AIError {
+            throw e
+        } catch {
+            throw AIError.network
+        }
+        throw AIError.network // 流断了，没收到完成
+    }
+
+    private func request() -> URLRequest {
+        var req = URLRequest(url: provider.endpoint, timeoutInterval: 90)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        if provider == .openrouter { req.setValue("精进", forHTTPHeaderField: "X-Title") }
+        return req
+    }
+
+    private static func check(_ code: Int) throws {
+        switch code {
+        case 200: return
+        case 401, 403: throw AIError.badKey
+        case 402: throw AIError.noCredit
+        case 429: throw AIError.rateLimited
+        default: throw AIError.server(code)
+        }
+    }
+
+    private static func streamError(_ ev: [String: Any]) -> AIError {
+        let err = ((ev["response"] as? [String: Any])?["error"] as? [String: Any]) ?? (ev["error"] as? [String: Any]) ?? ev
+        let code = (err["code"] as? String) ?? ""
+        if code.contains("usage_limit") || code.contains("usage_unavailable") { return .usageLimit }
+        if code.contains("rate_limit") { return .rateLimited }
+        return .server(0)
     }
 
     /// 有的模型会包一层 ```json，取第一个 { 到最后一个 } 之间的内容
@@ -183,34 +342,199 @@ struct AIClient: Sendable {
     }
 }
 
-/// AI 回的 JSON。只在拿到后读一次，不跨线程改动。
-struct AIReply: @unchecked Sendable {
-    let obj: [String: Any]
-    subscript(_ key: String) -> Any? { obj[key] }
+// MARK: 网页登录（系统浏览器 + 本机回环地址）
+
+/// 在系统的登录网页里走 OAuth：回跳到本机 127.0.0.1 上的小服务，小服务再把参数转给 App。
+@MainActor
+final class WebLogin: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var session: ASWebAuthenticationSession?
+
+    /// 打开登录页，返回回跳地址里的参数。port 为 0 时随便选一个空端口。
+    func run(port: UInt16, url makeURL: (UInt16) -> URL) async throws -> [String: String] {
+        let catcher = LoopbackCatcher()
+        let p = try await catcher.start(port: port)
+        defer { catcher.stop() }
+        let url = makeURL(p)
+        let callback: URL = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<URL, Error>) in
+            let s = ASWebAuthenticationSession(url: url, callbackURLScheme: LoopbackCatcher.scheme) { url, error in
+                if let url {
+                    cont.resume(returning: url)
+                } else {
+                    let cancelled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+                    cont.resume(throwing: cancelled ? AIError.cancelled : AIError.network)
+                }
+            }
+            s.presentationContextProvider = self
+            s.prefersEphemeralWebBrowserSession = false
+            session = s
+            if !s.start() { cont.resume(throwing: AIError.network) }
+        }
+        session = nil
+        var out: [String: String] = [:]
+        for q in URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? [] { out[q.name] = q.value ?? "" }
+        return out
+    }
+
+    nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        MainActor.assumeIsolated {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            return scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? ASPresentationAnchor()
+        }
+    }
+}
+
+enum PKCE {
+    static func random(_ n: Int = 32) -> String {
+        var bytes = [UInt8](repeating: 0, count: n)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return Data(bytes).base64URL
+    }
+
+    static func challenge(_ verifier: String) -> String { Data(SHA256.hash(data: Data(verifier.utf8))).base64URL }
+
+    static func form(_ fields: [String: String]) -> Data {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return Data(fields.map { k, v in "\(k)=\(v.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }
+            .joined(separator: "&").utf8)
+    }
+}
+
+// MARK: 用 ChatGPT 登录（OpenAI 官方给开源 / 个人项目的方式）
+
+/// 第一次登录时 OpenAI 会给这个 App 发一个专属的 client ID，之后一直用它；本机 ID 也一直不变。
+@MainActor
+final class ChatGPTLogin {
+    nonisolated static let authorize = "https://auth.openai.com/api/accounts/authorize"
+    nonisolated static let token = URL(string: "https://auth.openai.com/api/accounts/oauth/token")!
+    nonisolated static let resource = "https://api.openai.com/v1"
+    nonisolated static let scope = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+    nonisolated static let port: UInt16 = 1455
+
+    private let web = WebLogin()
+
+    /// 本机 ID：第一次生成后一直用（不是密钥）
+    static var hostID: String {
+        if let s = UserDefaults.standard.string(forKey: "ai.chatgpt.hostID") { return s }
+        let s = "urn:uuid:" + UUID().uuidString.lowercased()
+        UserDefaults.standard.set(s, forKey: "ai.chatgpt.hostID")
+        return s
+    }
+
+    /// OpenAI 发给这个 App 的 client ID（不是密钥），退出登录也保留
+    static var issuedClientID: String? {
+        get { UserDefaults.standard.string(forKey: "ai.chatgpt.clientID") }
+        set { UserDefaults.standard.set(newValue, forKey: "ai.chatgpt.clientID") }
+    }
+
+    func signIn() async throws -> ChatGPTCredential {
+        let verifier = PKCE.random(), state = PKCE.random(16), nonce = PKCE.random(16)
+        let saved = Self.issuedClientID
+        let host = Self.hostID
+        let redirect = "http://127.0.0.1:\(Self.port)/auth/callback"
+        var items = [
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "client_id", value: saved ?? "dynamic_agent_client"),
+            URLQueryItem(name: "scope", value: Self.scope),
+            URLQueryItem(name: "resource", value: Self.resource),
+            URLQueryItem(name: "redirect_uri", value: redirect),
+            URLQueryItem(name: "state", value: state),
+            URLQueryItem(name: "nonce", value: nonce),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "code_challenge", value: PKCE.challenge(verifier)),
+            URLQueryItem(name: "ext_agent_host_id", value: host),
+        ]
+        if saved == nil { items.append(URLQueryItem(name: "agent_name_hint", value: "精进")) }
+        var comps = URLComponents(string: Self.authorize)!
+        comps.queryItems = items
+        let authURL = comps.url!
+
+        let q = try await web.run(port: Self.port) { _ in authURL }
+        guard q["state"] == state else { throw AIError.badReply }
+        if let e = q["error"] { throw e == "access_denied" ? AIError.cancelled : AIError.badReply }
+        guard let code = q["code"], !code.isEmpty else { throw AIError.badReply }
+        let returned = q["client_id"].flatMap { $0.isEmpty ? nil : $0 }
+        if let saved, let returned, returned != saved { throw AIError.badReply }
+        guard let clientID = saved ?? returned else { throw AIError.badReply }
+
+        let cred = try await Self.tokens([
+            "grant_type": "authorization_code", "client_id": clientID, "code": code,
+            "code_verifier": verifier, "redirect_uri": redirect, "resource": Self.resource,
+        ], clientID: clientID, previous: nil, nonce: nonce)
+        Self.issuedClientID = clientID
+        guard cred.scopes.split(separator: " ").contains("chatgpt.tokens.use.direct") else { throw AIError.noPlan }
+        return cred
+    }
+
+    nonisolated static func refresh(_ c: ChatGPTCredential) async throws -> ChatGPTCredential {
+        try await tokens([
+            "grant_type": "refresh_token", "client_id": c.clientID,
+            "refresh_token": c.refreshToken, "resource": resource,
+        ], clientID: c.clientID, previous: c, nonce: nil)
+    }
+
+    /// 到令牌地址换通行证，整理成凭证
+    private nonisolated static func tokens(_ fields: [String: String], clientID: String, previous: ChatGPTCredential?, nonce: String?) async throws -> ChatGPTCredential {
+        var req = URLRequest(url: token, timeoutInterval: 30)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.httpBody = PKCE.form(fields)
+        let data: Data
+        let resp: URLResponse
+        do { (data, resp) = try await URLSession.shared.data(for: req) } catch { throw AIError.network }
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        guard status == 200 else {
+            throw (obj["error"] as? String) == "invalid_grant" || status == 401 ? AIError.badKey : AIError.server(status)
+        }
+        return try credential(obj, clientID: clientID, previous: previous, nonce: nonce)
+    }
+
+    /// 新登录时核对 ID 令牌里的 nonce、发给谁、谁发的（令牌是从 OpenAI 的地址直接拿到的）
+    private nonisolated static func credential(_ o: [String: Any], clientID: String, previous: ChatGPTCredential?, nonce: String?) throws -> ChatGPTCredential {
+        guard let access = o["access_token"] as? String else { throw AIError.badReply }
+        let idToken = (o["id_token"] as? String) ?? previous?.idToken ?? ""
+        let claims = Self.claims(idToken)
+        if let nonce {
+            guard claims["nonce"] as? String == nonce,
+                  (claims["iss"] as? String)?.contains("auth.openai.com") == true,
+                  Self.audience(claims).contains(clientID) else { throw AIError.badReply }
+        }
+        let expires = (o["expires_in"] as? Double) ?? Double(o["expires_in"] as? Int ?? 3600)
+        return ChatGPTCredential(
+            clientID: clientID, accessToken: access,
+            refreshToken: (o["refresh_token"] as? String) ?? previous?.refreshToken ?? "",
+            idToken: idToken, expiresAt: Date().addingTimeInterval(expires),
+            scopes: (o["scope"] as? String) ?? previous?.scopes ?? "",
+            email: (claims["email"] as? String) ?? previous?.email)
+    }
+
+    private nonisolated static func claims(_ jwt: String) -> [String: Any] {
+        let parts = jwt.split(separator: ".")
+        guard parts.count >= 2 else { return [:] }
+        var b64 = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b64.count % 4 != 0 { b64 += "=" }
+        guard let d = Data(base64Encoded: b64), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [:] }
+        return o
+    }
+
+    private nonisolated static func audience(_ c: [String: Any]) -> [String] {
+        if let s = c["aud"] as? String { return [s] }
+        return (c["aud"] as? [String]) ?? []
+    }
 }
 
 // MARK: OpenRouter 账号登录（OAuth + PKCE）
 
 /// 用 OpenRouter 账号登录：网页里同意后，OpenRouter 发给这台手机一把只属于你的密钥。
-/// 回跳地址用本机 localhost（OpenRouter 文档允许任意端口），本机小服务收到后再跳回 App。
 @MainActor
-final class OpenRouterLogin: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private var session: ASWebAuthenticationSession?
-    private var catcher: LoopbackCatcher?
-    let verifier: String
-
-    override init() {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        verifier = Data(bytes).base64URL
-        super.init()
-    }
-
-    var challenge: String { Data(SHA256.hash(data: Data(verifier.utf8))).base64URL }
+final class OpenRouterLogin {
+    private let web = WebLogin()
+    let verifier = PKCE.random()
 
     func authURL(callback: String?) -> URL {
         var c = URLComponents(string: "https://openrouter.ai/auth")!
-        var q = [URLQueryItem(name: "code_challenge", value: challenge),
+        var q = [URLQueryItem(name: "code_challenge", value: PKCE.challenge(verifier)),
                  URLQueryItem(name: "code_challenge_method", value: "S256"),
                  URLQueryItem(name: "key_label", value: "精进 App"),
                  URLQueryItem(name: "limit", value: "5")]
@@ -221,29 +545,17 @@ final class OpenRouterLogin: NSObject, ASWebAuthenticationPresentationContextPro
 
     /// 走一遍登录，拿到授权码
     func run() async throws -> String {
-        let catcher = LoopbackCatcher()
-        self.catcher = catcher
-        let port = try await catcher.start()
-        defer { catcher.stop() }
-        let url = authURL(callback: "http://localhost:\(port)/callback")
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
-            let s = ASWebAuthenticationSession(url: url, callbackURLScheme: LoopbackCatcher.scheme) { url, error in
-                if let url, let code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                    .queryItems?.first(where: { $0.name == "code" })?.value {
-                    cont.resume(returning: code)
-                } else {
-                    cont.resume(throwing: error ?? AIError.badReply)
-                }
-            }
-            s.presentationContextProvider = self
-            s.prefersEphemeralWebBrowserSession = false
-            session = s
-            if !s.start() { cont.resume(throwing: AIError.network) }
-        }
+        let q = try await web.run(port: 0) { port in self.authURL(callback: "http://localhost:\(port)/callback") }
+        guard let code = q["code"], !code.isEmpty else { throw AIError.cancelled }
+        return code
     }
 
     /// 用授权码换密钥
     func exchange(code: String) async throws -> String {
+        try await Self.exchange(code: code, verifier: verifier)
+    }
+
+    private nonisolated static func exchange(code: String, verifier: String) async throws -> String {
         var req = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/auth/keys")!, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -260,26 +572,26 @@ final class OpenRouterLogin: NSObject, ASWebAuthenticationPresentationContextPro
               let key = obj["key"] as? String, !key.isEmpty else { throw AIError.badReply }
         return key
     }
-
-    nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        MainActor.assumeIsolated {
-            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            return scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? ASPresentationAnchor()
-        }
-    }
 }
 
-/// 只在本机回环地址上听一次：收到 /callback?code=… 后回一个跳转，把授权码带回 App
+// MARK: 本机回环小服务
+
+/// 只在本机回环地址上听：收到 /…/callback?code=… 后回一个跳转，把参数带回 App
 final class LoopbackCatcher: @unchecked Sendable {
     static let scheme = "pgos-auth"
     private let queue = DispatchQueue(label: "pgos.loopback")
     private var listener: NWListener?
 
-    func start() async throws -> UInt16 {
+    func start(port: UInt16) async throws -> UInt16 {
         let params = NWParameters.tcp
         params.requiredInterfaceType = .loopback
         params.allowLocalEndpointReuse = true
-        let l = try NWListener(using: params)
+        let l: NWListener
+        if port > 0, let p = NWEndpoint.Port(rawValue: port) {
+            l = try NWListener(using: params, on: p)
+        } else {
+            l = try NWListener(using: params)
+        }
         listener = l
         l.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<UInt16, Error>) in
@@ -287,7 +599,7 @@ final class LoopbackCatcher: @unchecked Sendable {
             l.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    if once.take() { cont.resume(returning: l.port?.rawValue ?? 0) }
+                    if once.take() { cont.resume(returning: l.port?.rawValue ?? port) }
                 case .failed, .cancelled:
                     if once.take() { cont.resume(throwing: AIError.network) }
                 default: break
@@ -301,11 +613,11 @@ final class LoopbackCatcher: @unchecked Sendable {
 
     private func handle(_ conn: NWConnection) {
         conn.start(queue: queue)
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { data, _, _, _ in
             let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            // 第一行形如：GET /callback?code=xxx HTTP/1.1
+            // 第一行形如：GET /auth/callback?code=xxx&state=yyy HTTP/1.1
             let path = request.split(separator: "\r\n").first?.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
-            let query = URLComponents(string: "http://localhost" + path)?.query ?? ""
+            let query = URLComponents(string: "http://127.0.0.1" + path)?.percentEncodedQuery ?? ""
             let target = "\(Self.scheme)://callback?" + query
             let response = "HTTP/1.1 302 Found\r\nLocation: \(target)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             conn.send(content: Data(response.utf8), completion: .contentProcessed { _ in conn.cancel() })

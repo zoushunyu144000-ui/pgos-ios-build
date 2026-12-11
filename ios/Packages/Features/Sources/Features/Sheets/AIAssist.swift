@@ -229,7 +229,6 @@ struct AIAssistView: View {
     }
 
     private func ask() async {
-        guard let client = AIAccount.shared.client else { error = AIError.notConnected.errorDescription; return }
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         typing = false
         let keepSkipped = mode == .next && pick != nil
@@ -238,6 +237,7 @@ struct AIAssistView: View {
         busy = true
         defer { busy = false }
         do {
+            let client = try await AIAccount.shared.makeClient()
             switch mode {
             case .plan: try await askPlan(client, input)
             case .split: try await askSplit(client, input)
@@ -548,6 +548,7 @@ struct AIAssistView: View {
 
 struct AIConnectSheet: View {
     @Environment(\.openURL) private var openURL
+    @State private var chatgptLogin = ChatGPTLogin()
     @State private var login = OpenRouterLogin()
     @State private var busy = false
     @State private var message: String?
@@ -561,25 +562,23 @@ struct AIConnectSheet: View {
         SheetFrame(title: "连接 AI") {
             Form {
                 Section {
-                    Picker("服务", selection: Binding(get: { ai.provider }, set: { ai.select($0); message = nil })) {
+                    Picker("服务", selection: Binding(get: { ai.provider }, set: { ai.select($0); message = nil; keyInput = "" })) {
                         ForEach(AIProvider.allCases) { Text($0.name).tag($0) }
                     }
                     .pickerStyle(.segmented)
+                    .accessibilityIdentifier("ai.provider")
                 } footer: {
-                    Text(ai.provider == .openrouter ? "用 OpenRouter 账号登录，费用从你的 OpenRouter 账户扣，可以用很多家的模型。" : "填 DeepSeek 的密钥，费用从你的 DeepSeek 账户扣。")
+                    Text(intro)
                 }.v4Row()
 
-                if ai.provider == .openrouter { openRouterSection } else { deepSeekSection }
+                switch ai.provider {
+                case .chatgpt: chatgptSection
+                case .openrouter: openRouterSection
+                case .deepseek: keySection(.deepseek, placeholder: "粘贴 DeepSeek 密钥（sk- 开头）", footer: "在 DeepSeek 开放平台的「API keys」页面创建密钥。")
+                case .xai: keySection(.xai, placeholder: "粘贴 xAI 密钥（xai- 开头）", footer: "在 xAI 控制台创建密钥。Grok 现在不对别的 App 开放会员账号登录，只能用密钥，按用量另外付费。")
+                }
 
-                Section {
-                    TextField("模型", text: Binding(get: { ai.model }, set: { ai.model = $0 }))
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    if ai.model != ai.provider.defaultModel {
-                        Button("恢复默认（\(ai.provider.defaultModel)）") { ai.model = ai.provider.defaultModel }
-                    }
-                } header: { Text("模型") } footer: {
-                    Text("默认用 DeepSeek 的对话模型，便宜又懂中文。不懂就别改。")
-                }.v4Row()
+                modelSection
 
                 if ai.isConnected {
                     Section {
@@ -591,7 +590,7 @@ struct AIConnectSheet: View {
                         .disabled(testing)
                         .accessibilityIdentifier("ai.test")
                     } footer: {
-                        Text("用 AI 时，会把相关事项的标题和接下来几天的空闲时间发给你选的服务。密钥只存在这台手机的钥匙串里。")
+                        Text("用 AI 时，会把相关事项的标题和接下来几天的空闲时间发给你选的服务。登录凭证和密钥只存在这台手机的钥匙串里。")
                     }.v4Row()
                 }
 
@@ -602,6 +601,38 @@ struct AIConnectSheet: View {
         }
     }
 
+    private var intro: String {
+        switch ai.provider {
+        case .chatgpt: "用你的 ChatGPT 账号登录，花的是你 ChatGPT 套餐（Plus / Pro）的额度，不另外收费。"
+        case .openrouter: "用 OpenRouter 账号登录，费用从你的 OpenRouter 账户扣，可以用很多家的模型。"
+        case .deepseek: "填 DeepSeek 的密钥，费用从你的 DeepSeek 账户扣。"
+        case .xai: "填 xAI 的密钥用 Grok，费用从你的 xAI 账户扣。"
+        }
+    }
+
+    @ViewBuilder private var chatgptSection: some View {
+        Section {
+            if let c = ai.chatgpt {
+                LabeledContent("账号", value: c.email ?? "已登录")
+                Button("退出登录", role: .destructive) { ai.disconnect(.chatgpt); message = "已退出" }
+            } else {
+                Button {
+                    Task { await runChatGPT() }
+                } label: {
+                    HStack {
+                        Label("用 ChatGPT 账号登录", systemImage: "person.crop.circle.badge.checkmark")
+                        Spacer()
+                        if busy { ProgressView() }
+                    }
+                }
+                .disabled(busy)
+                .accessibilityIdentifier("ai.login.chatgpt")
+            }
+        } header: { Text("ChatGPT") } footer: {
+            Text("这是 OpenAI 官方给个人项目用的登录方式。额度用完要等它恢复；看不到你的聊天记录。")
+        }.v4Row()
+    }
+
     @ViewBuilder private var openRouterSection: some View {
         Section {
             if ai.connected(.openrouter) {
@@ -609,7 +640,7 @@ struct AIConnectSheet: View {
                 Button("退出登录", role: .destructive) { ai.disconnect(.openrouter); message = "已退出" }
             } else {
                 Button {
-                    Task { await runLogin() }
+                    Task { await runOpenRouter() }
                 } label: {
                     HStack {
                         Label("用 OpenRouter 账号登录", systemImage: "person.crop.circle.badge.checkmark")
@@ -625,48 +656,106 @@ struct AIConnectSheet: View {
                     Button("打开授权页") { openURL(login.authURL(callback: nil)) }
                     TextField("把网页上的授权码粘贴到这里", text: $codeInput)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("用授权码登录") { Task { await finish(code: codeInput) } }
+                    Button("用授权码登录") { Task { await finishOpenRouter(code: codeInput) } }
                         .disabled(codeInput.trimmingCharacters(in: .whitespaces).isEmpty || busy)
                 }
             }
         } header: { Text("OpenRouter") } footer: {
-            Text("登录后，OpenRouter 会给这台手机发一把只属于你的密钥（默认用量上限 5 美元，网页上可以改）。还没有账号可以在登录页注册。")
+            Text("登录后，OpenRouter 会给这台手机发一把只属于你的密钥（默认用量上限 5 美元，网页上可以改）。")
         }.v4Row()
     }
 
-    @ViewBuilder private var deepSeekSection: some View {
+    private func keySection(_ p: AIProvider, placeholder: String, footer: String) -> some View {
         Section {
-            if ai.connected(.deepseek) {
+            if ai.connected(p) {
                 LabeledContent("密钥", value: "已保存")
-                Button("删除密钥", role: .destructive) { ai.disconnect(.deepseek); message = "已删除" }
+                Button("删除密钥", role: .destructive) { ai.disconnect(p); message = "已删除" }
             } else {
-                SecureField("粘贴 DeepSeek 密钥（sk- 开头）", text: $keyInput)
+                SecureField(placeholder, text: $keyInput)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .accessibilityIdentifier("ai.key.deepseek")
+                    .accessibilityIdentifier("ai.key." + p.rawValue)
                 Button("保存") {
-                    message = ai.save(key: keyInput, for: .deepseek) ? "已保存" : "没存进钥匙串，再试一次"
+                    message = ai.save(key: keyInput, for: p) ? "已保存" : "没存进钥匙串，再试一次"
                     keyInput = ""
                 }
                 .disabled(keyInput.trimmingCharacters(in: .whitespaces).count < 10)
             }
-        } header: { Text("DeepSeek") } footer: {
-            Text("在 DeepSeek 开放平台的「API keys」页面创建密钥。")
+        } header: { Text(p.name) } footer: {
+            Text(footer)
         }.v4Row()
     }
 
-    private func runLogin() async {
+    @ViewBuilder private var modelSection: some View {
+        if ai.provider == .chatgpt {
+            if ai.chatgpt != nil {
+                Section {
+                    if ai.chatgptModels.isEmpty {
+                        LabeledContent("模型", value: ai.model.isEmpty ? "自动" : ai.model)
+                    } else {
+                        Picker("模型", selection: Binding(get: { ai.model }, set: { ai.model = $0 })) {
+                            if !ai.chatgptModels.contains(where: { $0.slug == ai.model }) {
+                                Text(ai.model.isEmpty ? "自动" : ai.model).tag(ai.model)
+                            }
+                            ForEach(ai.chatgptModels, id: \.slug) { Text($0.name).tag($0.slug) }
+                        }
+                    }
+                } header: { Text("模型") } footer: {
+                    Text("列表是你的账号能用的模型。")
+                }.v4Row()
+                .task { if ai.chatgptModels.isEmpty { await ai.loadChatGPTModels() } }
+            }
+        } else {
+            Section {
+                TextField("模型", text: Binding(get: { ai.model }, set: { ai.model = $0 }))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                if ai.model != ai.provider.defaultModel {
+                    Button("恢复默认（\(ai.provider.defaultModel)）") { ai.model = ai.provider.defaultModel }
+                }
+            } header: { Text("模型") } footer: {
+                Text("不懂就别改，用默认的就好。")
+            }.v4Row()
+        }
+    }
+
+    private func runChatGPT() async {
+        busy = true
+        defer { busy = false }
+        message = nil
+        do {
+            let c = try await chatgptLogin.signIn()
+            if ai.save(c) {
+                ai.select(.chatgpt)
+                await ai.loadChatGPTModels()
+                if ai.model.isEmpty || !ai.chatgptModels.contains(where: { $0.slug == ai.model }), let first = ai.chatgptModels.first {
+                    ai.model = first.slug
+                }
+                message = "登录成功"
+            } else {
+                message = "没存进钥匙串，再试一次"
+            }
+        } catch let e as AIError {
+            message = e == .cancelled ? nil : (e == .noPlan ? e.errorDescription : "没有完成登录，可以再试一次。")
+        } catch {
+            message = "没有完成登录，可以再试一次。"
+        }
+        chatgptLogin = ChatGPTLogin()
+    }
+
+    private func runOpenRouter() async {
         busy = true
         defer { busy = false }
         message = nil
         do {
             let code = try await login.run()
-            await finish(code: code)
+            await finishOpenRouter(code: code)
+        } catch let e as AIError where e == .cancelled {
+            message = nil
         } catch {
             message = "没有完成登录。可以再试一次，或者用授权码登录。"
         }
     }
 
-    private func finish(code: String) async {
+    private func finishOpenRouter(code: String) async {
         busy = true
         defer { busy = false }
         do {
@@ -681,10 +770,10 @@ struct AIConnectSheet: View {
     }
 
     private func test() async {
-        guard let c = ai.client else { return }
         testing = true
         defer { testing = false }
         do {
+            let c = try await ai.makeClient()
             _ = try await c.json(system: "回答 {\"ok\":true}", user: "测试")
             message = "连上了，可以用。"
         } catch {
