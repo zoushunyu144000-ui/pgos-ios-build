@@ -56,13 +56,24 @@ struct GoalCard: View {
         let st = goal.activeStage
         let target = st?.weeklyTarget ?? 0
         let n = store.outcomeCount(goal: goal)
+        let time = store.goalWeekMinutes(goal)
+        let next = goal.status == .active ? store.goalNextSession(goal) : nil
         HStack(spacing: 12) {
             Glyph(emoji: goal.emoji, tint: p.tintColor(), size: V4.taskGlyph)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(goal.title).font(V4Font.cardTitle).foregroundStyle(V4.ink).lineLimit(1)
                 if let st {
                     Text(st.title).font(V4Font.meta).foregroundStyle(V4.t2).lineLimit(1)
                 }
+                HStack(spacing: 8) {
+                    if time.planned > 0 {
+                        Label("\(Cal.dur(time.done)) / \(Cal.dur(time.planned))", systemImage: "clock")
+                    }
+                    if let next {
+                        Label("下次 " + store.whenLabel(next), systemImage: "arrow.right.circle")
+                    }
+                }
+                .font(.system(size: 11)).foregroundStyle(V4.t3).labelStyle(.titleAndIcon).lineLimit(1)
             }
             Spacer(minLength: 8)
             if target > 0 {
@@ -70,7 +81,7 @@ struct GoalCard: View {
                     .accessibilityLabel("本周 \(n) / \(target)")
             }
         }
-        .padding(.horizontal, 14).frame(minHeight: 62).v4Card(V4.panelRadius)
+        .padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 62).v4Card(V4.panelRadius)
     }
 }
 
@@ -119,6 +130,7 @@ struct GoalDetail: View {
     @State private var askComplete = false
     @State private var showStages = false
     @State private var showTime = false
+    @State private var showAllRecords = false
 
     var body: some View {
         if let g = store.goal(goalID) {
@@ -167,6 +179,10 @@ struct GoalDetail: View {
                                 } else {
                                     Text("这个阶段没有设每周成果").font(V4Font.meta).foregroundStyle(V4.t2)
                                 }
+                                let time = store.goalWeekMinutes(g)
+                                if time.planned > 0 || time.done > 0 {
+                                    TimeBar(done: time.done, planned: time.planned, color: p.dotColor())
+                                }
                                 if reached && g.status == .active {
                                     PillButton(title: "验收这个阶段", kind: .secondary) { askAccept = true }
                                 }
@@ -174,7 +190,70 @@ struct GoalDetail: View {
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading).v4Card(16)
                         }
 
-                        // 3 全部阶段（默认收起）
+                        // 3 下一步：下一次做的时间 + 上次写下的下一步
+                        let next = g.status == .active ? store.goalNextSession(g) : nil
+                        let nextStep = store.goalLatestNextStep(g)
+                        if next != nil || nextStep != nil {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("下一步").font(V4Font.cap).foregroundStyle(V4.t2)
+                                if let next {
+                                    Button { router.sheet = .occ(next) } label: {
+                                        HStack(spacing: 10) {
+                                            Image(systemName: "calendar").foregroundStyle(p.dotColor())
+                                            Text(store.whenLabel(next)).font(.system(size: 15, weight: .semibold)).monospacedDigit()
+                                            Text(next.title).font(.system(size: 15)).lineLimit(1)
+                                            Spacer(minLength: 0)
+                                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(V4.t3)
+                                        }
+                                        .foregroundStyle(V4.ink).frame(minHeight: 32).contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("goal.nextSession")
+                                }
+                                if let nextStep {
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Image(systemName: "arrow.turn.down.right").foregroundStyle(p.dotColor())
+                                        Text(nextStep).font(.system(size: 15)).foregroundStyle(V4.ink)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .accessibilityIdentifier("goal.nextStep")
+                                }
+                            }
+                            .padding(14).frame(maxWidth: .infinity, alignment: .leading).v4Card(16)
+                        }
+
+                        // 4 近 6 周走势
+                        if g.status != .done || !store.goalRecords(g).isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("近 6 周成果").font(V4Font.cap).foregroundStyle(V4.t2)
+                                GoalHistoryChart(history: store.goalHistory(g), target: g.activeStage?.weeklyTarget ?? 0, color: p.dotColor())
+                            }
+                            .padding(14).frame(maxWidth: .infinity, alignment: .leading).v4Card(16)
+                        }
+
+                        // 5 完成记录（最近 5 条，可展开全部）
+                        let records = store.goalRecords(g)
+                        if !records.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text("完成记录 · \(records.count)").font(V4Font.cap).foregroundStyle(V4.t2)
+                                    Spacer()
+                                    if records.count > 5 {
+                                        Button(showAllRecords ? "收起" : "全部") { withAnimation(Anim.smooth) { showAllRecords.toggle() } }
+                                            .font(.system(size: 13, weight: .medium)).foregroundStyle(V4.brandInk)
+                                            .frame(minHeight: V4.touchTarget)
+                                    }
+                                }
+                                ForEach(Array((showAllRecords ? records : Array(records.prefix(5))).enumerated()), id: \.element.id) { i, c in
+                                    if i > 0 { Divider() }
+                                    GoalRecordRow(c: c)
+                                }
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading).v4Card(16)
+                            .accessibilityIdentifier("goal.records")
+                        }
+
+                        // 6 全部阶段（默认收起）
                         VStack(alignment: .leading, spacing: 8) {
                             Button { withAnimation(Anim.smooth) { showStages.toggle() } } label: {
                                 HStack {

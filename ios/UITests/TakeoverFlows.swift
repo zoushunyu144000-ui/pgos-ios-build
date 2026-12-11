@@ -184,10 +184,9 @@ final class TakeoverFlows: XCTestCase {
         let app = launch(tab: "plan", weekGrid: true)
         let blank = app.descendants(matching: .any).matching(identifier: "plan.weekBlank").firstMatch
         XCTAssertTrue(blank.waitForExistence(timeout: 10), app.debugDescription)
-        // iPhone 13 上七列完整落在看板内。直接以空白层自身为坐标系，点击
-        // 示例数据确定空闲的周六 14:00（周六 13:00–16:00 为空），避免整窗
-        // 滚动后用固定屏幕坐标误点 9:00–18:00 的「上班」时间块。
-        let saturday1400 = blank.coordinate(withNormalizedOffset: CGVector(dx: 5.5 / 7.0, dy: 7.0 / 16.0))
+        // 第三版周视图：7:00–9:00 每小时 44pt，上班的 9:00–18:00 压成 96pt，18:00–23:00 每小时 44pt，共 404pt。
+        // 周六 14:00 在压缩段里：88 + 96 × 5/9 ≈ 141pt（周六 13:00–16:00 为空）。
+        let saturday1400 = blank.coordinate(withNormalizedOffset: CGVector(dx: 5.5 / 7.0, dy: 141.5 / 404.0))
         Self.dump(app, "1-before-tap")
         saturday1400.tap()
         Self.dump(app, "2-after-tap")
@@ -252,9 +251,9 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(true)
     }
 
-    /// 第二版：周视图默认是按天文字列表，点某天打开「这一天」半屏（和今天页同一条时间线）。
-    func testWeekListOpensDaySheet() {
-        let app = launch(tab: "plan")
+    /// 第三版：周视图是竖着 7 列，点顶上的日期打开「这一天」半屏（和今天页同一条时间线）。
+    func testWeekDayHeaderOpensDaySheet() {
+        let app = launch(tab: "plan", weekGrid: true)
         let next = app.buttons["下一周"]
         XCTAssertTrue(next.waitForExistence(timeout: 10))
         next.tap()
@@ -264,10 +263,6 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(app.buttons["day.add"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.staticTexts["上班"].exists, app.debugDescription)
         app.buttons["关闭"].tap()
-        // 切到时间格再切回来
-        app.buttons["plan.weekMode"].tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "plan.weekBlank").firstMatch.waitForExistence(timeout: 5))
-        app.buttons["plan.weekMode"].tap()
-        XCTAssertTrue(monday.waitForExistence(timeout: 5))
     }
 }
