@@ -262,7 +262,12 @@ public struct AppRootView: View {
             await Reminders.shared.sync(store)
             CalendarSync.shared.sync(store)
         }
-        .onChange(of: scenePhase) { _, p in if p == .active { syncNonce += 1 } }
+        .onChange(of: scenePhase) { _, p in
+            if p == .active {
+                if !store.ephemeral { store.rollOverDayLists() }
+                syncNonce += 1
+            }
+        }
         .alert("出错了", isPresented: Binding(get: { store.lastError != nil }, set: { if !$0 { store.lastError = nil } })) {
             Button("知道了", role: .cancel) {}
         } message: { Text(store.lastError ?? "") }

@@ -675,8 +675,15 @@ struct AIConnectSheet: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("ai.key." + p.rawValue)
                 Button("保存") {
-                    message = ai.save(key: keyInput, for: p) ? "已保存" : "没存进钥匙串，再试一次"
+                    let ok = ai.save(key: keyInput, for: p)
+                    message = ok ? "已保存，正在读这个密钥能用的模型…" : "没存进钥匙串，再试一次"
                     keyInput = ""
+                    if ok {
+                        Task {
+                            await ai.loadModels(p)
+                            message = ai.modelsError[p] ?? "已保存，可以在下面选模型。"
+                        }
+                    }
                 }
                 .disabled(keyInput.trimmingCharacters(in: .whitespaces).count < 10)
             }
@@ -686,35 +693,31 @@ struct AIConnectSheet: View {
     }
 
     @ViewBuilder private var modelSection: some View {
-        if ai.provider == .chatgpt {
-            if ai.chatgpt != nil {
-                Section {
-                    if ai.chatgptModels.isEmpty {
-                        LabeledContent("模型", value: ai.model.isEmpty ? "自动" : ai.model)
-                    } else {
-                        Picker("模型", selection: Binding(get: { ai.model }, set: { ai.model = $0 })) {
-                            if !ai.chatgptModels.contains(where: { $0.slug == ai.model }) {
-                                Text(ai.model.isEmpty ? "自动" : ai.model).tag(ai.model)
-                            }
-                            ForEach(ai.chatgptModels, id: \.slug) { Text($0.name).tag($0.slug) }
-                        }
-                    }
-                } header: { Text("模型") } footer: {
-                    Text("列表是你的账号能用的模型。")
-                }.v4Row()
-                .task { if ai.chatgptModels.isEmpty { await ai.loadChatGPTModels() } }
-            }
-        } else {
+        let p = ai.provider
+        if ai.connected(p) {
             Section {
-                TextField("模型", text: Binding(get: { ai.model }, set: { ai.model = $0 }))
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                if ai.model != ai.provider.defaultModel {
-                    Button("恢复默认（\(ai.provider.defaultModel)）") { ai.model = ai.provider.defaultModel }
+                NavigationLink {
+                    AIModelList(provider: p)
+                } label: {
+                    LabeledContent("模型") {
+                        if ai.modelsLoading == p { ProgressView() }
+                        else { Text(modelName(p)).lineLimit(1) }
+                    }
+                }
+                .accessibilityIdentifier("ai.modelPicker")
+                if let err = ai.modelsError[p] {
+                    Text(err).font(V4Font.meta).foregroundStyle(V4.warn)
                 }
             } header: { Text("模型") } footer: {
-                Text("不懂就别改，用默认的就好。")
+                Text(p == .chatgpt ? "列表是你的账号能用的模型。" : "列表是这个密钥能用的模型，不确定就用默认的。")
             }.v4Row()
+            .task(id: p) { if ai.models(p).isEmpty { await ai.loadModels(p) } }
         }
+    }
+
+    private func modelName(_ p: AIProvider) -> String {
+        if ai.model.isEmpty { return "自动" }
+        return ai.models(p).first { $0.slug == ai.model }?.name ?? ai.model
     }
 
     private func runChatGPT() async {
@@ -779,5 +782,75 @@ struct AIConnectSheet: View {
         } catch {
             message = (error as? AIError)?.errorDescription ?? "没连上"
         }
+    }
+}
+
+
+/// 选模型：读到的列表 + 搜索；没找到也可以手动填名字
+struct AIModelList: View {
+    let provider: AIProvider
+    @State private var query = ""
+    @State private var custom = ""
+    @Environment(\.dismiss) private var dismiss
+    private var ai: AIAccount { .shared }
+
+    private var shown: [AIModelOption] {
+        let all = ai.models(provider)
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return q.isEmpty ? all : all.filter { $0.slug.lowercased().contains(q) || $0.name.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        List {
+            if ai.modelsLoading == provider {
+                HStack { ProgressView(); Text("正在读模型列表…").foregroundStyle(V4.t2) }
+            } else if let err = ai.modelsError[provider] {
+                Section {
+                    Text(err).foregroundStyle(V4.warn)
+                    Button("再读一次") { Task { await ai.loadModels(provider) } }
+                }
+            }
+            if !shown.isEmpty {
+                Section {
+                    ForEach(shown, id: \.slug) { m in
+                        Button {
+                            ai.model = m.slug
+                            dismiss()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(m.name).foregroundStyle(V4.ink)
+                                    if m.name != m.slug { Text(m.slug).font(V4Font.meta).foregroundStyle(V4.t3) }
+                                }
+                                Spacer()
+                                if m.slug == ai.model { Image(systemName: "checkmark").foregroundStyle(V4.brand) }
+                                else if m.slug == provider.defaultModel { Text("默认").font(V4Font.meta).foregroundStyle(V4.t3) }
+                            }
+                        }
+                        .accessibilityIdentifier("ai.model." + m.slug)
+                    }
+                } footer: {
+                    Text("共 \(ai.models(provider).count) 个").font(V4Font.meta)
+                }
+            }
+            if provider != .chatgpt {
+                Section {
+                    TextField("模型名字，比如 \(provider.defaultModel)", text: $custom)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("用这个") {
+                        ai.model = custom.trimmingCharacters(in: .whitespacesAndNewlines)
+                        dismiss()
+                    }
+                    .disabled(custom.trimmingCharacters(in: .whitespaces).isEmpty)
+                } header: { Text("列表里没有？手动填") }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(V4.bg)
+        .searchable(text: $query, prompt: "搜索模型")
+        .navigationTitle("选模型")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await ai.loadModels(provider) }
+        .task { if ai.models(provider).isEmpty { await ai.loadModels(provider) } }
     }
 }

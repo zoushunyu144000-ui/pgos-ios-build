@@ -255,7 +255,14 @@ struct ListsView: View {
             card.onTapGesture { router.sheet = .occ(store.occ(for: task)) }
                 .accessibilityAction { router.sheet = .occ(store.occ(for: task)) }
         } else {
-            SwipeTaskRow(id: task.id, revealed: $revealed, leading: [
+            SwipeTaskRow(id: task.id, revealed: $revealed, leading: task.day == nil ? [
+                TaskShortcut(title: "完成", symbol: "checkmark", color: V4.brandInk) { complete(task) },
+                TaskShortcut(title: "放到今天", symbol: "sun.max") {
+                    withAnimation(Anim.smooth) { _ = store.putOnDay([task.id]) }
+                    router.say("已放到今天要做", store: store)
+                },
+                TaskShortcut(title: "安排", symbol: "calendar") { openEditor(task, schedule: true) }
+            ] : [
                 TaskShortcut(title: "完成", symbol: "checkmark", color: V4.brandInk) { complete(task) },
                 TaskShortcut(title: "安排", symbol: "calendar") { openEditor(task, schedule: true) }
             ], trailing: [
@@ -355,6 +362,8 @@ struct ListsView: View {
     private func tasks(in scope: Scope, done: Bool) -> [TaskItem] {
         store.data.tasks.filter { task in
             guard (task.doneAt != nil) == done else { return false }
+            // 已经放到某天要做（有日子、没有几点）的，只在今天页出现，不在清单里重复
+            if !done && task.day != nil && task.start == nil && task.personalListID == nil { return false }
             switch scope {
             case .fixed(let list): return task.list == list && task.personalListID == nil
             case .personal(let id): return task.personalListID == id

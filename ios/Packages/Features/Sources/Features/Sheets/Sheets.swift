@@ -22,14 +22,14 @@ struct OccSheet: View {
         let task = self.task
         let done = store.completion(occ.key)
         let state = store.disposition(occ.key, day: occ.day, start: occ.start)
-        let unscheduled = occ.kind == .task && task?.day == nil
+        let unscheduled = occ.kind == .task && (task?.day == nil || task?.start == nil)
         CompactSheet {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     Glyph(emoji: occ.emoji, tint: store.palette(for: occ).tintColor())
                     VStack(alignment: .leading, spacing: 4) {
                         Text(occ.title).font(.title3.weight(.semibold)).foregroundStyle(V4.ink)
-                        Text(unscheduled ? (task?.estimate.map { "随时 · 预计 " + Cal.dur($0) } ?? "随时") :
+                        Text(unscheduled ? ((task?.day == Cal.key(store.now) ? "今天要做" : task?.day != nil ? "\(Cal.md(Cal.date(task?.day ?? ""))) 要做" : "随时") + (task?.estimate.map { " · 预计 " + Cal.dur($0) } ?? "")) :
                             "\(Cal.md(Cal.date(occ.day))) · \(Cal.hm(occ.start))–\(Cal.hm(occ.end)) · \(Cal.dur(occ.minutes))")
                             .font(.caption).monospacedDigit().foregroundStyle(V4.t2)
                     }

@@ -128,6 +128,8 @@ final class AIAccount {
     func disconnect(_ p: AIProvider) {
         AIKeychain.removeKey(for: p)
         if p == .chatgpt { chatgptModels = [] }
+        keyModels[p] = nil
+        modelsError[p] = nil
         revision += 1
     }
 
@@ -177,6 +179,57 @@ final class AIAccount {
         } catch AIError.badKey {
             disconnect(.chatgpt)
             throw AIError.loginExpired
+        }
+    }
+
+    /// 用密钥的几家：密钥能用的模型（填好密钥后自动读）
+    var keyModels: [AIProvider: [AIModelOption]] = [:]
+    var modelsLoading: AIProvider?
+    var modelsError: [AIProvider: String] = [:]
+
+    func models(_ p: AIProvider) -> [AIModelOption] { p == .chatgpt ? chatgptModels : keyModels[p] ?? [] }
+
+    /// 读这一家、这个密钥能用的模型；顺带验证密钥对不对
+    func loadModels(_ p: AIProvider) async {
+        if p == .chatgpt { await loadChatGPTModels(); return }
+        guard let key = AIKeychain.key(for: p), modelsLoading != p else { return }
+        modelsLoading = p
+        defer { modelsLoading = nil }
+        modelsError[p] = nil
+        let url: URL
+        switch p {
+        case .deepseek: url = URL(string: "https://api.deepseek.com/models")!
+        case .openrouter: url = URL(string: "https://openrouter.ai/api/v1/models")!
+        case .xai: url = URL(string: "https://api.x.ai/v1/models")!
+        case .chatgpt: return
+        }
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        guard let r = try? await URLSession.shared.data(for: req) else {
+            modelsError[p] = "没读到模型列表，检查一下网络。"
+            return
+        }
+        let code = (r.1 as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 || code == 403 {
+            modelsError[p] = "密钥不对或已经失效。"
+            return
+        }
+        guard code == 200, let obj = try? JSONSerialization.jsonObject(with: r.0) as? [String: Any],
+              let arr = obj["data"] as? [[String: Any]] else {
+            modelsError[p] = "没读到模型列表，稍后再试。"
+            return
+        }
+        let list = arr.compactMap { m -> AIModelOption? in
+            guard let id = m["id"] as? String, !id.isEmpty else { return nil }
+            // 只要能聊天的文字模型
+            if let arch = m["architecture"] as? [String: Any], let out = arch["output_modalities"] as? [String], !out.contains("text") { return nil }
+            if id.contains("embed") || id.contains("image") || id.contains("tts") || id.contains("whisper") { return nil }
+            return AIModelOption(slug: id, name: (m["name"] as? String) ?? id)
+        }
+        keyModels[p] = list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        // 现在选的模型这个密钥用不了，就换成默认的或列表第一个
+        if provider == p, !list.isEmpty, !list.contains(where: { $0.slug == model }) {
+            model = list.contains(where: { $0.slug == p.defaultModel }) ? p.defaultModel : list[0].slug
         }
     }
 
@@ -249,14 +302,23 @@ struct AIClient: Sendable {
                 Self.effortUnsupported.value = true
                 text = try await responses(system: sys, user: user, lowEffort: false, onReply: onReply)
             }
-        } else {
+        } else if Self.streamUnsupported.value {
             text = try await chat(system: sys, user: user)
+        } else {
+            do {
+                text = try await chatStream(system: sys, user: user, onReply: onReply)
+            } catch AIError.server(400) {
+                // 有的模型不支持边收边显示，退回一次性返回，之后都这样
+                Self.streamUnsupported.value = true
+                text = try await chat(system: sys, user: user)
+            }
         }
         return AIReply(obj: try Self.parse(text))
     }
 
     private final class Flag: @unchecked Sendable { var value = false }
     private static let effortUnsupported = Flag()
+    private static let streamUnsupported = Flag()
 
     /// 从还没收完的 JSON 里取出 "reply" 的内容（处理常见转义）
     static func partialReply(_ text: String) -> String? {
@@ -308,6 +370,50 @@ struct AIClient: Sendable {
               let content = msg["content"] as? String
         else { throw AIError.badReply }
         return content
+    }
+
+    /// OpenAI 兼容的 chat/completions，边收边显示（DeepSeek、OpenRouter、xAI 都支持 stream）
+    private func chatStream(system: String, user: String, onReply: (@Sendable (String) -> Void)?) async throws -> String {
+        var req = request()
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let body: [String: Any] = [
+            "model": model,
+            "temperature": 0.3,
+            "stream": true,
+            "response_format": ["type": "json_object"],
+            "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let bytes: URLSession.AsyncBytes
+        let resp: URLResponse
+        do { (bytes, resp) = try await URLSession.shared.bytes(for: req) } catch { throw AIError.network }
+        try Self.check((resp as? HTTPURLResponse)?.statusCode ?? 0)
+        var text = ""
+        var finished = false
+        do {
+            for try await line in bytes.lines {
+                guard line.hasPrefix("data:") else { continue }
+                let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if payload == "[DONE]" { finished = true; break }
+                guard let ev = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any] else { continue }
+                if ev["error"] != nil { throw AIError.server(0) }
+                guard let choice = (ev["choices"] as? [[String: Any]])?.first else { continue }
+                if let delta = choice["delta"] as? [String: Any], let piece = delta["content"] as? String, !piece.isEmpty {
+                    text += piece
+                    if let onReply, let r = Self.partialReply(text) { onReply(r) }
+                }
+                if let reason = choice["finish_reason"] as? String {
+                    if reason == "length" { throw AIError.badReply }
+                    finished = true
+                }
+            }
+        } catch let e as AIError {
+            throw e
+        } catch {
+            throw AIError.network
+        }
+        guard finished || !text.isEmpty else { throw AIError.network }
+        return text
     }
 
     /// ChatGPT 套餐：Responses 接口，按官方要求 store=false、stream=true，收到 response.completed 才算成功

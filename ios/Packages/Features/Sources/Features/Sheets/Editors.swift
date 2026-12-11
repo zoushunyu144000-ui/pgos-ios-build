@@ -210,7 +210,8 @@ struct TaskEditor: View {
             x.day = Cal.key(day); x.start = start; x.end = end
             if x.personalListID == nil && (x.list == .inbox || x.list == .someday) { x.list = .next }
         } else {
-            x.day = nil; x.start = nil; x.end = nil
+            // 本来在「今天要做」（有日子、没有几点）的，改别的不把它挪出去
+            x.day = t.start == nil ? t.day : nil; x.start = nil; x.end = nil
         }
         store.saveTask(x, title: (isNew ? "新事项：" : "修改事项：") + x.title)
         router.say(scheduled ? "已排进 \(Cal.md(day)) \(Cal.hm(start))" : "已保存", store: store)

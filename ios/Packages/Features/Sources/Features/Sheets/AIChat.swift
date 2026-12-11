@@ -3,9 +3,10 @@ import SwiftUI
 
 // MARK: 对话记录（只存在手机本地）
 
-/// AI 提议的一处改动：新加一件事、挪一件已有的事、或删掉一件已有的事。
+/// AI 提议的一处改动：新加一件事、挪一件已有的事、删掉一件已有的事；
+/// v6 起还可以：建每周固定行程（或把已有的事变成固定）、改固定行程的时间、某天不上。
 struct ChatTask: Codable, Hashable, Identifiable {
-    enum Action: String, Codable { case add, move, delete }
+    enum Action: String, Codable { case add, move, delete, weekly, edit, skip }
     var id = UUID()
     var title: String
     var minutes: Int
@@ -25,6 +26,14 @@ struct ChatTask: Codable, Hashable, Identifiable {
     var fromEnd: Int? = nil
     /// 用户在卡片上取消勾选了这一处
     var off: Bool? = nil
+    /// v6：原来那件是什么："task" 事项、"appt" 约定、"block" 每周固定行程
+    var target: String? = nil
+    /// v6：每周哪几天（0 = 周一 … 6 = 周日），改之前是哪几天
+    var days: [Int]? = nil
+    var fromDays: [Int]? = nil
+
+    var isBlock: Bool { target == "block" }
+    var isWeekly: Bool { kind == .weekly || kind == .edit || (kind == .delete && isBlock) }
 
     var kind: Action { action ?? (moveID != nil ? .move : .add) }
     var isOn: Bool { off != true }
@@ -55,6 +64,8 @@ struct ChatMessage: Codable, Identifiable, Hashable {
     var changeID: UUID? = nil
     /// 出错时，点「重试」要重新发的话
     var retry: String? = nil
+    /// v6：AI 说了要改、但 App 没法照做的地方（显示在方案卡下面，不藏起来）
+    var notes: [String]? = nil
 }
 
 /// 一直进行的一段对话；「新对话」清空重来。最多留 60 条。
@@ -130,7 +141,8 @@ struct AIChatView: View {
             Divider().opacity(log.messages.isEmpty ? 0 : 1)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
+                    // 不用 LazyVStack：回复一边出字一边变高时，懒加载会算错高度，屏幕一片白，要上下翻才出来
+                    VStack(alignment: .leading, spacing: 18) {
                         if log.messages.isEmpty { greeting }
                         ForEach(log.messages) { m in bubble(m).id(m.id) }
                         if busy { thinking.id("busy") }
@@ -139,7 +151,12 @@ struct AIChatView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: log.messages.count) {
-                    withAnimation(Anim.smooth) { proxy.scrollTo(log.messages.last?.id, anchor: .bottom) }
+                    guard let last = log.messages.last else { return }
+                    // 等这一帧排好版再滚；AI 的回复从开头看起，自己发的话贴着底部
+                    Task { @MainActor in
+                        await Task.yield()
+                        withAnimation(Anim.smooth) { proxy.scrollTo(last.id, anchor: last.role == .me ? .bottom : .top) }
+                    }
                 }
                 .onChange(of: busy) { if busy { withAnimation(Anim.smooth) { proxy.scrollTo("busy", anchor: .bottom) } } }
                 .onChange(of: stream.text) { proxy.scrollTo("busy", anchor: .bottom) }
@@ -301,6 +318,16 @@ struct AIChatView: View {
                         }
                     }
                     if let tasks = m.tasks, !tasks.isEmpty { proposal(m, tasks) }
+                    if let notes = m.notes, !notes.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(notes.prefix(5).enumerated()), id: \.offset) { _, n in
+                                Label(n, systemImage: "exclamationmark.circle")
+                                    .font(.system(size: 13)).foregroundStyle(V4.warn)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .accessibilityIdentifier("ai.notes")
+                    }
                     if m.isError == true, let again = m.retry {
                         Button { retry(m, again) } label: {
                             Label("重试", systemImage: "arrow.clockwise").font(.system(size: 14, weight: .semibold))
@@ -357,10 +384,10 @@ struct AIChatView: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("方案").font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.t2)
-                ForEach([ChatTask.Action.add, .move, .delete], id: \.self) { a in
+                ForEach([ChatTask.Action.add, .move, .weekly, .edit, .skip, .delete], id: \.self) { a in
                     let n = tasks.filter { $0.kind == a }.count
                     if n > 0 {
-                        Text("\(a == .add ? "加" : a == .move ? "挪" : "删") \(n)")
+                        Text("\(Self.chip(a)) \(n)")
                             .font(.system(size: 12, weight: .semibold)).foregroundStyle(actionColor(a))
                             .padding(.horizontal, 7).frame(height: 20)
                             .background(actionColor(a).opacity(0.12), in: Capsule())
@@ -420,26 +447,59 @@ struct AIChatView: View {
         let tasks: [ChatTask]
     }
 
-    /// 按改动后的那天分组（删掉的按原来那天）；没排上时间的放最后「先放收集箱」
+    /// 每天一组（按改动后的那天，删掉的、这天不上的按原来那天）；然后「每周固定」；没定哪天的放最后「收集箱」
     private func proposalGroups(_ tasks: [ChatTask]) -> [ProposalGroup] {
-        func dayOf(_ t: ChatTask) -> String? { t.kind == .delete ? t.fromDay : t.day }
+        func dayOf(_ t: ChatTask) -> String? {
+            if t.isWeekly { return nil }
+            return t.kind == .delete || t.kind == .skip ? t.fromDay : t.day
+        }
         let days = Array(Set(tasks.compactMap(dayOf))).sorted()
         var out = days.map { d -> ProposalGroup in
             let date = Cal.date(d)
             let today = Cal.key(store.now)
             let title = (d == today ? "今天 · " : d == Cal.key(Cal.add(store.now, days: 1)) ? "明天 · " : "") + "周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.md(date))"
-            return ProposalGroup(key: d, title: title, day: d, tasks: tasks.filter { dayOf($0) == d }.sorted { ($0.start ?? $0.fromStart ?? 0) < ($1.start ?? $1.fromStart ?? 0) })
+            let ts = tasks.filter { dayOf($0) == d }
+            func hasTime(_ t: ChatTask) -> Bool { t.kind == .delete || t.kind == .skip ? t.fromStart != nil : t.start != nil }
+            let timed = ts.filter(hasTime)
+                .sorted { ($0.start ?? $0.fromStart ?? 0) < ($1.start ?? $1.fromStart ?? 0) }
+            let listed = ts.filter { !hasTime($0) }
+            return ProposalGroup(key: d, title: title, day: d, tasks: timed + listed)
         }
-        let loose = tasks.filter { dayOf($0) == nil }
-        if !loose.isEmpty { out.append(ProposalGroup(key: "inbox", title: "先放收集箱", day: nil, tasks: loose)) }
+        let weekly = tasks.filter(\.isWeekly)
+        if !weekly.isEmpty { out.append(ProposalGroup(key: "weekly", title: "每周固定", day: nil, tasks: weekly)) }
+        let loose = tasks.filter { !$0.isWeekly && dayOf($0) == nil }
+        if !loose.isEmpty { out.append(ProposalGroup(key: "inbox", title: "收集箱", day: nil, tasks: loose)) }
         return out
+    }
+
+    static func chip(_ a: ChatTask.Action) -> String {
+        switch a {
+        case .add: "加"
+        case .move: "挪"
+        case .delete: "删"
+        case .weekly: "固定"
+        case .edit: "改"
+        case .skip: "不上"
+        }
     }
 
     private func actionColor(_ a: ChatTask.Action) -> Color {
         switch a {
-        case .add: V4.brandInk
-        case .move: Palette.appt.inkColor()
+        case .add, .weekly: V4.brandInk
+        case .move, .edit: Palette.appt.inkColor()
         case .delete: V4.warn
+        case .skip: V4.t2
+        }
+    }
+
+    private func icon(_ a: ChatTask.Action) -> String {
+        switch a {
+        case .add: "plus"
+        case .move: "arrow.right"
+        case .delete: "trash"
+        case .weekly: "repeat"
+        case .edit: "pencil"
+        case .skip: "calendar.badge.minus"
         }
     }
 
@@ -459,7 +519,7 @@ struct AIChatView: View {
                         .font(.system(size: 20)).foregroundStyle(t.isOn ? V4.brand : V4.t3)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                Image(systemName: t.kind == .add ? "plus" : t.kind == .move ? "arrow.right" : "trash")
+                Image(systemName: icon(t.kind))
                     .font(.system(size: 11, weight: .bold)).foregroundStyle(actionColor(t.kind))
                     .frame(width: 22, height: 22).background(actionColor(t.kind).opacity(0.12), in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
@@ -467,7 +527,8 @@ struct AIChatView: View {
                         .foregroundStyle(t.isOn ? V4.ink : V4.t3)
                         .strikethrough(t.kind == .delete || !t.isOn, color: V4.t3)
                         .lineLimit(2)
-                    Text(detail(t)).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(V4.t2).lineLimit(1)
+                    Text(detail(t)).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(V4.t2)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
@@ -475,21 +536,46 @@ struct AIChatView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel((t.kind == .add ? "新加：" : t.kind == .move ? "挪：" : "删掉：") + t.title + "，" + detail(t) + (editable ? (t.isOn ? "，已勾选" : "，没勾选") : ""))
+        .accessibilityLabel(Self.chip(t.kind) + "：" + t.title + "，" + detail(t) + (editable ? (t.isOn ? "，已勾选" : "，没勾选") : ""))
     }
 
     private func detail(_ t: ChatTask) -> String {
-        let span: (AISlot) -> String = { "\(Cal.hm($0.start))–\(Cal.hm($0.end))" }
+        let span: (Int, Int) -> String = { "\(Cal.hm($0))–\(Cal.hm($1))" }
+        let today = Cal.key(store.now)
+        func listName(_ day: String) -> String {
+            day == today ? "今天要做" : "周\(Cal.dayNames[Cal.weekday(Cal.date(day))]) 要做"
+        }
+        func weekly(_ ds: [Int]?, _ s: Int?, _ e: Int?) -> String {
+            guard let ds, let s, let e else { return "" }
+            return AIChatView.weeklyText(ds) + " " + span(s, e)
+        }
         switch t.kind {
         case .add:
-            return t.slot.map(span) ?? "没有合适的空档 · \(Cal.dur(t.minutes))"
+            if let sl = t.slot { return span(sl.start, sl.end) }
+            if let d = t.day { return "放进\(listName(d)) · 预计 \(Cal.dur(t.minutes))" }
+            return "放进收集箱 · 预计 \(Cal.dur(t.minutes))"
         case .delete:
-            return t.fromSlot.map { "原来 " + span($0) } ?? "删掉"
+            if t.isBlock { return "以后都不要了 · " + weekly(t.fromDays, t.fromStart, t.fromEnd) }
+            if let f = t.fromSlot { return "原来 " + span(f.start, f.end) }
+            if let d = t.fromDay { return "从\(listName(d))删掉" }
+            return "从收集箱删掉"
         case .move:
-            let from = t.fromSlot.map { f -> String in
-                f.day == t.day ? span(f) : "周\(Cal.dayNames[Cal.weekday(Cal.date(f.day))]) " + span(f)
-            } ?? "原来的时间"
-            return from + " → " + (t.slot.map(span) ?? "放回收集箱")
+            let from: String
+            if let f = t.fromSlot {
+                from = f.day == t.day ? span(f.start, f.end) : "周\(Cal.dayNames[Cal.weekday(Cal.date(f.day))]) " + span(f.start, f.end)
+            } else if let d = t.fromDay {
+                from = listName(d)
+            } else {
+                from = "收集箱"
+            }
+            let to = t.slot.map { span($0.start, $0.end) } ?? t.day.map(listName) ?? "收集箱"
+            return from + " → " + to
+        case .weekly:
+            return weekly(t.days, t.start, t.end) + (t.moveID != nil ? " · 换掉原来那条" : "")
+        case .edit:
+            return weekly(t.fromDays, t.fromStart, t.fromEnd) + " → " + weekly(t.days, t.start, t.end)
+        case .skip:
+            return "这天不上 · " + span(t.fromStart ?? 0, t.fromEnd ?? 0)
         }
     }
 
@@ -588,7 +674,7 @@ struct AIChatView: View {
 
     // MARK: 发给 AI 的背景
 
-    /// 接下来 7 天里能被 AI 挪或删的事（事项和约定），按天、按时间排好；编号就是在数组里的位置
+    /// 接下来 7 天里能被 AI 挪或删的单次的事（事项和约定），按天、按时间排好；编号就是在数组里的位置（#0、#1…）
     private var refs: [Occ] {
         let today = Cal.cal.startOfDay(for: store.now)
         return (0..<7).flatMap { i in
@@ -598,12 +684,34 @@ struct AIChatView: View {
         }
     }
 
+    /// 每周固定行程（F0、F1…）
+    private var fixedBlocks: [TemplateBlock] {
+        store.data.blocks.filter { $0.kind == .fixed }
+            .sorted { ($0.days.min() ?? 0, $0.start) < ($1.days.min() ?? 0, $1.start) }
+    }
+
+    /// 还没定时间的事：收集箱、自己做、某天要做（T0、T1…）
+    private var looseTasks: [TaskItem] {
+        Array(store.data.tasks.filter { t in
+            t.doneAt == nil && t.start == nil && t.personalListID == nil && (t.list == .inbox || t.list == .next || t.day != nil)
+        }.prefix(40))
+    }
+
+    private func skippedDay(_ o: Occ) -> Bool {
+        store.disposition(o.key, day: o.day, start: o.start)?.status == .skipped
+    }
+
+    /// 这天真正占着的时间（不算这天不上的固定行程）
+    private func busyItems(_ d: Date) -> [Occ] {
+        store.day(d).items.filter { !skippedDay($0) }
+    }
+
     /// 这周时间重叠的地方（不算吃饭睡觉这类生活块）
     private var weekClashes: [(day: String, a: Occ, b: Occ)] {
         let today = Cal.cal.startOfDay(for: store.now)
         var out: [(day: String, a: Occ, b: Occ)] = []
         for i in 0..<7 {
-            let items = store.day(Cal.add(today, days: i)).items.filter { $0.kind != .life && !store.isDone($0.key) }.sorted { $0.start < $1.start }
+            let items = busyItems(Cal.add(today, days: i)).filter { $0.kind != .life && !store.isDone($0.key) }.sorted { $0.start < $1.start }
             for x in 0..<items.count {
                 for y in (x + 1)..<max(x + 1, items.count) where items[y].start < items[x].end && items[x].start < items[y].end {
                     if items[x].kind == .fixed && items[y].kind == .fixed { continue }
@@ -618,27 +726,42 @@ struct AIChatView: View {
         switch o.kind {
         case .appt: "约定"
         case .task: "事项"
-        case .fixed: "固定"
+        case .fixed: "每周固定"
         default: o.goalID != nil ? "目标时间" : "安排"
         }
     }
 
-    /// 背景：现在几点、7 天里每天的安排（能改的带编号）、撞了的地方、空闲、没排的事、目标、心情
+    /// 「每周二、周日」「每个工作日」
+    static func weeklyText(_ ds: [Int]) -> String {
+        let s = ds.sorted()
+        if s.count == 7 { return "每天" }
+        if s == [0, 1, 2, 3, 4] { return "每个工作日" }
+        if s == [5, 6] { return "每个周末" }
+        return "每" + s.map { "周" + Cal.dayNames[$0] }.joined(separator: "、")
+    }
+
+    /// 背景：现在几点、7 天里每天的安排（能改的带编号）、每周固定行程、没定时间的事、撞了的地方、空闲、目标、心情
     private var context: String {
         let now = store.now
         let today = Cal.cal.startOfDay(for: now)
         let m = Cal.minute(now)
-        let refs = refs
+        let refs = refs, fixed = fixedBlocks, loose = looseTasks
         var lines = ["今天 \(Cal.key(now)) 周\(Cal.dayNames[Cal.weekday(now)])，现在 \(Cal.hm(m))。每天 \(Cal.hm(store.awake.0)) 起床，\(Cal.hm(store.awake.1)) 睡觉。"]
-        lines.append("接下来 7 天的安排（#编号 的是事项或约定，可以挪或删；其他的不能改）：")
+        lines.append("每周固定行程（F编号）：" + (fixed.isEmpty ? "没有" : fixed.enumerated().map { i, b in
+            "F\(i) \(b.title) \(Self.weeklyText(b.days)) \(Cal.hm(b.start))–\(Cal.hm(b.end))"
+        }.joined(separator: "；")))
+        lines.append("接下来 7 天的安排（#编号 是单次的事项或约定）：")
         for i in 0..<7 {
             let d = Cal.add(today, days: i)
             let items = store.day(d).items.filter { $0.kind != .life }.sorted { $0.start < $1.start }
             let text = items.isEmpty ? "没有" : items.map { o -> String in
                 var s = "\(Cal.hm(o.start))–\(Cal.hm(o.end)) \(o.title)（\(kindName(o))"
-                if store.isDone(o.key) { s += "，已完成" } else if i == 0 && o.end <= m && o.kind == .task { s += "，已错过" }
+                if store.isDone(o.key) { s += "，已完成" }
+                else if skippedDay(o) { s += "，这天不上" }
+                else if i == 0 && o.end <= m && o.kind == .task { s += "，已错过" }
                 s += "）"
                 if let n = refs.firstIndex(where: { $0.id == o.id && $0.day == o.day }) { s = "#\(n) " + s }
+                else if o.kind == .fixed, let f = fixed.firstIndex(where: { $0.id == o.sourceID }) { s = "F\(f) " + s }
                 return s
             }.joined(separator: "；")
             lines.append("\(Cal.key(d)) 周\(Cal.dayNames[Cal.weekday(d)])：\(text)")
@@ -647,6 +770,15 @@ struct AIChatView: View {
                 lines.append("  其他日历里的事（忙，不能改，排时间要避开）：" + busy.prefix(8).map { "\(Cal.hm($0.start))–\(Cal.hm($0.end)) \($0.title)" }.joined(separator: "；"))
             }
         }
+        lines.append("还没定几点的事（T编号）：" + (loose.isEmpty ? "没有" : loose.enumerated().map { i, t in
+            var s = "T\(i) \(t.title)"
+            var tags: [String] = []
+            if let day = t.day { tags.append(day == Cal.key(now) ? "在今天要做里" : "\(day) 要做") } else { tags.append("收集箱") }
+            if let e = t.estimate { tags.append(Cal.dur(e)) }
+            if let dl = t.deadline { tags.append("截止 \(Cal.key(dl))") }
+            s += "（" + tags.joined(separator: "，") + "）"
+            return s
+        }.joined(separator: "；")))
         let clashes = weekClashes
         if !clashes.isEmpty {
             lines.append("时间撞了的地方：" + clashes.prefix(10).map { c in
@@ -656,14 +788,10 @@ struct AIChatView: View {
         lines.append("每天的空闲（至少 30 分钟）：")
         for i in 0..<7 {
             let d = Cal.add(today, days: i)
-            var gaps = Schedule.gaps(store.day(d).items, awake: store.awake, min: 30)
+            var gaps = Schedule.gaps(busyItems(d), awake: store.awake, min: 30)
             if i == 0 { gaps = gaps.compactMap { g -> (Int, Int)? in g.1 - max(g.0, m) >= 30 ? (max(g.0, m), g.1) : nil } }
             let t = gaps.isEmpty ? "没有" : gaps.map { "\(Cal.hm($0.0))–\(Cal.hm($0.1))" }.joined(separator: "、")
             lines.append("\(Cal.key(d))：\(t)")
-        }
-        let todo = store.data.tasks.filter { $0.doneAt == nil && $0.day == nil && ($0.list == .next || $0.list == .inbox) }.prefix(12)
-        if !todo.isEmpty {
-            lines.append("还没排时间的事：" + todo.map { t in t.title + (t.deadline.map { "（截止 \(Cal.key($0))）" } ?? "") }.joined(separator: "；"))
         }
         let goals = store.activeGoals.prefix(5)
         if !goals.isEmpty {
@@ -683,55 +811,94 @@ struct AIChatView: View {
 
     // MARK: 发给 AI，并把回答变成方案
 
-    private func ask(_ c: AIClient, _ input: String, history: [ChatMessage]) async throws -> ChatMessage {
-        let sys = """
+    private var systemPrompt: String {
+        let today = Cal.key(store.now)
+        return """
         你是「精进」App 里的时间管理助手。语气平和、简短，用中文，不说教，不打分，不提连续天数。
-        用户想排时间、拆目标、整理脑子里的事、重排、查冲突时，给出具体方案；只是聊天或提问就直接回答。
-        reply：给用户看的话，不超过 80 个字。
-        points：需要分条说明时才给，最多 5 条，每条不超过 25 个字；不需要就给 []。
-        tasks：要新加的事，最多 8 件，没有就给 []。每件：title 不超过 15 个字；minutes 是 5 的倍数（5–240）；
-        day 只在用户说了哪天或排今天时填 YYYY-MM-DD，否则 null；start 只在有明确时间时填 HH:MM，否则 null；deadline 有截止才填 YYYY-MM-DD。
-        changes：要挪或删的已有安排，只能用背景里带 #编号 的，最多 8 处，没有就给 []。
-        每处 {"i":编号,"action":"move" 或 "delete","day":"YYYY-MM-DD" 或 null,"start":"HH:MM" 或 null}。
-        只有用户明确说不要了、取消了，才用 delete；解决重叠、重排时用 move，挪到空闲里，不要和别的安排重叠。
-        返回 {"reply":"","points":[],"tasks":[],"changes":[]}
+        App 只按下面几个字段改日程。reply 里说要改、但字段里没写的，等于没改，所以用户要你改的每一处都要写进字段。
+        只是聊天或提问就直接回答，字段都给 []。
+        reply：给用户看的话，不超过 80 个字，说清改了什么。
+        points：需要分条时才给，最多 5 条，每条不超过 25 个字；不需要给 []。
+        tasks：新加的单次事，最多 8 件。{"title":"","minutes":30,"day":"YYYY-MM-DD"或null,"start":"HH:MM"或null,"deadline":"YYYY-MM-DD"或null}
+          title 不超过 15 个字；minutes 是 5 的倍数（5–240）。
+          用户说了几点就照填 start。只说了哪天、没说几点（比如「今晚要做这几件」），day 填那天、start 给 null，会按你给的顺序放进那天的「要做」清单。哪天都没说，day 给 null，放进收集箱。
+        weekly：新的每周固定行程（每周重复、时间固定，比如上课、礼拜、上班），最多 8 个。{"title":"","days":[1,2,3,4,5],"start":"HH:MM","end":"HH:MM"}，1=周一 … 7=周日。
+          同一件事不同天时间不一样，拆成几条。固定行程不要放进 tasks。
+        changes：改已有的，只能用背景里的编号，最多 12 处。每处 {"id":"编号","action":"",...}：
+          #编号（单次的事项或约定）：move 挪到 day/start；delete 删掉；weekly 变成每周固定（给 days、start、end）。
+          F编号（每周固定行程）：edit 改时间（给新的 days/start/end，不变的给 null）；skip 只有某一天不上（给 day）；delete 以后都不要了。
+          T编号（还没定几点的事）：move 排到 day/start（start 给 null 就放进那天的要做清单）；delete 删掉；weekly 变成每周固定（给 days、start、end）。
+        规则：
+          用户说某件事是固定的，而它已经在 T 或 # 里，用 changes 的 weekly 把它变过去，不要再新建一个；同一件事有好几条的，留一条，其余 delete。
+          用户说「今天/今晚/这次不上了」，对 F 用 skip，不要用 delete。用户说以后都不要了，才 delete。
+          只有用户说了才删除；你自己挑的时间不要和别的安排重叠。
+        返回 {"reply":"","points":[],"tasks":[],"weekly":[],"changes":[]}
+        例：用户说「早课周一到周五 6 点到 7 点，是固定的；今晚灵性课不上」，背景里 T3 是早课、F1 是灵性课，就回：
+        {"reply":"早课改成每个工作日 6:00 固定，今晚灵性课不上。","points":[],"tasks":[],"weekly":[],"changes":[{"id":"T3","action":"weekly","days":[1,2,3,4,5],"start":"06:00","end":"07:00"},{"id":"F1","action":"skip","day":"\(today)"}]}
         """
+    }
+
+    private func ask(_ c: AIClient, _ input: String, history: [ChatMessage]) async throws -> ChatMessage {
         let past = history.map { msg -> String in
             var s = (msg.role == .me ? "用户：" : "助手：") + msg.text
             if let t = msg.tasks, !t.isEmpty {
                 let done = msg.state == .added ? "（用户确认了）" : msg.state == .open ? "（还没确认）" : "（没采用）"
-                s += " [方案\(done)：" + t.map(\.title).joined(separator: "、") + "]"
+                s += " [方案\(done)：" + t.map { "\(Self.verb($0))\($0.title)" }.joined(separator: "、") + "]"
             }
             return s
         }.joined(separator: "\n")
         let user = context + (past.isEmpty ? "" : "\n\n之前的对话：\n" + past) + "\n\n用户现在说：" + input
         let box = stream
-        let obj = try await c.json(system: sys, user: user) { partial in
+        let obj = try await c.json(system: systemPrompt, user: user) { partial in
             Task { @MainActor in box.text = partial }
         }
         let reply = ((obj["reply"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let points = ((obj["points"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.prefix(5)
+        let plan = buildPlan(obj)
+        guard !reply.isEmpty || !plan.tasks.isEmpty else { throw AIError.badReply }
+        return ChatMessage(role: .ai, text: reply, tasks: plan.tasks.isEmpty ? nil : plan.tasks, state: plan.tasks.isEmpty ? nil : .open,
+                           points: points.isEmpty ? nil : Array(points), notes: plan.notes.isEmpty ? nil : plan.notes)
+    }
+
+    static func verb(_ t: ChatTask) -> String {
+        switch t.kind {
+        case .add: "加"
+        case .move: "挪"
+        case .delete: "删"
+        case .weekly: "设为每周固定"
+        case .edit: "改时间"
+        case .skip: "这天不上"
+        }
+    }
+
+    /// 把 AI 的回答变成一张张能勾选的改动；做不到的写进 notes，不悄悄丢掉
+    private func buildPlan(_ obj: AIReply) -> (tasks: [ChatTask], notes: [String]) {
+        let todayKey = Cal.key(store.now)
         var taken: [(day: String, start: Int, end: Int)] = []
         var out: [ChatTask] = []
+        var notes: [String] = []
         var busyCache: [String: [(start: Int, end: Int, title: String)]] = [:]
+        let refs = refs, fixed = fixedBlocks, loose = looseTasks
+        var usedTasks = Set<UUID>()
+        var usedBlocks = Set<UUID>()
 
-        // 这个时间段放得下吗：在醒着的时间里、不早于现在、不和别的安排（生活块除外）重叠
+        // 这个时间段放得下吗：在醒着的时间里、不早于现在、不和别的安排（生活块、这天不上的除外）重叠
         func fits(_ s: (day: String, start: Int, end: Int), excluding: UUID?) -> Bool {
             let date = Cal.date(s.day)
             guard s.day == Cal.key(date), date >= Cal.cal.startOfDay(for: store.now), s.end > s.start,
                   s.start >= store.awake.0, s.end <= store.awake.1 else { return false }
-            if s.day == Cal.key(store.now), s.start < Cal.minute(store.now) { return false }
+            if s.day == todayKey, s.start < Cal.minute(store.now) { return false }
             if AIAssistView.overlaps(s, taken) { return false }
             if busyCache[s.day] == nil { busyCache[s.day] = CalendarSync.shared.busy(on: date) }
             if busyCache[s.day]?.contains(where: { $0.start < s.end && s.start < $0.end }) == true { return false }
-            return !store.day(date).items.contains { o in
+            return !busyItems(date).contains { o in
                 o.kind != .life && o.sourceID != excluding && !store.isDone(o.key) && o.start < s.end && s.start < o.end
             }
         }
 
         // 那一天里第一个放得下的空档
         func freeSlot(on day: String, minutes: Int, excluding: UUID?) -> (day: String, start: Int, end: Int)? {
-            var t = max(store.awake.0, day == Cal.key(store.now) ? (Cal.minute(store.now) + 14) / 15 * 15 : 0)
+            var t = max(store.awake.0, day == todayKey ? (Cal.minute(store.now) + 14) / 15 * 15 : 0)
             while t + minutes <= store.awake.1 {
                 let s = (day: day, start: t, end: t + minutes)
                 if fits(s, excluding: excluding) { return s }
@@ -740,61 +907,192 @@ struct AIChatView: View {
             return nil
         }
 
-        // 挪 / 删已有的安排
-        let refs = refs
-        if let arr = obj["changes"] as? [[String: Any]], !refs.isEmpty {
-            var seen = Set<Int>()
-            for item in arr.prefix(8) {
-                guard let i = AIAssistView.indices([item["i"] as Any], count: refs.count).first, seen.insert(i).inserted else { continue }
-                let o = refs[i]
+        // 用户自己说的时间：只要是今天以后、在一天之内就照放（撞了会在日程里标出来）
+        func exact(_ day: String, _ start: Int, _ minutes: Int) -> (day: String, start: Int, end: Int)? {
+            let date = Cal.date(day)
+            guard day == Cal.key(date), date >= Cal.cal.startOfDay(for: store.now), start + minutes <= 24 * 60 else { return nil }
+            if day == todayKey, start + minutes <= Cal.minute(store.now) { return nil }
+            return (day: day, start: start, end: start + minutes)
+        }
+
+        func parseID(_ v: Any?) -> (kind: Character, n: Int)? {
+            if let n = v as? Int { return ("#", n) }
+            if let n = v as? Double { return ("#", Int(n)) }
+            guard var s = (v as? String)?.uppercased().filter({ !$0.isWhitespace }), !s.isEmpty else { return nil }
+            var k: Character = "#"
+            if let f = s.first, "#FT".contains(f) { k = f; s.removeFirst() }
+            guard let n = Int(s) else { return nil }
+            return (k, n)
+        }
+
+        func days(_ v: Any?) -> [Int]? {
+            guard let arr = v as? [Any] else { return nil }
+            let ds = Set(arr.compactMap { AIAssistView.number($0) }.filter { (1...7).contains($0) }.map { $0 - 1 })
+            return ds.isEmpty ? nil : ds.sorted()
+        }
+
+        func endMinute(_ v: Any?) -> Int? {
+            if let s = v as? String, s.hasPrefix("24:00") { return 24 * 60 }
+            return AIAssistView.minute(v)
+        }
+
+        func norm(_ s: String) -> String { s.filter { !$0.isWhitespace && !$0.isPunctuation } }
+        func similar(_ a: String, _ b: String) -> Bool {
+            let x = norm(a), y = norm(b)
+            return x == y || (x.count >= 2 && y.count >= 2 && (x.contains(y) || y.contains(x)))
+        }
+
+        /// 收集箱里和这件同名的事：第一件换成新的，其余的删掉，免得重复
+        func absorbDuplicates(of title: String, into t: inout ChatTask) {
+            let dups = loose.filter { $0.day == nil && !usedTasks.contains($0.id) && similar($0.title, title) }
+            guard let first = dups.first else { return }
+            if t.moveID == nil {
+                t.moveID = first.id; t.target = "task"
+                usedTasks.insert(first.id)
+            }
+            for d in dups.dropFirst() where !usedTasks.contains(d.id) {
+                usedTasks.insert(d.id)
+                var del = ChatTask(title: d.title, minutes: d.estimate ?? 30)
+                del.moveID = d.id; del.action = .delete; del.target = "task"
+                out.append(del)
+            }
+        }
+
+        // 1. 改已有的
+        for item in ((obj["changes"] as? [[String: Any]]) ?? []).prefix(12) {
+            guard let id = parseID(item["id"] ?? item["i"]) else { notes.append("有一处没写清改哪件，没改"); continue }
+            let action = ((item["action"] as? String) ?? "move").lowercased()
+            switch id.kind {
+            case "F":
+                guard fixed.indices.contains(id.n) else { notes.append("F\(id.n) 找不到，没改"); continue }
+                let b = fixed[id.n]
+                guard usedBlocks.insert(b.id).inserted || action == "skip" else { continue }
+                var t = ChatTask(title: b.title, minutes: b.end - b.start)
+                t.moveID = b.id; t.target = "block"; t.fromStart = b.start; t.fromEnd = b.end; t.fromDays = b.days
+                switch action {
+                case "skip", "cancel":
+                    let day = AIAssistView.day(item["day"]) ?? todayKey
+                    guard b.days.contains(Cal.weekday(Cal.date(day))) else { notes.append("「\(b.title)」\(Cal.md(Cal.date(day))) 本来就没有，不用取消"); continue }
+                    t.action = .skip; t.fromDay = day
+                case "delete":
+                    t.action = .delete
+                default:
+                    let ds = days(item["days"]) ?? b.days
+                    let st = AIAssistView.minute(item["start"]) ?? b.start
+                    let en = endMinute(item["end"]) ?? st + (b.end - b.start)
+                    guard en > st, en <= 24 * 60 else { notes.append("「\(b.title)」的新时间不对，没改"); continue }
+                    if ds == b.days.sorted() && st == b.start && en == b.end { continue }
+                    t.action = .edit; t.days = ds; t.start = st; t.end = en
+                }
+                out.append(t)
+
+            case "T":
+                guard loose.indices.contains(id.n) else { notes.append("T\(id.n) 找不到，没改"); continue }
+                let task = loose[id.n]
+                guard usedTasks.insert(task.id).inserted else { continue }
+                let len = task.estimate ?? 30
+                var t = ChatTask(title: task.title, minutes: len)
+                t.moveID = task.id; t.target = "task"; t.fromDay = task.day
+                switch action {
+                case "delete":
+                    t.action = .delete
+                case "weekly", "fixed":
+                    guard let ds = days(item["days"]), let st = AIAssistView.minute(item["start"]) else {
+                        notes.append("「\(task.title)」没说清每周哪几天、几点，没设成固定"); continue
+                    }
+                    let en = endMinute(item["end"]) ?? st + max(15, task.estimate ?? 60)
+                    guard en > st, en <= 24 * 60 else { notes.append("「\(task.title)」的时间不对，没设成固定"); continue }
+                    t.action = .weekly; t.days = ds; t.start = st; t.end = en; t.minutes = en - st
+                    absorbDuplicates(of: task.title, into: &t)
+                default:
+                    guard let day = AIAssistView.day(item["day"]) else { notes.append("「\(task.title)」没说排到哪天，留在原处"); continue }
+                    t.action = .move
+                    if let st = AIAssistView.minute(item["start"]) {
+                        guard let s = exact(day, st, len) else { notes.append("「\(task.title)」的时间已经过了，没排"); continue }
+                        taken.append(s); t.day = s.day; t.start = s.start; t.end = s.end
+                    } else {
+                        if task.day == day { continue }
+                        t.day = day
+                    }
+                }
+                out.append(t)
+
+            default:
+                guard refs.indices.contains(id.n) else { notes.append("#\(id.n) 找不到，没改"); continue }
+                let o = refs[id.n]
+                guard usedTasks.insert(o.sourceID).inserted else { continue }
                 let isAppt = o.kind == .appt
-                let action = (item["action"] as? String) == "delete" ? ChatTask.Action.delete : .move
-                var t = ChatTask(title: o.title, minutes: o.end - o.start, deadline: nil, moveID: o.sourceID,
-                                 action: action, isAppt: isAppt, fromDay: o.day, fromStart: o.start, fromEnd: o.end)
-                if action == .move {
+                var t = ChatTask(title: o.title, minutes: o.end - o.start)
+                t.moveID = o.sourceID; t.isAppt = isAppt; t.target = isAppt ? "appt" : "task"
+                t.fromDay = o.day; t.fromStart = o.start; t.fromEnd = o.end
+                switch action {
+                case "delete":
+                    t.action = .delete
+                case "weekly", "fixed":
+                    let ds = days(item["days"]) ?? [Cal.weekday(Cal.date(o.day))]
+                    let st = AIAssistView.minute(item["start"]) ?? o.start
+                    let en = endMinute(item["end"]) ?? st + (o.end - o.start)
+                    guard en > st, en <= 24 * 60 else { notes.append("「\(o.title)」的时间不对，没设成固定"); continue }
+                    t.action = .weekly; t.days = ds; t.start = st; t.end = en; t.minutes = en - st
+                default:
+                    t.action = .move
                     let len = o.end - o.start
                     let wantDay = AIAssistView.day(item["day"]) ?? o.day
                     var s: (day: String, start: Int, end: Int)?
-                    if let st = AIAssistView.minute(item["start"]) {
-                        let want = (day: wantDay, start: st, end: st + len)
-                        if fits(want, excluding: o.sourceID), !AIAssistView.overlaps(want, taken) { s = want }
-                    }
+                    if let st = AIAssistView.minute(item["start"]) { s = exact(wantDay, st, len) }
                     if s == nil { s = freeSlot(on: wantDay, minutes: len, excluding: o.sourceID) }
                     if s == nil, item["day"] == nil || item["day"] is NSNull {
                         let deadline = isAppt ? nil : store.data.tasks.first { $0.id == o.sourceID }?.deadline
                         s = store.firstFreeSlot(minutes: len, before: deadline, avoiding: taken)
                     }
-                    // 约定找不到新时间就不挪；事项可以先放回收集箱
-                    if s == nil && isAppt { continue }
-                    if let s { taken.append(s); t.day = s.day; t.start = s.start; t.end = s.end }
-                    if s?.day == o.day && s?.start == o.start { continue }
+                    guard let s else { notes.append("「\(o.title)」\(Cal.md(Cal.date(wantDay))) 找不到空档，没挪"); continue }
+                    if s.day == o.day && s.start == o.start { continue }
+                    taken.append(s); t.day = s.day; t.start = s.start; t.end = s.end
                 }
                 out.append(t)
             }
         }
 
-        // 新加的事
-        if let arr = obj["tasks"] as? [[String: Any]] {
-            for t in arr.prefix(8) {
-                guard let title = (t["title"] as? String)?.trimmingCharacters(in: .whitespaces), !title.isEmpty else { continue }
-                let minutes = AIAssistView.clampMinutes(t["minutes"], fallback: 30, max: 240)
-                let deadline = AIAssistView.day(t["deadline"]).map { Cal.cal.date(bySettingHour: 23, minute: 59, second: 0, of: Cal.date($0)) ?? Cal.date($0) }
-                var slot: (day: String, start: Int, end: Int)?
-                if let day = AIAssistView.day(t["day"]) {
-                    if let s = AIAssistView.minute(t["start"]) {
-                        let want = (day: day, start: s, end: s + minutes)
-                        if fits(want, excluding: nil), !AIAssistView.overlaps(want, taken) { slot = want }
-                    }
-                    if slot == nil { slot = freeSlot(on: day, minutes: minutes, excluding: nil) }
-                    if slot == nil, let s = store.firstFreeSlot(minutes: minutes, before: deadline, avoiding: taken) { slot = s }
-                }
-                if let slot { taken.append(slot) }
-                out.append(ChatTask(title: String(title.prefix(30)), minutes: minutes, deadline: deadline, day: slot?.day, start: slot?.start, end: slot?.end, action: .add))
+        // 2. 新的每周固定行程
+        for w in ((obj["weekly"] as? [[String: Any]]) ?? []).prefix(8) {
+            guard let title = (w["title"] as? String)?.trimmingCharacters(in: .whitespaces), !title.isEmpty else { continue }
+            guard let ds = days(w["days"]), let st = AIAssistView.minute(w["start"]) else {
+                notes.append("「\(title)」没说清每周哪几天、几点，没加"); continue
             }
+            let en = endMinute(w["end"]) ?? st + 60
+            guard en > st, en <= 24 * 60 else { notes.append("「\(title)」的时间不对，没加"); continue }
+            // 已经有一模一样的固定行程，就不再加
+            if fixed.contains(where: { similar($0.title, title) && $0.start == st && Set($0.days).isSuperset(of: ds) }) { continue }
+            var t = ChatTask(title: String(title.prefix(30)), minutes: en - st)
+            t.action = .weekly; t.days = ds; t.start = st; t.end = en
+            absorbDuplicates(of: title, into: &t)
+            out.append(t)
         }
-        guard !reply.isEmpty || !out.isEmpty else { throw AIError.badReply }
-        return ChatMessage(role: .ai, text: reply, tasks: out.isEmpty ? nil : out, state: out.isEmpty ? nil : .open,
-                           points: points.isEmpty ? nil : Array(points))
+
+        // 3. 新加的单次事
+        for item in ((obj["tasks"] as? [[String: Any]]) ?? []).prefix(8) {
+            guard let title = (item["title"] as? String)?.trimmingCharacters(in: .whitespaces), !title.isEmpty else { continue }
+            let minutes = AIAssistView.clampMinutes(item["minutes"], fallback: 30, max: 240)
+            let deadline = AIAssistView.day(item["deadline"]).map { Cal.cal.date(bySettingHour: 23, minute: 59, second: 0, of: Cal.date($0)) ?? Cal.date($0) }
+            var t = ChatTask(title: String(title.prefix(30)), minutes: minutes, deadline: deadline)
+            t.action = .add
+            if let day = AIAssistView.day(item["day"]) {
+                if let st = AIAssistView.minute(item["start"]) {
+                    guard let s = exact(day, st, minutes) else { notes.append("「\(title)」的时间已经过了，没加"); continue }
+                    taken.append(s); t.day = s.day; t.start = s.start; t.end = s.end
+                } else {
+                    t.day = day   // 那天要做，不定几点
+                }
+            }
+            // 收集箱里已经有这件事：排时间就挪它，不再新建一条
+            if let dup = loose.first(where: { $0.day == nil && !usedTasks.contains($0.id) && similar($0.title, title) }) {
+                if t.day == nil { continue }
+                usedTasks.insert(dup.id)
+                t.action = .move; t.moveID = dup.id; t.target = "task"; t.title = dup.title
+            }
+            out.append(t)
+        }
+        return (out, notes)
     }
 
     // MARK: 确认写入、撤销
@@ -804,50 +1102,79 @@ struct AIChatView: View {
         guard !tasks.isEmpty else { return }
         var ups: [Entity] = []
         var dels: [Entity] = []
+        var skips: [OccurrenceDispositionRecord] = []
+        var addOrder: [UUID] = []
+        func appt(_ id: UUID?) -> Appointment? { id.flatMap { i in store.data.appointments.first { $0.id == i } } }
+        func task(_ id: UUID?) -> TaskItem? { id.flatMap { i in store.data.tasks.first { $0.id == i } } }
+        func block(_ id: UUID?) -> TemplateBlock? { id.flatMap { i in store.data.blocks.first { $0.id == i } } }
         for d in tasks {
+            let isAppt = d.target == "appt" || d.isAppt == true
             switch d.kind {
             case .add:
-                var t = TaskItem(title: d.title, list: d.slot == nil ? .inbox : .next)
+                var t = TaskItem(title: d.title, list: d.day == nil ? .inbox : .next)
                 t.estimate = d.minutes
                 t.deadline = d.deadline
-                if let s = d.slot { t.day = s.day; t.start = s.start; t.end = s.end }
+                t.day = d.day; t.start = d.start; t.end = d.end
                 ups.append(.task(t))
+                if d.start == nil && d.day != nil { addOrder.append(t.id) }
             case .move:
-                guard let mid = d.moveID else { continue }
-                if d.isAppt == true {
-                    guard var a = store.data.appointments.first(where: { $0.id == mid }), let s = d.slot else { continue }
+                if isAppt {
+                    guard var a = appt(d.moveID), let s = d.slot else { continue }
                     a.day = s.day; a.start = s.start; a.end = s.end
                     ups.append(.appointment(a))
                 } else {
-                    guard var t = store.data.tasks.first(where: { $0.id == mid }) else { continue }
+                    guard var t = task(d.moveID) else { continue }
                     if let s = d.slot {
                         let later = (t.day ?? "") < s.day || (t.day == s.day && (t.start ?? 0) < s.start)
-                        if later { t.deferCount = (t.deferCount ?? 0) + 1 }
-                        t.day = s.day; t.start = s.start; t.end = s.end; t.list = .next
+                        if later && t.start != nil { t.deferCount = (t.deferCount ?? 0) + 1 }
+                        t.day = s.day; t.start = s.start; t.end = s.end
                     } else {
-                        t.day = nil; t.start = nil; t.end = nil; t.list = .inbox
+                        t.day = d.day; t.start = nil; t.end = nil
+                        if d.day != nil { addOrder.append(t.id) }
                     }
+                    if t.personalListID == nil { t.list = t.day == nil ? .inbox : .next }
                     ups.append(.task(t))
                 }
             case .delete:
-                guard let mid = d.moveID else { continue }
-                if d.isAppt == true {
-                    if let a = store.data.appointments.first(where: { $0.id == mid }) { dels.append(.appointment(a)) }
-                } else if let t = store.data.tasks.first(where: { $0.id == mid }) {
+                if d.isBlock {
+                    if let b = block(d.moveID) { dels.append(.block(b)) }
+                } else if isAppt {
+                    if let a = appt(d.moveID) { dels.append(.appointment(a)) }
+                } else if let t = task(d.moveID) {
                     dels.append(.task(t))
                 }
+            case .weekly:
+                guard let ds = d.days, let st = d.start, let en = d.end else { continue }
+                var b = TemplateBlock(kind: .fixed, title: d.title, days: ds, start: st, end: en)
+                if isAppt, let a = appt(d.moveID) {
+                    b.emoji = a.emoji; dels.append(.appointment(a))
+                } else if let t = task(d.moveID) {
+                    if t.emoji != "📝" { b.emoji = t.emoji }
+                    dels.append(.task(t))
+                }
+                ups.append(.block(b))
+            case .edit:
+                guard var b = block(d.moveID), let ds = d.days, let st = d.start, let en = d.end else { continue }
+                b.days = ds; b.start = st; b.end = en
+                ups.append(.block(b))
+            case .skip:
+                guard let b = block(d.moveID), let day = d.fromDay else { continue }
+                skips.append(OccurrenceDispositionRecord(key: "b:\(b.id.uuidString):\(day)", day: day, title: b.title,
+                                                         status: .skipped, start: b.start))
             }
         }
-        guard !ups.isEmpty || !dels.isEmpty else {
+        guard !ups.isEmpty || !dels.isEmpty || !skips.isEmpty else {
             log.update(m.id) { $0.state = .dropped }
             log.append(ChatMessage(role: .ai, text: "这些事已经变了，再跟我说一次，我重新看。", isError: true))
             return
         }
-        let n = ups.count + dels.count
-        let id = store.commit("AI 修改：\(n) 处", upserts: ups, deletes: dels)
+        let n = ups.count + dels.count + skips.count
+        let id = store.commit("AI 修改：\(n) 处", upserts: ups, deletes: dels, moreDispositions: skips)
+        // 放进「要做」清单的，按 AI 给的顺序排到最后
+        if !addOrder.isEmpty { store.moveToEnd(addOrder) }
         Sounds.play(.confirm)
         withAnimation(Anim.smooth) { log.update(m.id) { $0.state = .added; $0.changeID = id } }
-        router.say("已改好 \(n) 处", store: store)
+        router.say("已改好 \(tasks.count) 处", store: store)
     }
 
     private func undo(_ m: ChatMessage, force: Bool) {
@@ -878,11 +1205,11 @@ private struct MiniDayBar: View {
                     RoundedRectangle(cornerRadius: 3).fill(V4.t3.opacity(0.55))
                         .frame(width: max(3, x(o.end) - x(o.start) - 1)).offset(x: x(o.start))
                 }
-                ForEach(tasks.filter { $0.kind == .delete && $0.fromDay == day && $0.isOn }) { t in
+                ForEach(tasks.filter { ($0.kind == .delete || $0.kind == .skip) && $0.fromDay == day && $0.fromStart != nil && $0.isOn }) { t in
                     RoundedRectangle(cornerRadius: 3).strokeBorder(V4.warn, lineWidth: 1.5)
                         .frame(width: max(4, x(t.fromEnd ?? 0) - x(t.fromStart ?? 0))).offset(x: x(t.fromStart ?? 0))
                 }
-                ForEach(tasks.filter { $0.kind != .delete && $0.day == day && $0.isOn }) { t in
+                ForEach(tasks.filter { $0.kind != .delete && $0.kind != .skip && $0.day == day && $0.start != nil && $0.isOn }) { t in
                     RoundedRectangle(cornerRadius: 3).fill(V4.brand)
                         .frame(width: max(4, x(t.end ?? 0) - x(t.start ?? 0))).offset(x: x(t.start ?? 0))
                 }

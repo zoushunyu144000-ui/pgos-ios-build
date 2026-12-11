@@ -17,13 +17,13 @@ struct DayTimeline: View {
         content
     }
 
-    /// 只把缺少有效时段的本人事项和截止事项放进「随时做」。
-    private var anytime: [TaskItem] {
-        store.data.tasks
-            .filter { t in
-                let scheduled = t.day != nil && (t.end ?? 0) > (t.start ?? Int.max)
-                return !scheduled && t.doneAt == nil && (t.list == .next || t.deadline != nil)
-            }
+    /// 快到截止、还没定哪天做的事（3 天内或已过期）：今天页提醒一下，点一下放到今天
+    private var dueSoon: [TaskItem] {
+        let limit = Cal.key(Cal.add(store.now, days: 3))
+        return store.data.tasks.filter { t in
+            t.doneAt == nil && t.day == nil && t.personalListID == nil && (t.deadline.map { Cal.key($0) <= limit } ?? false)
+        }
+        .sorted { ($0.deadline ?? .distantFuture) < ($1.deadline ?? .distantFuture) }
     }
 
     @ViewBuilder private var content: some View {
@@ -36,7 +36,10 @@ struct DayTimeline: View {
         let freeRemaining = Schedule.gaps(items, awake: store.awake, min: 1).reduce(0) { total, gap in
             total + max(0, gap.1 - max(gap.0, isToday ? nowMin : 0))
         }
-        let any = primary ? anytime : []
+        let todo = store.dayList(key)
+        let due = primary && isToday ? dueSoon : []
+        // 「今天要做」放在最后一段空闲（一般是晚上）下面；没有空闲就放在最后
+        let anchor = todo.isEmpty ? nil : (gaps.last.map { "free\($0.0)" } ?? rows(items, gaps).last?.id)
 
         if primary, let f = store.data.focus, !router.showFocus {
             Button { router.showFocus = true } label: {
@@ -67,6 +70,62 @@ struct DayTimeline: View {
         if !items.isEmpty || !gaps.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(rows(items, gaps), id: \.id) { row in
+                    rowView(row, current: current, nowMin: nowMin, key: key)
+                    if row.id == anchor { dayListBlock(todo, gaps: gaps, nowMin: nowMin) }
+                }
+            }
+        } else if !todo.isEmpty {
+            dayListBlock(todo, gaps: gaps, nowMin: nowMin)
+        }
+
+        if !due.isEmpty {
+            VStack(alignment: .leading, spacing: V4.cardSpacing) {
+                HStack(spacing: 6) {
+                    Text("快到截止").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
+                    Text("还没定哪天做").font(.caption).foregroundStyle(V4.t2)
+                }
+                .padding(.top, 14).padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
+                ForEach(due) { task in
+                    let occurrence = store.occ(for: task)
+                    HStack(spacing: 8) {
+                        TaskCard(emoji: task.emoji, tint: Palette.task.tintColor(), title: task.title,
+                                 subtitle: task.estimate.map { "约 \(Cal.dur($0))" } ?? "",
+                                 done: false, accent: task.deadline.map { store.deadlineText($0).text },
+                                 onCheck: { check(occurrence) })
+                        .onTapGesture { router.sheet = .occ(occurrence) }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(task.title)
+                        .accessibilityIdentifier("today.unscheduledTask")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { router.sheet = .occ(occurrence) }
+                        .accessibilityAction(named: "完成") { check(occurrence) }
+                        .accessibilityAction(named: "放到今天") { putToday(task) }
+                        Button { putToday(task) } label: {
+                            Text("放到今天").font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.brandInk)
+                                .padding(.horizontal, 10).frame(height: 32)
+                                .background(V4.brandSoft, in: Capsule())
+                                .frame(minHeight: V4.touchTarget)
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityIdentifier("today.putToday")
+                    }
+                }
+            }
+        }
+
+        if items.isEmpty && todo.isEmpty && due.isEmpty {
+            Text("这一天还没有安排。在「计划」里设好正常周，这里会自动出现。")
+                .font(V4Font.meta).foregroundStyle(V4.t2).padding(.top, 20)
+        }
+    }
+
+    private func putToday(_ task: TaskItem) {
+        withAnimation(Anim.smooth) { _ = store.putOnDay([task.id]) }
+        router.say("已放到今天要做", store: store)
+    }
+
+    @ViewBuilder private func rowView(_ row: Row, current: Occ?, nowMin: Int, key: String) -> some View {
                     switch row {
                     case .occ(let o):
                         occRow(o, current: current, nowMin: nowMin, dayKey: key)
@@ -79,43 +138,76 @@ struct DayTimeline: View {
                         }
                         .accessibilityIdentifier("today.free")
                     }
-                }
-            }
-        }
+    }
 
-        if !any.isEmpty {
-            VStack(alignment: .leading, spacing: V4.cardSpacing) {
-                HStack(spacing: 6) {
-                    Text("随时做").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
-                    Text("\(any.count) 件，有空就做").font(.caption).foregroundStyle(V4.t2)
+    /// 今天要做：没有具体时间，按顺序一件件做；拖动换顺序，完成键在右边
+    @ViewBuilder private func dayListBlock(_ todo: [TaskItem], gaps: [(Int, Int)], nowMin: Int) -> some View {
+        let open = todo.filter { !store.isDone(store.occ(for: $0).key) }
+        let need = open.reduce(0) { $0 + ($1.estimate ?? 0) }
+        let free = gaps.reduce(0) { $0 + max(0, $1.1 - max($1.0, isToday ? nowMin : 0)) }
+        VStack(alignment: .leading, spacing: V4.cardSpacing) {
+            HStack(spacing: 6) {
+                Text(isToday ? "今天要做" : "这天要做").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
+                Text(open.isEmpty ? "都做完了" : "还有 \(open.count) 件" + (need > 0 ? "，约 \(Cal.dur(need))" : ""))
+                    .font(.caption).foregroundStyle(need > free && free > 0 ? V4.warn : V4.t2)
+                Spacer()
+                Button { addToDay() } label: {
+                    Image(systemName: "plus").font(.system(size: 13, weight: .bold)).foregroundStyle(V4.brandInk)
+                        .frame(width: 28, height: 28).background(V4.brandSoft, in: Circle())
+                        .frame(width: V4.touchTarget, height: V4.touchTarget)
                 }
-                .padding(.top, 14).padding(.bottom, 2)
-                .accessibilityAddTraits(.isHeader)
-                ReorderableStack(items: any, move: { id, target, after in
-                    store.placeTask(id, relativeTo: target, after: after)
-                }) { task, allowsActivation in
-                    let occurrence = store.occ(for: task)
-                    let card = TaskCard(emoji: task.emoji, tint: Palette.task.tintColor(), title: task.title,
-                             subtitle: task.estimate.map { "约 \(Cal.dur($0))" } ?? "",
-                             done: false, accent: task.deadline.map { store.deadlineText($0).text },
-                             onCheck: { check(occurrence) })
+                .buttonStyle(.plain)
+                .accessibilityLabel("加一件到今天要做")
+                .accessibilityIdentifier("today.list.add")
+            }
+            .padding(.top, 4)
+            .accessibilityAddTraits(.isHeader)
+            ReorderableStack(items: todo, move: { id, target, after in
+                store.placeTask(id, relativeTo: target, after: after)
+            }) { task, allowsActivation in
+                let occurrence = store.occ(for: task)
+                let done = store.isDone(occurrence.key)
+                let n = (open.firstIndex(where: { $0.id == task.id }) ?? -1) + 1
+                let card = TaskCard(emoji: task.emoji, tint: Palette.task.tintColor(), title: task.title,
+                                    subtitle: done ? "做完了" : (n == 1 ? "先做这件" : "第 \(n) 件") + (task.estimate.map { " · 约 \(Cal.dur($0))" } ?? ""),
+                                    done: done, accent: done ? nil : task.deadline.map { store.deadlineText($0).text },
+                                    onCheck: { check(occurrence) })
                     .onTapGesture { if allowsActivation() { router.sheet = .occ(occurrence) } }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(task.title)
-                    .accessibilityIdentifier("today.unscheduledTask")
+                    .accessibilityIdentifier("today.listTask")
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { router.sheet = .occ(occurrence) }
                     .accessibilityAction(named: "完成") { check(occurrence) }
-                    .accessibilityAction(named: "重新安排") { router.sheet = .scheduleTask(task) }
-                    taskSwipe(task) { card }
+                    .accessibilityAction(named: "放回收集箱") { store.backToInbox(task.id) }
+                if done {
+                    card
+                } else {
+                    SwipeTaskRow(id: task.id, revealed: $revealed, leading: [
+                        TaskShortcut(title: "完成", symbol: "checkmark", color: V4.brandInk) { check(occurrence) },
+                        TaskShortcut(title: "定时间", symbol: "calendar") { router.sheet = .scheduleTask(task) }
+                    ], trailing: [
+                        TaskShortcut(title: "放回收集箱", symbol: "tray") {
+                            store.backToInbox(task.id)
+                            router.say("已放回收集箱", store: store)
+                        },
+                        TaskShortcut(title: "删除", symbol: "trash", color: .red) {
+                            if store.deleteTask(task) { router.say("已删除，可撤销", store: store) }
+                            else { router.say("此事项含关联记录，已保留", store: store, undoable: false) }
+                        }
+                    ]) { card }
                 }
             }
         }
+        .padding(.vertical, 6)
+        .padding(.leading, 18)
+        .accessibilityIdentifier("today.list")
+    }
 
-        if items.isEmpty && any.isEmpty {
-            Text("这一天还没有安排。在「计划」里设好正常周，这里会自动出现。")
-                .font(V4Font.meta).foregroundStyle(V4.t2).padding(.top, 20)
-        }
+    private func addToDay() {
+        var t = TaskItem(title: "", list: .next)
+        t.day = Cal.key(date)
+        router.sheet = .task(t)
     }
 
     /// 空闲里加事：从现在往后取整到 15 分钟

@@ -319,6 +319,9 @@ struct ChangeSet: Codable, Sendable, Identifiable, Hashable {
     var undone = false
     var dispositionBefore: OccurrenceDispositionRecord?
     var dispositionAfter: OccurrenceDispositionRecord?
+    /// v6：一次改动里还有别的「某天不上」（AI 一次取消好几处时用）；旧数据没有
+    var moreDispositionsBefore: [OccurrenceDispositionRecord]? = nil
+    var moreDispositionsAfter: [OccurrenceDispositionRecord]? = nil
 }
 
 /// 本地软删除标记。未来同步时可把删除事实传出去，撤销则移除对应标记。

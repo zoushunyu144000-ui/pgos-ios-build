@@ -49,6 +49,7 @@ final class AppStore {
             }
         }
         if needsMigrationSave { save() }
+        if !ephemeral && !sample { rollOverDayLists() }
     }
 
     // MARK: 存盘
@@ -138,13 +139,23 @@ final class AppStore {
     /// 一次确认 = 一个变更集。afters 为空表示删除（传 deletes）。
     @discardableResult
     func commit(_ title: String, upserts: [Entity] = [], deletes: [Entity] = [],
-                disposition: OccurrenceDispositionRecord? = nil) -> UUID {
+                disposition: OccurrenceDispositionRecord? = nil,
+                moreDispositions: [OccurrenceDispositionRecord] = []) -> UUID {
         var recs: [ChangeRecord] = []
         for e in upserts { recs.append(ChangeRecord(before: current(e), after: e)); put(e) }
         for e in deletes { if let b = current(e) { recs.append(ChangeRecord(before: b, after: nil)); remove(e) } }
         let previous = disposition.flatMap { self.disposition($0.key, day: $0.day, start: $0.start) }
         if let disposition { replaceDisposition(disposition, replacing: disposition) }
-        let cs = ChangeSet(title: title, records: recs, dispositionBefore: previous, dispositionAfter: disposition)
+        var cs = ChangeSet(title: title, records: recs, dispositionBefore: previous, dispositionAfter: disposition)
+        if !moreDispositions.isEmpty {
+            var before: [OccurrenceDispositionRecord] = []
+            for d in moreDispositions {
+                if let old = self.disposition(d.key, day: d.day, start: d.start) { before.append(old) }
+                replaceDisposition(d, replacing: d)
+            }
+            cs.moreDispositionsBefore = before
+            cs.moreDispositionsAfter = moreDispositions
+        }
         data.changes.insert(cs, at: 0)
         if data.changes.count > 80 { data.changes.removeLast(data.changes.count - 80) }
         save()
@@ -157,6 +168,11 @@ final class AppStore {
         if let state = cs.dispositionAfter {
             var cur = disposition(state.key, day: state.day, start: state.start)
             cur?.reason = state.reason   // 事后补的原因不算「又改过」
+            if cur != state { return true }
+        }
+        for state in cs.moreDispositionsAfter ?? [] {
+            var cur = disposition(state.key, day: state.day, start: state.start)
+            cur?.reason = state.reason
             if cur != state { return true }
         }
         return cs.records.contains { r in
@@ -172,6 +188,10 @@ final class AppStore {
         }
         if let state = data.changes[i].dispositionAfter {
             replaceDisposition(data.changes[i].dispositionBefore, replacing: state)
+        }
+        for state in data.changes[i].moreDispositionsAfter ?? [] {
+            let old = data.changes[i].moreDispositionsBefore?.first { $0.key == state.key && $0.day == state.day && $0.start == state.start }
+            replaceDisposition(old, replacing: state)
         }
         data.changes[i].undone = true
         save()
@@ -426,6 +446,61 @@ final class AppStore {
     /// 同一清单内的用户排序直接调整持久化数组；固定时间仍由日程构建器按时间排序。
     func reorderTask(_ id: UUID, before targetID: UUID) {
         placeTask(id, relativeTo: targetID, after: false)
+    }
+
+    // MARK: 今天要做（没有具体时间，按顺序做）
+
+    /// 某天要做、但没定几点的事，按排好的顺序；做完的也留着（划掉）
+    func dayList(_ day: String) -> [TaskItem] {
+        data.tasks.filter { $0.day == day && $0.start == nil && $0.personalListID == nil }
+    }
+
+    /// 放到某天要做（默认今天），排在那天清单的最后；从收集箱里拿走
+    @discardableResult
+    func putOnDay(_ ids: [UUID], day: String? = nil) -> Int {
+        let key = day ?? Cal.key(now)
+        var ups: [Entity] = []
+        for id in ids {
+            guard var t = data.tasks.first(where: { $0.id == id }), t.doneAt == nil else { continue }
+            t.day = key; t.start = nil; t.end = nil
+            if t.personalListID == nil && (t.list == .inbox || t.list == .someday) { t.list = .next }
+            ups.append(.task(t))
+        }
+        guard !ups.isEmpty else { return 0 }
+        commit(key == Cal.key(now) ? "放到今天：\(ups.count) 件" : "放到 \(key)：\(ups.count) 件", upserts: ups)
+        // 挪到清单最后，顺序就是「最后放进来的排最后」
+        moveToEnd(ids)
+        return ups.count
+    }
+
+    /// 把这些事按给的顺序挪到最后（「要做」清单按 tasks 里的先后排）
+    func moveToEnd(_ ids: [UUID]) {
+        for id in ids {
+            if let i = data.tasks.firstIndex(where: { $0.id == id }) { data.tasks.append(data.tasks.remove(at: i)) }
+        }
+        save()
+    }
+
+    /// 从今天要做里拿出来，放回收集箱
+    func backToInbox(_ id: UUID) {
+        guard var t = data.tasks.first(where: { $0.id == id }) else { return }
+        t.day = nil; t.start = nil; t.end = nil
+        if t.list == .next && t.personalListID == nil { t.list = .inbox }
+        commit("放回收集箱：" + t.title, upserts: [.task(t)])
+    }
+
+    /// 过了那天还没做完的「某天要做」，回到收集箱。只是整理，不记进修改记录。
+    func rollOverDayLists() {
+        let today = Cal.key(now)
+        var changed = false
+        for i in data.tasks.indices {
+            let t = data.tasks[i]
+            guard let d = t.day, d < today, t.start == nil, t.doneAt == nil, !isDone("t:" + t.id.uuidString) else { continue }
+            data.tasks[i].day = nil
+            if data.tasks[i].list == .next && data.tasks[i].personalListID == nil { data.tasks[i].list = .inbox }
+            changed = true
+        }
+        if changed { save() }
     }
 
     func placeTask(_ id: UUID, relativeTo targetID: UUID, after: Bool) {
