@@ -207,11 +207,11 @@ final class AppStore {
     func palette(for o: Occ) -> Palette {
         if let c = o.color { return Palette.choice(c) }
         switch o.kind {
-        case .fixed: .fixed
-        case .appt: .appt
-        case .task: .task
-        case .life: .life
-        case .grow: Palette.goal(goal(o.goalID)?.color ?? 0)
+        case .fixed: return .fixed
+        case .appt: return .appt
+        case .task: return .task
+        case .life: return .life
+        case .grow: return Palette.goal(goal(o.goalID)?.color ?? 0)
         }
     }
 
