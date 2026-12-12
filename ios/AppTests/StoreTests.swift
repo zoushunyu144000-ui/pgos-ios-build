@@ -733,7 +733,7 @@ struct StoreTests {
     @Test func 改实际时间后面打了勾的跟着顺延且可撤销() throws {
         let store = AppStore(ephemeral: true, sample: true, fixedNow: night)
         let items = store.day(night).items
-        let dentist = try #require(items.first { $0.title == "牙医" })
+        let dentist = try #require(items.first { $0.title == "牙医复查" })
         let club = try #require(items.first { $0.title == "演讲俱乐部" })
         _ = store.quickComplete(dentist)
         _ = store.quickComplete(club)

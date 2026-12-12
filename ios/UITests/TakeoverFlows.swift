@@ -474,7 +474,7 @@ final class TakeoverFlows: XCTestCase {
     func testEditActualTimeShiftsNext() {
         let app = launchAt("2026-12-09T22:00")
         let dentist = app.descendants(matching: .any).matching(identifier: "today.timedTask")
-            .matching(NSPredicate(format: "label == %@", "牙医")).firstMatch
+            .matching(NSPredicate(format: "label == %@", "牙医复查")).firstMatch
         XCTAssertTrue(dentist.waitForExistence(timeout: 8), app.debugDescription)
         dentist.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).tap()
         let edit = app.buttons["task.quick.clock.arrow.circlepath"]
