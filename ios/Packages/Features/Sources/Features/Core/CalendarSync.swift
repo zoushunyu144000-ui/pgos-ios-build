@@ -82,13 +82,12 @@ final class CalendarSync {
     func makeCalendar(in source: EKSource? = nil) -> Bool {
         guard hasAccess else { return false }
         if source == nil, let cal = calendar, cal.allowsContentModifications { return true }
+        let iCloud = ek.sources.first { $0.sourceType == .calDAV && $0.title.localizedCaseInsensitiveContains("icloud") }
+        let local = ek.sources.first { $0.sourceType == .local }
+        let candidates: [EKSource?] = [source, iCloud, ek.defaultCalendarForNewEvents?.source, local] + sources.map { Optional($0) }
         var order: [EKSource] = []
-        func add(_ s: EKSource?) { if let s, !order.contains(where: { $0.sourceIdentifier == s.sourceIdentifier }) { order.append(s) } }
-        add(source)
-        add(ek.sources.first { $0.sourceType == .calDAV && $0.title.localizedCaseInsensitiveContains("icloud") })
-        add(ek.defaultCalendarForNewEvents?.source)
-        add(ek.sources.first { $0.sourceType == .local })
-        for s in sources { add(s) }
+        var seen = Set<String>()
+        for case let s? in candidates where seen.insert(s.sourceIdentifier).inserted { order.append(s) }
         for src in order {
             if let existing = src.calendars(for: .event).first(where: { $0.title == "精进" && $0.allowsContentModifications }) {
                 use(existing, fallback: false, asked: source, got: src)
