@@ -445,6 +445,14 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(all.waitForExistence(timeout: 5), app.debugDescription)
         attach(app, "精进 · 补记今天")
         all.tap()
+        // Build 30：打了勾、没记实际时间的，一下按计划记下
+        let planned = app.buttons["fill.allPlanned"]
+        if planned.waitForExistence(timeout: 1) { planned.tap() }
+        for _ in 0..<4 {
+            let one = app.buttons["fill.asPlanned"].firstMatch
+            guard one.waitForExistence(timeout: 1) else { break }
+            one.tap()
+        }
         for _ in 0..<8 {
             let gap = app.descendants(matching: .any).matching(identifier: "fill.gap").firstMatch
             guard gap.waitForExistence(timeout: 2) else { break }
@@ -460,6 +468,52 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(spent.waitForExistence(timeout: 5), app.debugDescription)
         spent.swipeUp()
         attach(app, "精进 · 时间花在哪")
+    }
+
+    /// 老板 12-12：买食材拖到 13:30 才完，吃火锅也跟着往后。打了勾的事可以改实际时间，后面的问一次顺延
+    func testEditActualTimeShiftsNext() {
+        let app = launchAt("2026-12-09T22:00")
+        let dentist = app.descendants(matching: .any).matching(identifier: "today.timedTask")
+            .matching(NSPredicate(format: "label == %@", "牙医")).firstMatch
+        XCTAssertTrue(dentist.waitForExistence(timeout: 8), app.debugDescription)
+        dentist.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).tap()
+        let edit = app.buttons["task.quick.clock.arrow.circlepath"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 4), app.debugDescription)
+        edit.tap()
+        let end = app.pickerWheels.matching(identifier: "actual.end").firstMatch
+        let endWheel = end.exists ? end : app.pickerWheels.element(boundBy: 1)
+        XCTAssertTrue(endWheel.waitForExistence(timeout: 4), app.debugDescription)
+        endWheel.adjust(toPickerWheelValue: "20:00")
+        attach(app, "精进 · 改实际时间")
+        app.buttons["actual.save"].tap()
+        let shift = app.buttons["顺延"]
+        XCTAssertTrue(shift.waitForExistence(timeout: 4), app.debugDescription)
+        attach(app, "精进 · 问要不要顺延")
+        shift.tap()
+        let moved = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "20:00–21:00")).firstMatch
+        XCTAssertTrue(moved.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// 补记时可以只记一部分：先选到几点，再点类别，剩下的还在
+    func testFillPartOfGap() {
+        let app = launchAt("2026-12-09T22:00")
+        let prompt = app.buttons["today.fillPrompt"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 8), app.debugDescription)
+        prompt.tap()
+        let gap = app.descendants(matching: .any).matching(identifier: "fill.gap").firstMatch
+        XCTAssertTrue(gap.waitForExistence(timeout: 5), app.debugDescription)
+        let until = gap.buttons["fill.until"]
+        XCTAssertTrue(until.waitForExistence(timeout: 3), app.debugDescription)
+        let before = gap.staticTexts.firstMatch.label
+        until.tap()
+        let options = app.buttons.matching(NSPredicate(format: "label MATCHES %@", "^[0-9]{1,2}:[0-9]{2}$"))
+        XCTAssertTrue(options.firstMatch.waitForExistence(timeout: 3), app.debugDescription)
+        options.element(boundBy: options.count - 1).tap()
+        attach(app, "精进 · 补记选到几点")
+        gap.buttons["cat.2"].tap()
+        let next = app.descendants(matching: .any).matching(identifier: "fill.gap").firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertNotEqual(next.staticTexts.firstMatch.label, before, app.debugDescription)
     }
 }
 

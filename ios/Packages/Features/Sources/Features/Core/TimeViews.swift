@@ -169,7 +169,20 @@ struct LogRow: View {
     }
 }
 
-/// 补一段：这段在做什么？点类别就记下
+/// 时间刻度：从 lo 到 hi，step 分钟一格（hi 一定在里面）
+enum TimeMarks {
+    static func list(_ lo: Int, _ hi: Int, step: Int = 15) -> [Int] {
+        guard hi > lo else { return [hi] }
+        var out: [Int] = []
+        var m = ((lo + step) / step) * step
+        while m < hi { out.append(m); m += step }
+        out.append(hi)
+        return out
+    }
+}
+
+/// 补一段（Build 30）：可以只记一部分——先选「到几点」，再点类别；剩下的接着记。
+/// 这天第一段先问一句几点起床，之前的算睡觉。
 struct GapFillSheet: View {
     var day: String
     var start: Int
@@ -190,49 +203,153 @@ struct GapFillSheet: View {
     }
 
     var body: some View {
-        CompactSheet(initialHeight: 320) {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("这段时间在做什么？").font(V4Font.sheetTitle).foregroundStyle(V4.ink)
+        CompactSheet(initialHeight: 470) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("\(Cal.hm(from))–\(Cal.hm(end)) 在做什么？").font(V4Font.sheetTitle).foregroundStyle(V4.ink)
+                    .monospacedDigit()
+                    .accessibilityIdentifier("gap.header")
+                if store.asksWake(day: day, start: from) { wakeRow }
                 HStack(spacing: 8) {
-                    stepper("从", $from, lo: start, hi: to - 15)
-                    Text("到").foregroundStyle(V4.t2)
-                    stepper("到", $to, lo: from + 15, hi: end)
+                    Text("从 \(Cal.hm(from)) 到").font(.system(size: 15)).foregroundStyle(V4.t2)
+                    Picker("到几点", selection: $to) {
+                        ForEach(TimeMarks.list(from, end), id: \.self) { m in
+                            Text(Cal.hm(m)).monospacedDigit().tag(m)
+                        }
+                    }
+                    .pickerStyle(.wheel)
+                    .frame(width: 110, height: 110).clipped()
+                    .accessibilityIdentifier("gap.until")
+                    Text(Cal.dur(max(0, to - from))).font(V4Font.meta).foregroundStyle(V4.t2)
                     Spacer(minLength: 0)
-                    Text(Cal.dur(to - from)).font(V4Font.meta).foregroundStyle(V4.t2)
                 }
                 TextField("可以不写，直接点类别", text: $title)
                     .font(.system(size: 16)).padding(.horizontal, 14).frame(height: 46)
                     .background(V4.soft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .submitLabel(.done)
                     .accessibilityIdentifier("gap.title")
-                CategoryChips(selected: nil, fallback: store.sameNameCategory(title)) { c in
-                    if store.addLog(day: day, start: from, end: to, title: title, categoryID: c) {
-                        router.say("已记下：\(title.isEmpty ? store.categoryName(c) : title) \(Cal.dur(to - from))，可撤销", store: store)
-                    }
-                    dismiss()
+                CategoryChips(selected: nil, fallback: store.sameNameCategory(title)) { c in record(c) }
+                if to < end {
+                    Text("记完这段，剩下的 \(Cal.hm(to))–\(Cal.hm(end)) 接着选").font(V4Font.meta).foregroundStyle(V4.t3)
                 }
             }
         }
     }
 
-    /// 时间点左右各一个箭头，15 分钟一格（只记一部分时用）
-    private func stepper(_ label: String, _ value: Binding<Int>, lo: Int, hi: Int) -> some View {
-        HStack(spacing: 2) {
-            Button { value.wrappedValue = max(lo, value.wrappedValue - 15) } label: {
-                Image(systemName: "chevron.left").frame(width: 28, height: 36)
+    /// 几点起床：点一个时间就记下
+    private var wakeRow: some View {
+        Menu {
+            ForEach([from] + TimeMarks.list(from, min(end, from + 6 * 60)).filter { $0 < end }, id: \.self) { m in
+                Button(m == from ? "\(Cal.hm(m)) 就起了" : Cal.hm(m)) { wake(m) }
             }
-            .disabled(value.wrappedValue - 15 < lo)
-            .accessibilityLabel(label + "早一点")
-            Text(Cal.hm(value.wrappedValue)).font(.system(size: 15, weight: .medium)).monospacedDigit().foregroundStyle(V4.ink)
-            Button { value.wrappedValue = min(hi, value.wrappedValue + 15) } label: {
-                Image(systemName: "chevron.right").frame(width: 28, height: 36)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "sunrise")
+                Text("先说一下几点起床的？")
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
             }
-            .disabled(value.wrappedValue + 15 > hi)
-            .accessibilityLabel(label + "晚一点")
+            .font(.system(size: 14, weight: .medium)).foregroundStyle(V4.brandInk)
+            .padding(.horizontal, 14).frame(height: 44)
+            .background(V4.brandSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.brandInk)
-        .padding(.horizontal, 4).background(V4.soft, in: Capsule())
-        .buttonStyle(.plain)
+        .accessibilityIdentifier("gap.wake")
+    }
+
+    private func wake(_ m: Int) {
+        store.setWake(day: day, at: m)
+        router.say(m > from ? "\(Cal.hm(m)) 起床，之前记成睡觉，可撤销" : "记下了，可撤销", store: store)
+        if m >= end { dismiss(); return }
+        from = max(from, m)
+        if to <= from { to = end }
+    }
+
+    private func record(_ c: UUID) {
+        let until = min(end, max(from + 1, to))
+        guard store.addLog(day: day, start: from, end: until, title: title, categoryID: c) else { return }
+        let name = title.trimmingCharacters(in: .whitespaces).isEmpty ? store.categoryName(c) : title
+        if until < end {
+            router.say("已记下：\(name) \(Cal.dur(until - from))，剩下的接着选", store: store)
+            from = until
+            to = end
+            title = ""
+        } else {
+            router.say("已记下：\(name) \(Cal.dur(until - from))，可撤销", store: store)
+            dismiss()
+        }
+    }
+}
+
+/// 改实际时间（Build 30）：默认填计划时间；结束晚了挤到后面的事，问一次要不要顺延
+struct ActualTimeSheet: View {
+    var occ: Occ
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+    @State private var from: Int
+    @State private var to: Int
+    @State private var ask: [(occ: Occ, start: Int, end: Int)] = []
+    @State private var asking = false
+
+    init(occ: Occ, start: Int, end: Int) {
+        self.occ = occ
+        _from = State(initialValue: (start / 5) * 5)
+        _to = State(initialValue: min(24 * 60, ((end + 4) / 5) * 5))
+    }
+
+    var body: some View {
+        CompactSheet(initialHeight: 380) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("\(occ.title) 实际是几点到几点？").font(V4Font.sheetTitle).foregroundStyle(V4.ink).lineLimit(2)
+                Text("计划 \(Cal.hm(occ.start))–\(Cal.hm(occ.end))").font(V4Font.meta).foregroundStyle(V4.t2).monospacedDigit()
+                HStack(spacing: 4) {
+                    wheel("开始", $from, Array(stride(from: 0, to: 24 * 60, by: 5)), id: "actual.start")
+                    Text("到").foregroundStyle(V4.t2)
+                    wheel("结束", $to, Array(stride(from: 5, through: 24 * 60, by: 5)), id: "actual.end")
+                    Spacer(minLength: 0)
+                    Text(to > from ? Cal.dur(to - from) : "结束要晚于开始")
+                        .font(V4Font.meta).foregroundStyle(to > from ? V4.t2 : V4.warn)
+                }
+                Button { save() } label: {
+                    Text("记下").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 48)
+                        .background(to > from ? V4.brand : V4.t3, in: Capsule())
+                }
+                .buttonStyle(PressStyle())
+                .disabled(to <= from)
+                .accessibilityIdentifier("actual.save")
+            }
+        }
+        .confirmationDialog(askTitle, isPresented: $asking, titleVisibility: .visible) {
+            Button("顺延") { commit(ask) }
+            Button("不用", role: .cancel) { commit([]) }
+        }
+    }
+
+    private var askTitle: String {
+        guard let first = ask.first else { return "" }
+        let line = "「\(first.occ.title)」顺延成 \(Cal.hm(first.start))–\(Cal.hm(first.end))"
+        return ask.count > 1 ? line + " 等 \(ask.count) 件吗？" : line + " 吗？"
+    }
+
+    private func wheel(_ label: String, _ value: Binding<Int>, _ marks: [Int], id: String) -> some View {
+        Picker(label, selection: value) {
+            ForEach(marks, id: \.self) { m in Text(Cal.hm(m)).monospacedDigit().tag(m) }
+        }
+        .pickerStyle(.wheel)
+        .frame(width: 96, height: 120).clipped()
+        .accessibilityIdentifier(id)
+    }
+
+    private func save() {
+        guard to > from else { return }
+        let shift = store.actualShift(after: occ, end: to)
+        if shift.isEmpty { commit([]) } else { ask = shift; asking = true }
+    }
+
+    private func commit(_ shift: [(occ: Occ, start: Int, end: Int)]) {
+        store.setActual(occ, start: from, end: to, shift: shift)
+        router.say(shift.isEmpty ? "实际时间记下了，可撤销" : "记下了，后面顺延了 \(shift.count) 件，可撤销", store: store)
+        dismiss()
     }
 }
 
@@ -326,6 +443,9 @@ struct FillDaySheet: View {
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @State private var writing: GapRef?
+    @State private var editing: Occ?
+    /// 每段没记录的时间记到几点（按这段的开始分钟存；没选就是整段）
+    @State private var until: [Int: Int] = [:]
 
     struct GapRef: Identifiable {
         var id: Int
@@ -362,8 +482,25 @@ struct FillDaySheet: View {
                             ForEach(b.unconfirmed) { o in unconfirmedRow(o) }
                         }
                     }
+                    if !b.noActual.isEmpty {
+                        HStack {
+                            CapTitle(text: "打了勾、没记实际时间")
+                            if b.noActual.count > 1 {
+                                Button("都按计划") {
+                                    let n = store.actualAsPlanned(b.noActual)
+                                    router.say("\(n) 件按计划记下，可撤销", store: store)
+                                }
+                                .font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.brandInk)
+                                .frame(minHeight: V4.touchTarget)
+                                .accessibilityIdentifier("fill.allPlanned")
+                            }
+                        }
+                        VStack(spacing: 8) {
+                            ForEach(b.noActual) { o in noActualRow(o) }
+                        }
+                    }
                     if !b.gaps.isEmpty {
-                        CapTitle(text: "没记录的时间 · 点一个类别就记下")
+                        CapTitle(text: "没记录的时间 · 选到几点，再点类别")
                         VStack(spacing: 10) {
                             ForEach(b.gaps.map { [$0.0, $0.1] }, id: \.self) { g in gapRow(g[0], g[1]) }
                         }
@@ -376,6 +513,37 @@ struct FillDaySheet: View {
         .sheet(item: $writing) { g in
             GapFillSheet(day: day, start: g.id, end: g.end).environment(store).environment(router)
         }
+        .background {
+            Color.clear.sheet(item: $editing) { o in
+                ActualTimeSheet(occ: o, start: o.start, end: o.end).environment(store).environment(router)
+            }
+        }
+    }
+
+    private func noActualRow(_ o: Occ) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(o.title).font(.system(size: 15)).foregroundStyle(V4.ink).lineLimit(1)
+                Text("计划 " + Cal.hm(o.start) + "–" + Cal.hm(o.end)).font(V4Font.meta).foregroundStyle(V4.t2).monospacedDigit()
+            }
+            Spacer(minLength: 0)
+            Button("改时间") { editing = o }
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.t2)
+                .padding(.horizontal, 12).frame(height: 32).background(V4.soft, in: Capsule())
+                .frame(minHeight: V4.touchTarget)
+                .accessibilityIdentifier("fill.editActual")
+            Button("按计划") {
+                store.actualAsPlanned([o])
+                router.say("\(o.title) 按计划记下，可撤销", store: store)
+            }
+            .font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.brandInk)
+            .padding(.horizontal, 12).frame(height: 32).background(V4.brandSoft, in: Capsule())
+            .frame(minHeight: V4.touchTarget)
+            .accessibilityIdentifier("fill.asPlanned")
+        }
+        .buttonStyle(PressStyle())
+        .padding(.horizontal, 14).padding(.vertical, 4)
+        .background(V4.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private func unconfirmedRow(_ o: Occ) -> some View {
@@ -410,18 +578,50 @@ struct FillDaySheet: View {
     }
 
     private func gapRow(_ s: Int, _ e: Int) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(Cal.hm(s) + "–" + Cal.hm(e)).font(.system(size: 15, weight: .medium)).foregroundStyle(V4.ink).monospacedDigit()
-                Text(Cal.dur(e - s)).font(V4Font.meta).foregroundStyle(V4.t2)
+        let to = min(e, max(s + 1, until[s] ?? e))
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(Cal.hm(s) + "–").font(.system(size: 15, weight: .medium)).foregroundStyle(V4.ink).monospacedDigit()
+                Menu {
+                    ForEach(Array(TimeMarks.list(s, e).reversed()), id: \.self) { m in
+                        Button(m == e ? "\(Cal.hm(m))（整段）" : Cal.hm(m)) { until[s] = m }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(Cal.hm(to)).monospacedDigit()
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+                    }
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.brandInk)
+                    .padding(.horizontal, 9).frame(height: 30).background(V4.brandSoft, in: Capsule())
+                }
+                .accessibilityLabel("记到 \(Cal.hm(to))，点一下改")
+                .accessibilityIdentifier("fill.until")
+                Text(Cal.dur(to - s)).font(V4Font.meta).foregroundStyle(V4.t2)
                 Spacer(minLength: 0)
                 Button("写一句") { writing = GapRef(id: s, end: e) }
                     .font(.system(size: 13, weight: .medium)).foregroundStyle(V4.brandInk)
                     .frame(minHeight: 32)
             }
+            if store.asksWake(day: day, start: s) {
+                Menu {
+                    ForEach([s] + TimeMarks.list(s, min(e, s + 6 * 60)).filter { $0 < e }, id: \.self) { m in
+                        Button(m == s ? "\(Cal.hm(m)) 就起了" : Cal.hm(m)) {
+                            store.setWake(day: day, at: m)
+                            until[s] = nil
+                            router.say(m > s ? "\(Cal.hm(m)) 起床，之前记成睡觉，可撤销" : "记下了，可撤销", store: store)
+                        }
+                    }
+                } label: {
+                    Label("几点起床的？之前的算睡觉", systemImage: "sunrise")
+                        .font(.system(size: 13, weight: .medium)).foregroundStyle(V4.brandInk)
+                        .frame(minHeight: 32)
+                }
+                .accessibilityIdentifier("fill.wake")
+            }
             CategoryChips(selected: nil) { c in
-                if store.addLog(day: day, start: s, end: e, title: "", categoryID: c) {
-                    router.say("已记下：\(store.categoryName(c)) \(Cal.dur(e - s))，可撤销", store: store)
+                if store.addLog(day: day, start: s, end: to, title: "", categoryID: c) {
+                    until[s] = nil
+                    router.say("已记下：\(store.categoryName(c)) \(Cal.dur(to - s))" + (to < e ? "，剩下的接着选" : "，可撤销"), store: store)
                 }
             }
         }

@@ -49,9 +49,15 @@ struct OccSheet: View {
                 }
 
                 if let done {
-                    Text(done.minutes.map { "已完成 · 实际 " + Cal.dur($0) } ?? "已完成 · 实际未记录")
-                        .font(.footnote).foregroundStyle(V4.t2)
+                    // Build 30：显示实际几点到几点，点「改实际时间」就能改
+                    Text(store.actualRange(occ.key).map { "已完成 · 实际 \(Cal.hm($0.0))–\(Cal.hm($0.1))" }
+                         ?? done.minutes.map { "已完成 · 实际 " + Cal.dur($0) } ?? "已完成 · 实际未记录")
+                        .font(.footnote).foregroundStyle(V4.t2).monospacedDigit()
+                        .accessibilityIdentifier("occ.actual")
                     HStack(spacing: 6) {
+                        if occ.kind != .life && !unscheduled {
+                            shortcut("改实际时间", "clock.arrow.circlepath") { router.sheet = store.actualRoute(occ) }
+                        }
                         shortcut("补充记录", "square.and.pencil") { router.sheet = .finish(occ) }
                         shortcut("撤销完成", "arrow.uturn.backward") {
                             store.uncomplete(occ.key)
@@ -66,6 +72,17 @@ struct OccSheet: View {
                         VStack(spacing: 6) { actions(task: task) }
                     } else {
                         HStack(spacing: 6) { actions(task: task) }
+                    }
+                    // Build 30：已经过去、还没打勾的，可以直接记实际几点到几点（同时算完成）
+                    if !unscheduled && isOver {
+                        Button { router.sheet = store.actualRoute(occ) } label: {
+                            Label("做了，记一下实际时间", systemImage: "clock.arrow.circlepath")
+                                .font(.system(size: 14, weight: .medium)).foregroundStyle(V4.brandInk)
+                                .frame(maxWidth: .infinity, minHeight: V4.touchTarget)
+                                .background(V4.brandSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                        .buttonStyle(PressStyle())
+                        .accessibilityIdentifier("task.quick.clock.arrow.circlepath")
                     }
                 }
                 // Build 28：点开就能设闹钟或通知（每周固定的整条一起设）
@@ -173,6 +190,12 @@ struct OccSheet: View {
         }
         if let goal = store.goal(occ.goalID) { parts.append(goal.title) }
         return parts.joined(separator: " · ")
+    }
+
+    /// 这件已经过了结束时间
+    private var isOver: Bool {
+        let today = Cal.key(store.now)
+        return occ.day < today || (occ.day == today && occ.end <= Cal.minute(store.now))
     }
 
     private func shortcut(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {

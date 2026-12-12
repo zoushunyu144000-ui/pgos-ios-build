@@ -11,7 +11,7 @@ struct TodayView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize = V4Font.todayTitleSize
 
     var body: some View {
-        TimelineView(.everyMinute) { _ in
+        TimelineView(.everyMinute) { ctx in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     topBar
@@ -22,7 +22,7 @@ struct TodayView: View {
                         EmptyStart()
                     } else {
                         VStack(alignment: .leading, spacing: V4.sectionSpacing) {
-                            DayTimeline(date: date, primary: true)
+                            DayTimeline(date: date, primary: true, refresh: ctx.date)
                         }
                     }
                 }

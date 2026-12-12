@@ -860,7 +860,88 @@ final class AppStore {
         let os = list.filter { !isDone($0.key) && disposition($0.key, day: $0.day, start: $0.start) == nil }
         guard !os.isEmpty else { return 0 }
         commit(os.count == 1 ? "做了：\(os[0].title)" : "按计划做了 \(os.count) 件",
-               upserts: os.flatMap { completionChanges($0, minutes: $0.minutes, method: "batch") })
+               upserts: os.flatMap { completionChanges($0, minutes: $0.minutes, method: "batch", entry: plannedEntry($0, $0.start, $0.end)) })
+        return os.count
+    }
+
+    // MARK: Build 30：实际时间
+
+    /// 这一天 s–e 分钟对应的真实时间
+    private func plannedEntry(_ o: Occ, _ s: Int, _ e: Int) -> TimeEntry {
+        let base = Cal.cal.startOfDay(for: Cal.date(o.day))
+        let a = base.addingTimeInterval(TimeInterval(max(0, s) * 60))
+        let z = base.addingTimeInterval(TimeInterval(min(24 * 60, max(s, e)) * 60))
+        return TimeEntry(key: o.key, startedAt: a, endedAt: z, seconds: max(0, e - s) * 60)
+    }
+
+    /// 实际开始、结束（分钟）；没记过实际时间的是 nil
+    func actualRange(_ key: String) -> (Int, Int)? {
+        guard let c = completion(key), let s = c.startedAt else { return nil }
+        let base = Cal.cal.startOfDay(for: Cal.date(c.day))
+        func m(_ t: Date) -> Int { min(24 * 60, max(0, Int((t.timeIntervalSince(base) / 60).rounded()))) }
+        return (m(s), m(c.endedAt ?? s))
+    }
+
+    private func actualChanges(_ o: Occ, _ s: Int, _ e: Int) -> [Entity] {
+        let entry = plannedEntry(o, s, e)
+        if var c = completion(o.key) {
+            c.startedAt = entry.startedAt
+            c.endedAt = entry.endedAt
+            c.minutes = max(0, e - s)
+            return [.completion(c)]
+        }
+        return completionChanges(o, minutes: max(0, e - s), method: "edit", entry: entry)
+    }
+
+    /// 实际结束改到 end 以后，后面会被挤到的：做完了但没记实际时间的，顺延实际时间；还没做的单次事项和约定，顺延计划。
+    /// 一件接一件往后推，碰到没挤到的就停。
+    func actualShift(after o: Occ, end: Int) -> [(occ: Occ, start: Int, end: Int)] {
+        let items = day(Cal.date(o.day)).items.filter {
+            $0.kind != .life && $0.key != o.key && $0.start >= o.start
+                && disposition($0.key, day: $0.day, start: $0.start) == nil
+        }.sorted { $0.start < $1.start }
+        var cursor = end
+        var out: [(occ: Occ, start: Int, end: Int)] = []
+        for x in items {
+            guard x.start < cursor else { break }
+            if isDone(x.key) {
+                guard completion(x.key)?.startedAt == nil else { break }
+            } else {
+                guard x.kind == .task || x.kind == .appt else { break }
+            }
+            let shift = cursor - x.start
+            guard x.end + shift <= 24 * 60 else { break }
+            out.append((x, x.start + shift, x.end + shift))
+            cursor = x.end + shift
+        }
+        return out
+    }
+
+    /// 记下（或改）实际时间；没完成的顺带算完成。shift 里的一起顺延。一步可撤销。
+    func setActual(_ o: Occ, start s: Int, end e: Int, shift: [(occ: Occ, start: Int, end: Int)] = []) {
+        guard e > s else { return }
+        var ups = actualChanges(o, s, e)
+        for x in shift {
+            if isDone(x.occ.key) {
+                ups += actualChanges(x.occ, x.start, x.end)
+            } else if x.occ.kind == .task, var t = data.tasks.first(where: { $0.id == x.occ.sourceID }) {
+                t.start = x.start; t.end = x.end
+                ups.append(.task(t))
+            } else if x.occ.kind == .appt, var a = data.appointments.first(where: { $0.id == x.occ.sourceID }) {
+                a.start = x.start; a.end = x.end
+                ups.append(.appointment(a))
+            }
+        }
+        let head = "实际时间：\(o.title) \(Cal.hm(s))–\(Cal.hm(e))"
+        commit(shift.isEmpty ? head : head + "，后面顺延 \(shift.count) 件", upserts: ups)
+    }
+
+    /// 打了勾、没记实际时间的，都按计划算
+    @discardableResult
+    func actualAsPlanned(_ list: [Occ]) -> Int {
+        let os = list.filter { isDone($0.key) && completion($0.key)?.startedAt == nil }
+        guard !os.isEmpty else { return 0 }
+        commit(os.count == 1 ? "按计划：\(os[0].title)" : "按计划 \(os.count) 件", upserts: os.flatMap { actualChanges($0, $0.start, $0.end) })
         return os.count
     }
 

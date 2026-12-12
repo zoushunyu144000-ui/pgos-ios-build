@@ -63,13 +63,15 @@ struct DayBook {
     var gaps: [(Int, Int)] = []
     /// 过去了、没打勾、没跳过的安排
     var unconfirmed: [Occ] = []
+    /// Build 30：打了勾、没记实际时间的（补记时点「按计划」或「改时间」）
+    var noActual: [Occ] = []
     var overrun = 0
     var late = 0
     var skipped = 0
 
     var unlogged: Int { gaps.reduce(0) { $0 + $1.1 - $1.0 } }
     var actualTotal: Int { actual.values.reduce(0, +) }
-    var needsFill: Bool { !gaps.isEmpty || !unconfirmed.isEmpty }
+    var needsFill: Bool { !gaps.isEmpty || !unconfirmed.isEmpty || !noActual.isEmpty }
 
     mutating func add(_ o: DayBook) {
         for (k, v) in o.actual { actual[k, default: 0] += v }
@@ -163,7 +165,7 @@ extension AppStore {
     // MARK: 记录
 
     func logs(on day: String) -> [TimeLog] {
-        (data.logs ?? []).filter { $0.day == day }.sorted { $0.start < $1.start }
+        (data.logs ?? []).filter { $0.day == day && $0.end > $0.start }.sorted { $0.start < $1.start }
     }
 
     @discardableResult
@@ -174,6 +176,28 @@ extension AppStore {
         let log = TimeLog(day: day, start: max(0, start), end: min(24 * 60, end), title: name, categoryID: categoryID, source: source)
         commit("记下：\(name) \(Cal.dur(log.minutes))", upserts: [.log(log)])
         return true
+    }
+
+    /// 改实际时间的半屏：记过实际时间的用记下的，没记过的用计划时间
+    func actualRoute(_ o: Occ) -> SheetRoute {
+        let r = actualRange(o.key) ?? (o.start, o.end)
+        return .actual(o, r.0, r.1)
+    }
+
+    // MARK: Build 30：几点起床
+
+    /// 这天问过几点起床没有（问过就不再问）
+    func wakeAsked(_ day: String) -> Bool { (data.logs ?? []).contains { $0.day == day && $0.source == "wake" } }
+
+    /// 这一段是这天第一段、从起床时间开始、还没问过几点起床
+    func asksWake(day: String, start: Int) -> Bool { start == data.awakeStart && !wakeAsked(day) }
+
+    /// 记下几点起床：之前算睡觉（生活必需），不算没记录
+    func setWake(day: String, at m: Int) {
+        let s = data.awakeStart
+        let log = TimeLog(day: day, start: s, end: max(s, min(24 * 60, m)), title: "睡觉",
+                          categoryID: live(TimeCategory.lifeID), source: "wake")
+        commit(m > s ? "\(Cal.hm(m)) 起床，之前记成睡觉" : "\(Cal.hm(s)) 就起床了", upserts: [.log(log)])
     }
 
     func updateLog(_ l: TimeLog) { commit("改记录：\(l.title)", upserts: [.log(l)]) }
@@ -275,6 +299,9 @@ extension AppStore {
             b.unconfirmed.append(o)
             let a = max(0, o.start), z = min(24 * 60, o.end)
             if z > a { for m in a..<z where !filled[m] { pending[m] = true } }
+        }
+        for o in open where o.kind != .life && o.end <= closed && o.key != running {
+            if let c = completion(o.key), c.startedAt == nil { b.noActual.append(o) }
         }
         b.skipped = (data.occurrenceDispositions ?? []).filter { $0.day == k && $0.status == .skipped }.count
         for m in 0..<(24 * 60) where filled[m] { b.actual[cat[m], default: 0] += 1 }

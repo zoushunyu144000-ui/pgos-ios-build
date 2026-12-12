@@ -6,6 +6,8 @@ import SwiftUI
 struct DayTimeline: View {
     var date: Date
     var primary: Bool = true
+    /// Build 30：每分钟换一次，时间线跟着重算（没记录的时间、空闲从现在算起）
+    var refresh: Date? = nil
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -41,7 +43,10 @@ struct DayTimeline: View {
         let current: Occ? = timing ?? scheduledNow
         let isPast = key < Cal.key(store.now)
         // Build 29：过去了的时间不再显示「空闲」，改成没记录的那几段（点一下补上）和记下的时间
-        let gaps = isPast ? [] : Schedule.gaps(items, awake: store.awake, min: 30).filter { !isToday || $0.1 > nowMin }
+        // Build 30：今天的空闲从现在算起，不会和过去没记录的那段排在同一个时间点
+        let gaps: [(Int, Int)] = isPast ? [] : Schedule.gaps(items, awake: store.awake, min: 30)
+            .filter { !isToday || $0.1 - nowMin >= 15 }
+            .map { isToday ? (max($0.0, nowMin), $0.1) : $0 }
         let book = isPast || isToday ? store.book(date) : DayBook()
         let logs = store.logs(on: key)
         let freeRemaining = Schedule.gaps(items, awake: store.awake, min: 1).reduce(0) { total, gap in
@@ -250,7 +255,7 @@ struct DayTimeline: View {
             let detail = subtitle(o)
             let range = Cal.hm(o.start) + "–" + Cal.hm(o.end)
             let card = TaskCard(emoji: o.emoji, tint: store.palette(for: o).tintColor(), title: o.title,
-                                subtitle: disposition?.status.title ?? (done ? range + " · " + doneSubtitle(o) : active ? currentSubtitle(o, nowMin: nowMin) : range),
+                                subtitle: disposition?.status.title ?? (done ? doneLine(o, range: range) : active ? currentSubtitle(o, nowMin: nowMin) : range),
                                 done: done, accent: active || done || disposition != nil ? nil : detail.1.map { range + " · " + $0 },
                                 progress: active ? min(1, Double(nowMin - o.start) / Double(max(1, o.minutes))) : nil,
                                 onFocus: active ? {
@@ -349,6 +354,12 @@ struct DayTimeline: View {
         if o.kind == .task, let task = store.data.tasks.first(where: { $0.id == o.sourceID }),
            let deadline = task.deadline { return ("", store.deadlineText(deadline).text) }
         return ("", nil)
+    }
+
+    /// Build 30：记了实际时间的显示实际几点到几点
+    private func doneLine(_ o: Occ, range: String) -> String {
+        if let r = store.actualRange(o.key) { return "实际 \(Cal.hm(r.0))–\(Cal.hm(r.1))" }
+        return range + " · " + doneSubtitle(o)
     }
 
     private func doneSubtitle(_ o: Occ) -> String {

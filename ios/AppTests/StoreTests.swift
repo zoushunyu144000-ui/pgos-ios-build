@@ -727,5 +727,62 @@ struct StoreTests {
         #expect(store.categoryID(for: work) == nil)
         #expect(store.categoryName(nil) == "未分类")
     }
+
+    // MARK: Build 30 补记更准
+
+    @Test func 改实际时间后面打了勾的跟着顺延且可撤销() throws {
+        let store = AppStore(ephemeral: true, sample: true, fixedNow: night)
+        let items = store.day(night).items
+        let dentist = try #require(items.first { $0.title == "牙医" })
+        let club = try #require(items.first { $0.title == "演讲俱乐部" })
+        _ = store.quickComplete(dentist)
+        _ = store.quickComplete(club)
+        #expect(store.actualRange(dentist.key) == nil)
+        #expect(store.book(night).noActual.contains { $0.key == dentist.key })
+        // 牙医实际拖到 20:00 结束，演讲俱乐部跟着顺延成 20:00–21:00
+        let shift = store.actualShift(after: dentist, end: 20 * 60)
+        let first = try #require(shift.first)
+        #expect(first.occ.key == club.key && first.start == 20 * 60 && first.end == 21 * 60)
+        store.setActual(dentist, start: 19 * 60, end: 20 * 60, shift: shift)
+        let d = try #require(store.actualRange(dentist.key))
+        let c = try #require(store.actualRange(club.key))
+        #expect(d.0 == 19 * 60 && d.1 == 20 * 60)
+        #expect(c.0 == 20 * 60 && c.1 == 21 * 60)
+        let book = store.book(night)
+        #expect(!book.noActual.contains { $0.key == dentist.key || $0.key == club.key })
+        #expect(!book.gaps.contains { $0.0 < 21 * 60 && $0.1 > 20 * 60 })
+        store.undo(try #require(store.data.changes.first?.id))
+        #expect(store.actualRange(dentist.key) == nil && store.actualRange(club.key) == nil)
+        // 按计划：一下记成计划时间
+        #expect(store.actualAsPlanned([dentist, club]) == 2)
+        let p = try #require(store.actualRange(club.key))
+        #expect(p.0 == club.start && p.1 == club.end)
+    }
+
+    @Test func 几点起床之前算睡觉只问一次() throws {
+        let store = AppStore(ephemeral: true, sample: true, fixedNow: night)
+        let day = Cal.key(night)
+        let wakeAt = store.data.awakeStart
+        #expect(store.asksWake(day: day, start: wakeAt))
+        let lifeBefore = store.book(night).actual[TimeCategory.lifeID] ?? 0
+        store.setWake(day: day, at: wakeAt + 90)
+        #expect(!store.asksWake(day: day, start: wakeAt))
+        #expect(store.logs(on: day).contains { $0.title == "睡觉" && $0.end == wakeAt + 90 })
+        #expect((store.book(night).actual[TimeCategory.lifeID] ?? 0) >= lifeBefore)
+        store.undo(try #require(store.data.changes.first?.id))
+        #expect(store.asksWake(day: day, start: wakeAt))
+        // 就是起床时间起的：不记睡觉，但也不再问
+        store.setWake(day: day, at: wakeAt)
+        #expect(!store.asksWake(day: day, start: wakeAt))
+        #expect(!store.logs(on: day).contains { $0.title == "睡觉" })
+    }
+
+    @Test func 补一部分剩下的还是没记录() throws {
+        let store = AppStore(ephemeral: true, sample: true, fixedNow: night)
+        let gap = try #require(store.book(night).gaps.first { $0.1 - $0.0 >= 30 })
+        let mid = gap.0 + 15
+        #expect(store.addLog(day: Cal.key(night), start: gap.0, end: mid, title: "", categoryID: TimeCategory.lifeID))
+        #expect(store.book(night).gaps.contains { $0.0 == mid && $0.1 == gap.1 })
+    }
 }
 
