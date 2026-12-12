@@ -238,8 +238,11 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 3), "点了「自己写一件」没有出现输入框：\(app.debugDescription)")
         title.tap()
         title.typeText("T1209 空白新增")
+        // Build 26：时间改成滚轮后，时长那一排在下面，先往上滑到能看到
         let hour = app.buttons["quickadd.dur.60"]
-        XCTAssertTrue(hour.exists)
+        var scrolls = 0
+        while !(hour.exists && hour.isHittable) && scrolls < 5 { app.swipeUp(); scrolls += 1 }
+        XCTAssertTrue(hour.exists, app.debugDescription)
         hour.tap()
         app.buttons["保存"].tap()
 

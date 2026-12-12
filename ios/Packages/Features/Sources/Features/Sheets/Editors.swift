@@ -98,7 +98,6 @@ struct TaskEditor: View {
                     }
                     TextField("为什么做（可不填）", text: $t.why)
                 }.v4Row()
-                Section("颜色") { ColorDots(selection: $t.color, fallback: weekly ? Palette.fixed : Palette.task) }.v4Row()
                 Section {
                     Toggle("每周重复", isOn: $weekly.animation(Anim.smooth))
                         .accessibilityIdentifier("task.weekly")
@@ -203,6 +202,7 @@ struct TaskEditor: View {
                     }
                 }.v4Row()
                 }
+                Section("颜色") { ColorDots(selection: $t.color, fallback: weekly ? Palette.fixed : Palette.task) }.v4Row()
                 if !isNew {
                     Section {
                         if t.doneAt != nil {
@@ -287,7 +287,6 @@ struct AppointmentEditor: View {
                         TextField("约了什么", text: $a.title).font(.system(size: 17))
                     }
                 } footer: { Text("约定只放在这一天，不改正常周。和目标时间重叠时只占掉重叠的那一段。") }.v4Row()
-                Section("颜色") { ColorDots(selection: $a.color, fallback: .appt) }.v4Row()
                 Section {
                     DatePicker("哪天", selection: $day, displayedComponents: .date)
                     DatePicker("开始", selection: minuteBinding($a.start), displayedComponents: .hourAndMinute)
@@ -297,6 +296,7 @@ struct AppointmentEditor: View {
                 Section {
                     ReminderPicker(reminder: $a.reminder, before: $a.remindBefore)
                 }.v4Row()
+                Section("颜色") { ColorDots(selection: $a.color, fallback: .appt) }.v4Row()
 
                 if !isNew {
                     Section {
