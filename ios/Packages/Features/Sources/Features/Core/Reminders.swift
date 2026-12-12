@@ -79,6 +79,7 @@ final class Reminders {
 
     /// 打开总开关时调用：第一次会弹系统询问
     func enableNotifications() async -> Bool {
+        if ProcessInfo.processInfo.arguments.contains("-pg.sample") { return false }
         let center = UNUserNotificationCenter.current()
         let ok = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         notifyDenied = !ok
@@ -89,6 +90,8 @@ final class Reminders {
     /// 第一次把某件事设成闹钟时调用
     func enableAlarms() async -> Bool {
         if AlarmManager.shared.authorizationState == .authorized { alarmState = .authorized; return true }
+        // 自动测试里不弹系统权限框
+        if ProcessInfo.processInfo.arguments.contains("-pg.sample") { return false }
         let state = (try? await AlarmManager.shared.requestAuthorization()) ?? .denied
         alarmState = state
         return state == .authorized
@@ -121,7 +124,23 @@ final class Reminders {
         for i in 0..<7 {
             let date = Cal.add(today, days: i)
             for o in store.day(date).items where !store.isDone(o.key) {
+                // 这天跳过的不提醒
+                if store.disposition(o.key, day: o.day, start: o.start) != nil { continue }
                 let setting: (String?, Int?)
+                // Build 28：每周固定行程也能单独设闹钟或通知
+                if o.key.hasPrefix("b:"), let b = store.data.blocks.first(where: { $0.id == o.sourceID }), b.reminder != nil {
+                    let kind = ReminderKind(rawValue: b.reminder ?? "") ?? .off
+                    if kind == .off || (kind == .notify && !notifyEnabled) { continue }
+                    let before = b.remindBefore ?? (kind == .alarm ? 0 : lead)
+                    let start = Cal.cal.date(byAdding: .minute, value: o.start, to: date) ?? date
+                    let fire = start.addingTimeInterval(TimeInterval(-before * 60))
+                    guard fire > now.addingTimeInterval(5) else { continue }
+                    let when = "\(Cal.hm(o.start))–\(Cal.hm(o.end))"
+                    out.append(Want(key: o.id + "@" + o.day, title: o.title,
+                                    body: before == 0 ? "现在开始 · \(when)" : "\(before) 分钟后开始 · \(when)",
+                                    fire: fire, kind: kind))
+                    continue
+                }
                 switch o.kind {
                 case .task:
                     guard let t = store.data.tasks.first(where: { $0.id == o.sourceID }) else { continue }
@@ -187,6 +206,11 @@ final class Reminders {
             if let id = v.first.flatMap(UUID.init(uuidString:)) { try? manager.cancel(id: id) }
             saved[key] = nil
         }
+        // Build 28：有默认带闹钟的事（比如拆开排的几段）、但还没问过闹钟权限时，问一次（测试数据里不问）
+        if !wanted.isEmpty, manager.authorizationState == .notDetermined,
+           !ProcessInfo.processInfo.arguments.contains("-pg.sample") {
+            _ = await enableAlarms()
+        }
         if !wanted.isEmpty, manager.authorizationState == .authorized {
             for (key, w) in wanted where saved[key] == nil {
                 let id = UUID()
@@ -211,60 +235,87 @@ final class Reminders {
     }
 }
 
-/// 事项、约定编辑页里的「提醒」一行
+/// 事项、约定、每周固定编辑页里的「提醒」一行
+/// Build 28：原来的下拉菜单换成三个一点就选的按钮，下面选提前多久
 struct ReminderPicker: View {
     @Binding var reminder: String?
     @Binding var before: Int?
+    /// 没设时实际会怎样；nil = 跟「到点通知我」
+    var fallback: ReminderKind? = nil
+    var weekly = false
     @State private var reminders = Reminders.shared
-    @State private var askAlarm = false
 
     private var kind: ReminderKind? { reminder.flatMap(ReminderKind.init(rawValue:)) }
+    private var shown: ReminderKind { kind ?? fallback ?? (reminders.notifyEnabled ? .notify : .off) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("提醒", systemImage: (kind ?? .notify).symbol).foregroundStyle(V4.ink)
-                Spacer()
-                Menu {
-                    Button { reminder = nil } label: {
-                        let t = "跟设置走（\(reminders.notifyEnabled ? "通知" : "不提醒")）"
-                        if kind == nil { Label(t, systemImage: "checkmark") } else { Text(t) }
-                    }
-                    ForEach(ReminderKind.allCases) { k in
-                        Button { pick(k) } label: { Label(k.title, systemImage: kind == k ? "checkmark" : k.symbol) }
-                    }
-                } label: {
-                    Text(kind?.title ?? (reminders.notifyEnabled ? "通知" : "不提醒"))
-                        .font(.system(size: 14, weight: .medium)).foregroundStyle(V4.brandInk)
-                        .padding(.horizontal, 10).frame(height: 30)
-                        .background(V4.brandSoft, in: Capsule())
-                }
-                .accessibilityIdentifier("reminder.kind")
+        VStack(alignment: .leading, spacing: 10) {
+            Text("提醒").font(.system(size: 15)).foregroundStyle(V4.ink)
+            ReminderChips(kind: kind, fallback: fallback ?? (reminders.notifyEnabled ? .notify : .off), weekly: weekly) { k in
+                withAnimation(Anim.quick) { reminder = k.rawValue }
             }
-            if kind != .off && (kind != nil || reminders.notifyEnabled) {
+            .accessibilityIdentifier("reminder.kind")
+            if shown != .off {
                 HStack {
                     Text("什么时候").foregroundStyle(V4.t2)
                     Spacer()
-                    Picker("什么时候", selection: Binding(get: { before ?? (kind == .alarm ? 0 : reminders.lead) }, set: { before = $0 })) {
+                    Picker("什么时候", selection: Binding(get: { before ?? (shown == .alarm ? 0 : reminders.lead) }, set: { before = $0 })) {
                         ForEach(Reminders.leadChoices, id: \.self) { Text(Reminders.leadText($0)).tag($0) }
                     }
                     .labelsHidden()
                 }
                 .font(.system(size: 15))
             }
-            if kind == .alarm {
-                Text(reminders.alarmState == .denied ? "闹钟权限被关了，到系统设置 › 精进 里打开。" : "到点会像闹钟一样响，App 关着、静音时也会响。")
-                    .font(V4Font.meta).foregroundStyle(reminders.alarmState == .denied ? V4.warn : V4.t3)
-            }
         }
     }
+}
 
-    private func pick(_ k: ReminderKind) {
-        reminder = k.rawValue
-        if k == .alarm {
-            Task { @MainActor in _ = await reminders.enableAlarms() }
-        } else if k == .notify && !reminders.notifyEnabled {
-            Task { @MainActor in _ = await reminders.enableNotifications() }
+/// Build 28：一下就能设提醒。三个按钮：闹钟 / 通知 / 不提醒，点一下就生效（可撤销）。
+/// 第一次选闹钟或通知时会弹系统权限询问。
+struct ReminderChips: View {
+    /// 现在显式设的方式；nil 表示跟默认走
+    var kind: ReminderKind?
+    /// 没设时实际会怎样（给用户看当前状态）
+    var fallback: ReminderKind
+    var weekly = false
+    var onPick: (ReminderKind) -> Void
+    @State private var reminders = Reminders.shared
+
+    private var shown: ReminderKind { kind ?? fallback }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                ForEach([ReminderKind.alarm, .notify, .off]) { k in
+                    let on = shown == k
+                    Button {
+                        guard !on || kind == nil else { return }
+                        Feel.haptic(.select)
+                        if k == .alarm { Task { @MainActor in _ = await reminders.enableAlarms() } }
+                        else if k == .notify && !reminders.notifyEnabled { Task { @MainActor in _ = await reminders.enableNotifications() } }
+                        onPick(k)
+                    } label: {
+                        Label(k.title, systemImage: on && k != .off ? k.symbol + ".fill" : k.symbol)
+                            .font(.system(size: 13.5, weight: on ? .semibold : .regular))
+                            .foregroundStyle(on ? Color.white : V4.ink)
+                            .frame(maxWidth: .infinity).frame(height: 34)
+                            .background(on ? (k == .off ? V4.t2 : V4.brand) : V4.soft, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("reminder.chip.\(k.rawValue)")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            if shown == .alarm {
+                Text(reminders.alarmState == .denied ? "闹钟权限被关了，到系统设置 › 精进 里打开。"
+                     : weekly ? "每周这几天到点都会响，App 关着、静音时也会响。" : "到点会像闹钟一样响，App 关着、静音时也会响。")
+                    .font(V4Font.meta).foregroundStyle(reminders.alarmState == .denied ? V4.warn : V4.t3)
+            } else if shown == .notify && reminders.notifyDenied {
+                Text("通知被关了，到系统设置 › 精进 › 通知 里打开。").font(V4Font.meta).foregroundStyle(V4.warn)
+            }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("reminder.chips")
     }
 }

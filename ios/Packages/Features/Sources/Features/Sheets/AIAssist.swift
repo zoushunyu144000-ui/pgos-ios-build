@@ -425,10 +425,13 @@ struct AIAssistView: View {
     }
 
     private func confirmSplit(_ parent: String, _ steps: [DraftTask]) {
+        // Build 28：原来那件有截止日期的话，拆出来的每一步默认带闹钟（排进日程后到点响）
+        let parentDeadline = store.data.tasks.first { $0.title == parent && $0.deadline != nil }?.deadline
         let tasks = steps.enumerated().map { i, d -> Entity in
             var t = TaskItem(title: d.title, list: .next)
             t.estimate = d.minutes
             t.partOf = parent; t.partNo = i + 1; t.partCount = steps.count
+            if let parentDeadline { t.deadline = parentDeadline; t.reminder = ReminderKind.alarm.rawValue }
             return .task(t)
         }
         _ = store.commit("AI 拆小步：\(parent)", upserts: tasks)

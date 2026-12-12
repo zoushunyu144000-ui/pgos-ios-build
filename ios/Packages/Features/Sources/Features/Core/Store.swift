@@ -243,6 +243,30 @@ final class AppStore {
         }
     }
 
+    /// Build 28：这段安排现在的提醒方式（nil = 跟设置走）
+    func reminderChoice(for o: Occ) -> (kind: ReminderKind?, before: Int?) {
+        func k(_ s: String?) -> ReminderKind? { s.flatMap(ReminderKind.init(rawValue:)) }
+        if o.key.hasPrefix("b:"), let b = data.blocks.first(where: { $0.id == o.sourceID }) { return (k(b.reminder), b.remindBefore) }
+        if o.key.hasPrefix("a:"), let a = data.appointments.first(where: { $0.id == o.sourceID }) { return (k(a.reminder), a.remindBefore) }
+        if o.key.hasPrefix("t:"), let t = data.tasks.first(where: { $0.id == o.sourceID }) { return (k(t.reminder), t.remindBefore) }
+        return (nil, nil)
+    }
+
+    /// 一下改提醒：每周固定的整条一起改（每周这几天都提醒），约定和事项只改这一件。可撤销。
+    func setReminder(_ o: Occ, _ kind: ReminderKind?, before: Int? = nil) {
+        let raw = kind?.rawValue
+        if o.key.hasPrefix("b:"), var b = data.blocks.first(where: { $0.id == o.sourceID }) {
+            b.reminder = raw; b.remindBefore = before
+            commit("改提醒", upserts: [.block(b)])
+        } else if o.key.hasPrefix("a:"), var a = data.appointments.first(where: { $0.id == o.sourceID }) {
+            a.reminder = raw; a.remindBefore = before
+            commit("改提醒", upserts: [.appointment(a)])
+        } else if o.key.hasPrefix("t:"), var t = data.tasks.first(where: { $0.id == o.sourceID }) {
+            t.reminder = raw; t.remindBefore = before
+            commit("改提醒", upserts: [.task(t)])
+        }
+    }
+
     func monday(offset: Int) -> Date { Cal.add(Cal.monday(of: now), days: offset * 7) }
 
     func day(_ d: Date) -> (items: [Occ], issues: [Issue]) {
@@ -827,6 +851,64 @@ final class AppStore {
     func extendFocus(_ m: Int) {
         data.focus?.plannedMinutes += m
         save()
+    }
+
+    /// Build 28：计时加时间。计划时长加上，日程里这件事（单次的事项或约定）的结束时间也跟着往后改，可撤销。
+    /// 返回会被挤到的后面几件（单次的事项和约定），让用户决定要不要往后推。
+    @discardableResult
+    func extendRunning(by m: Int) -> (pushable: [Occ], overlap: Int) {
+        guard var f = data.focus, m > 0 else { return ([], 0) }
+        let oldEnd = f.plannedStart + f.plannedMinutes
+        f.plannedMinutes += m
+        data.focus = f
+        let newEnd = min(24 * 60, f.plannedStart + f.plannedMinutes)
+        if f.key.hasPrefix("t:"), var t = data.tasks.first(where: { "t:" + $0.id.uuidString == f.key }),
+           t.day == f.day, let s = t.start, s == f.plannedStart {
+            t.end = newEnd
+            t.estimate = newEnd - s
+            commit("加时间：\(f.title)", upserts: [.task(t)])
+        } else if f.key.hasPrefix("a:"), var a = data.appointments.first(where: { "a:" + $0.id.uuidString == f.key }),
+                  a.day == f.day, a.start == f.plannedStart {
+            a.end = newEnd
+            commit("加时间：\(f.title)", upserts: [.appointment(a)])
+        } else {
+            save()
+        }
+        return laterSingles(day: f.day, after: oldEnd, until: newEnd, excluding: f.key)
+    }
+
+    /// 这天从 after 起、在 until 之前开始的单次事项和约定（会被挤到的），和挤进去多少分钟
+    func laterSingles(day: String, after: Int, until: Int, excluding key: String) -> (pushable: [Occ], overlap: Int) {
+        let items = self.day(Cal.date(day)).items.filter {
+            ($0.kind == .task || $0.kind == .appt) && $0.key != key && !isDone($0.key)
+                && disposition($0.key, day: $0.day, start: $0.start) == nil && $0.start >= after
+        }.sorted { $0.start < $1.start }
+        guard let first = items.first, first.start < until else { return ([], 0) }
+        return (items, until - first.start)
+    }
+
+    /// 从 until 开始依次往后挪：被挤到的往后推到前一件结束，后面没挤到的不动（推到 24:00 以后的不动）。一步可撤销。返回推了几件。
+    @discardableResult
+    func pushLater(_ list: [Occ], from until: Int) -> Int {
+        var ups: [Entity] = []
+        var cursor = until
+        for o in list.sorted(by: { $0.start < $1.start }) {
+            guard o.start < cursor else { break }
+            let shift = cursor - o.start
+            guard o.end + shift <= 24 * 60 else { break }
+            if o.kind == .task, var t = data.tasks.first(where: { $0.id == o.sourceID }), let s = t.start, let e = t.end {
+                t.start = s + shift; t.end = e + shift
+                t.deferCount = (t.deferCount ?? 0) + 1
+                ups.append(.task(t))
+            } else if o.kind == .appt, var a = data.appointments.first(where: { $0.id == o.sourceID }) {
+                a.start += shift; a.end += shift
+                ups.append(.appointment(a))
+            } else { break }
+            cursor = o.end + shift
+        }
+        guard !ups.isEmpty else { return 0 }
+        commit("往后推 \(ups.count) 件", upserts: ups)
+        return ups.count
     }
 
     func focusElapsed(at t: Date) -> Int {

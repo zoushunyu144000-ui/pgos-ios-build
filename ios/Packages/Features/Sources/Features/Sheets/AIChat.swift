@@ -1315,6 +1315,8 @@ struct AIChatView: View {
                 t.estimate = d.minutes
                 t.deadline = d.deadline
                 t.day = d.day; t.start = d.start; t.end = d.end
+                // Build 28：有截止日期、排了时间的事（AI 拆开排的那几段）默认到点响闹钟
+                if d.deadline != nil && d.start != nil { t.reminder = ReminderKind.alarm.rawValue }
                 ups.append(.task(t))
                 if d.start == nil && d.day != nil { addOrder.append(t.id) }
             case .move:

@@ -59,6 +59,8 @@ struct QuickAddSheet: View {
     @State private var title = ""
     @State private var start: Int
     @State private var minutes = 60
+    /// Build 28：加的时候顺手设闹钟
+    @State private var alarm = false
     /// Build 26：日期也能改（之前只能用点的那天）
     @State private var dayDate: Date
     @State private var asTask = false
@@ -157,6 +159,13 @@ struct QuickAddSheet: View {
                     }
                     DatePicker("结束", selection: endBinding, displayedComponents: .hourAndMinute)
                         .accessibilityIdentifier("quickadd.end")
+                    Toggle(isOn: $alarm) { Label("到点响闹钟", systemImage: alarm ? "alarm.fill" : "alarm") }
+                        .tint(V4.brand)
+                        .onChange(of: alarm) { _, on in
+                            Feel.haptic(.select)
+                            if on { Task { @MainActor in _ = await Reminders.shared.enableAlarms() } }
+                        }
+                        .accessibilityIdentifier("quickadd.alarm")
                 } footer: {
                     Text("\(Cal.hm(start))–\(Cal.hm(end)) · \(Cal.dur(end - start))").monospacedDigit()
                 }.v4Row()
@@ -371,10 +380,12 @@ struct QuickAddSheet: View {
     private func save() {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, end > start else { return }
+        let ring: String? = alarm ? ReminderKind.alarm.rawValue : nil
         if let gid = goalPick, let g = store.goal(gid) {
             if weekly {
-                let b = TemplateBlock(kind: .grow, title: g.title.count > 8 ? String(g.title.prefix(8)) : g.title, emoji: g.emoji,
+                var b = TemplateBlock(kind: .grow, title: g.title.count > 8 ? String(g.title.prefix(8)) : g.title, emoji: g.emoji,
                                       days: [Cal.weekday(date)], start: start, end: end, goalID: g.id)
+                b.reminder = ring
                 store.saveBlock(b)
                 router.say("已放进正常周：每周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.hm(start))，可撤销", store: store)
                 dismiss()
@@ -384,25 +395,32 @@ struct QuickAddSheet: View {
             t.list = .next
             t.goalID = g.id
             t.estimate = end - start
+            if let ring { t.reminder = ring }
             guard store.scheduleTask(t, day: dayKey, start: start, minutes: end - start, allowOverlap: true) else { return }
         } else if writing && weekly {
-            let b = TemplateBlock(kind: .fixed, title: name, days: [Cal.weekday(date)], start: start, end: end)
+            var b = TemplateBlock(kind: .fixed, title: name, days: [Cal.weekday(date)], start: start, end: end)
+            b.reminder = ring
             store.saveBlock(b)
             router.say("已设为每周固定：每周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.hm(start))，可撤销", store: store)
             dismiss()
             return
         } else if let p = picked, p.title == name {
             // 把清单里原来的条目排进来，不新建一条
-            guard store.scheduleTask(p, day: dayKey, start: start, minutes: end - start, allowOverlap: true) else { return }
+            var q = p
+            if let ring { q.reminder = ring }
+            guard store.scheduleTask(q, day: dayKey, start: start, minutes: end - start, allowOverlap: true) else { return }
         } else if asTask {
             var t = TaskItem(title: name)
             t.list = .next
             t.estimate = end - start
+            if let ring { t.reminder = ring }
             guard store.scheduleTask(t, day: dayKey, start: start, minutes: end - start, allowOverlap: true) else { return }
         } else {
-            guard store.scheduleAppointment(Appointment(title: name, day: dayKey, start: start, end: end), allowOverlap: true) else { return }
+            var a = Appointment(title: name, day: dayKey, start: start, end: end)
+            if let ring { a.reminder = ring }
+            guard store.scheduleAppointment(a, allowOverlap: true) else { return }
         }
-        router.say("已加到 \(Cal.md(date)) \(Cal.hm(start))，可撤销", store: store)
+        router.say("已加到 \(Cal.md(date)) \(Cal.hm(start))" + (alarm ? "，到点响闹钟" : "") + "，可撤销", store: store)
         dismiss()
     }
 

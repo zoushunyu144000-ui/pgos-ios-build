@@ -21,7 +21,7 @@ struct SwipeTaskRow<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     @State private var position: CGFloat = 0
-    @GestureState private var translation: CGFloat = 0
+    @State private var translation: CGFloat = 0
     @State private var lastSwipe: ContinuousClock.Instant?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let buttonWidth: CGFloat = 56
@@ -49,29 +49,26 @@ struct SwipeTaskRow<Content: View>: View {
                         .onTapGesture { close() }.accessibilityHidden(true)
                 }
             }
-            .simultaneousGesture(swipe)
+            // Build 28：系统左右滑手势，上下滑时立刻让给页面滚动
+            .gesture(swipe)
             .animation(reduceMotion ? nil : Anim.follow, value: position)
             .onChange(of: revealed) { _, value in if value != id { position = 0 } }
     }
 
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 15)
-            .updating($translation) { value, delta, transaction in
-                guard horizontal(value.translation) else { return }
-                transaction.animation = nil
-                delta = value.translation.width
-            }
-            .onChanged { value in
-                if horizontal(value.translation) { lastSwipe = .now }
-            }
-            .onEnded { value in
-                guard horizontal(value.translation) else { return }
-                lastSwipe = .now
-                let projected = position + value.translation.width
-                position = projected > 36 ? widthLeading : projected < -36 ? -widthTrailing : 0
-                if position != 0 { revealed = id }
-                else if revealed == id { revealed = nil }
-            }
+    private var swipe: HorizontalSwipe {
+        HorizontalSwipe(onChanged: { dx in
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { translation = dx }
+            lastSwipe = .now
+        }, onEnded: { dx in
+            translation = 0
+            guard dx != 0 else { return }
+            lastSwipe = .now
+            let projected = position + dx
+            position = projected > 36 ? widthLeading : projected < -36 ? -widthTrailing : 0
+            if position != 0 { revealed = id }
+            else if revealed == id { revealed = nil }
+        })
     }
 
     private func horizontal(_ distance: CGSize) -> Bool { abs(distance.width) > abs(distance.height) * 1.35 }

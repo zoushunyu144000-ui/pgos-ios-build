@@ -34,7 +34,11 @@ struct DayTimeline: View {
         let items = r.items
         let nowMin = Cal.minute(store.now)
         let key = Cal.key(date)
-        let current = isToday ? items.first { $0.kind != .life && !store.isDone($0.key) && store.disposition($0.key, day: key) == nil && $0.start <= nowMin && nowMin < $0.end } : nil
+        // Build 28：正在计时的那件一直算「进行中」，过了计划时间也不会被当成结束
+        let focusKey: String? = store.data.focus.flatMap { f in f.day == key ? f.key : nil }
+        let timing: Occ? = isToday ? focusKey.flatMap { k in items.first { $0.key == k } } : nil
+        let scheduledNow: Occ? = isToday ? items.first { $0.kind != .life && !store.isDone($0.key) && store.disposition($0.key, day: key) == nil && $0.start <= nowMin && nowMin < $0.end } : nil
+        let current: Occ? = timing ?? scheduledNow
         let gaps = Schedule.gaps(items, awake: store.awake, min: 30).filter { !isToday || $0.1 > nowMin }
         let freeRemaining = Schedule.gaps(items, awake: store.awake, min: 1).reduce(0) { total, gap in
             total + max(0, gap.1 - max(gap.0, isToday ? nowMin : 0))
@@ -233,11 +237,13 @@ struct DayTimeline: View {
             let card = TaskCard(emoji: o.emoji, tint: store.palette(for: o).tintColor(), title: o.title,
                                 subtitle: disposition?.status.title ?? (done ? range + " · " + doneSubtitle(o) : active ? currentSubtitle(o, nowMin: nowMin) : range),
                                 done: done, accent: active || done || disposition != nil ? nil : detail.1.map { range + " · " + $0 },
-                                progress: active ? Double(nowMin - o.start) / Double(max(1, o.minutes)) : nil,
+                                progress: active ? min(1, Double(nowMin - o.start) / Double(max(1, o.minutes))) : nil,
                                 onFocus: active ? {
-                                    store.startFocus(o)
+                                    // 已经在计这一件：只回到计时，不重新开始
+                                    if store.data.focus?.key != o.key { store.startFocus(o) }
                                     router.showFocus = true
                                 } : nil,
+                                timing: store.data.focus?.key == o.key,
                                 onCheck: disposition == nil ? { check(o) } : nil)
                 .contentShape(Rectangle())
                 .onTapGesture { router.sheet = .occ(o) }
@@ -299,6 +305,10 @@ struct DayTimeline: View {
     }
 
     private func currentSubtitle(_ o: Occ, nowMin: Int) -> String {
+        if let f = store.data.focus, f.key == o.key {
+            let over = nowMin - (f.plannedStart + f.plannedMinutes)
+            return over > 0 ? "计时中 · 超时 " + Cal.dur(over) : "计时中 · 还剩 " + Cal.dur(max(1, -over))
+        }
         if let outcome = store.goal(o.goalID)?.activeStage?.weeklyOutcome, !outcome.isEmpty { return outcome }
         return "进行中 · 还剩 " + Cal.dur(o.end - nowMin)
     }

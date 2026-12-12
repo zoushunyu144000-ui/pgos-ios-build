@@ -210,6 +210,8 @@ struct TaskCard: View {
     var accent: String? = nil
     var progress: Double? = nil
     var onFocus: (() -> Void)? = nil
+    /// Build 28：这件正在计时，按钮显示「计时中」，点了回到计时（不重新开始）
+    var timing = false
     var selection: Bool? = nil
     var onMore: (() -> Void)? = nil
     var onCheck: (() -> Void)?
@@ -254,18 +256,18 @@ struct TaskCard: View {
                     if allowsControlActivation() { onFocus() }
                 } label: {
                     Group {
-                        if typeSize.isAccessibilitySize { Image(systemName: "play.fill") }
-                        else { Label("开始", systemImage: "play.fill").labelStyle(.titleAndIcon) }
+                        if typeSize.isAccessibilitySize { Image(systemName: timing ? "timer" : "play.fill") }
+                        else { Label(timing ? "计时中" : "开始", systemImage: timing ? "timer" : "play.fill").labelStyle(.titleAndIcon) }
                     }
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(V4.bg).padding(.horizontal, 8).frame(height: 27)
-                    .background(V4.ink, in: Capsule())
+                    .foregroundStyle(timing ? V4.brandInk : V4.bg).padding(.horizontal, 8).frame(height: 27)
+                    .background(timing ? V4.brandSoft : V4.ink, in: Capsule())
                     .frame(minWidth: V4.touchTarget, minHeight: V4.touchTarget)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityIdentifier("now.start")
-                .accessibilityLabel("开始专注")
+                .accessibilityLabel(timing ? "回到计时" : "开始专注")
             } else if let onCheck {
                 CheckCircle(on: done) {
                     if allowsControlActivation() { onCheck() }

@@ -146,7 +146,8 @@ final class MotionRecordings: XCTestCase {
             if focus.waitForExistence(timeout: 3) {
                 focus.tap()
                 pause(3.0)
-                app.buttons["focus.plus5"].tap()
+                app.buttons["focus.extend"].tap()
+                if app.buttons["加 15 分钟"].waitForExistence(timeout: 2) { app.buttons["加 15 分钟"].tap() }
                 pause(2.0)
             }
             dismissSheet()

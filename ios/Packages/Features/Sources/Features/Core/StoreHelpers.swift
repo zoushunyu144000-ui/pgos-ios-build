@@ -116,6 +116,8 @@ extension AppStore {
             task.estimate = slot.end - slot.start
             task.day = slot.day; task.start = slot.start; task.end = slot.end
             if total > 1 { task.partOf = title; task.partNo = i + 1; task.partCount = total }
+            // Build 28：有截止日期的事拆开排进日程，每一段默认到点响闹钟
+            if deadline != nil { task.reminder = ReminderKind.alarm.rawValue }
             items.append(.task(task))
         }
         if remaining > 0 {

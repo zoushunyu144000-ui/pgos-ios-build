@@ -214,6 +214,87 @@ final class TakeoverFlows: XCTestCase {
         attach(app, "精进 · 今天要做")
     }
 
+    /// 老板 12-12 真机反馈：在「今天要做」上按住往上下滑，页面不动。
+    /// 现在：手指一按就滑（没按够 0.34 秒），页面要跟着滚；只有长按才是排序。
+    func testTodayListRowSwipeScrollsPage() {
+        let app = launch()
+        let name = "T1212 scroll"
+        let capture = app.buttons["快速收集"]
+        XCTAssertTrue(capture.waitForExistence(timeout: 10))
+        capture.tap()
+        let title = app.textFields["要做什么"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText(name)
+        let deadline = app.switches["有截止日期"]
+        if !deadline.isHittable { app.swipeUp() }
+        deadline.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        app.buttons["保存"].tap()
+        let card = app.descendants(matching: .any)
+            .matching(identifier: "today.unscheduledTask")
+            .matching(NSPredicate(format: "label == %@", name)).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
+        let buttons = app.buttons.matching(identifier: "today.putToday").allElementsBoundByIndex
+        buttons.min { abs($0.frame.midY - card.frame.midY) < abs($1.frame.midY - card.frame.midY) }?.tap()
+
+        let listed = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@ AND identifier BEGINSWITH %@", name, "today.list")).firstMatch
+        var tries = 0
+        while !(listed.exists && listed.isHittable) && tries < 4 { app.swipeUp(); tries += 1 }
+        XCTAssertTrue(listed.waitForExistence(timeout: 5), app.debugDescription)
+
+        // 从这一行上开始，快速往上拖（不长按）：页面要滚动
+        func drag(_ dy: CGFloat) -> CGFloat {
+            let before = listed.frame.minY
+            let start = listed.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)))
+            sleep(1)
+            return listed.exists ? abs(listed.frame.minY - before) : 999
+        }
+        var moved = drag(-200)
+        if moved < 20 { moved = drag(200) }
+        XCTAssertGreaterThan(moved, 20, "在「今天要做」的一行上往上下滑，页面没有滚动：\(app.debugDescription)")
+    }
+
+    /// 老板 12-12：加闹钟要方便。点开一件事，一下就能设闹钟。
+    func testOneTapAlarmOnItem() {
+        let app = launch()
+        let active = app.descendants(matching: .any).matching(identifier: "today.activeTask").firstMatch
+        XCTAssertTrue(active.waitForExistence(timeout: 10), app.debugDescription)
+        active.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
+        let alarm = app.buttons["reminder.chip.alarm"]
+        XCTAssertTrue(alarm.waitForExistence(timeout: 5), "点开这件事后没有「闹钟」按钮：\(app.debugDescription)")
+        alarm.tap()
+        let toast = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "已设闹钟")).firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 5), "点了闹钟没有提示已设：\(app.debugDescription)")
+    }
+
+    /// 老板 12-12：计时超时只能加 5 分钟。现在可以加 15 / 30 / 60 分钟，结束时间跟着变；收起后按钮显示「回到计时」不会重新开始。
+    func testFocusExtendAndKeepsRunning() {
+        let app = launch()
+        let start = app.buttons["now.start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10), app.debugDescription)
+        start.tap()
+        let extend = app.buttons["focus.extend"]
+        XCTAssertTrue(extend.waitForExistence(timeout: 5), app.debugDescription)
+        let plan = app.staticTexts["focus.plan"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 3))
+        XCTAssertTrue(plan.label.contains("7:40"), plan.label)
+        extend.tap()
+        let half = app.buttons["加 30 分钟"]
+        XCTAssertTrue(half.waitForExistence(timeout: 3), app.debugDescription)
+        half.tap()
+        let skip = app.buttons["不用推"]
+        if skip.waitForExistence(timeout: 2) { skip.tap() }
+        let moved = NSPredicate(format: "label CONTAINS %@", "8:10")
+        expectation(for: moved, evaluatedWith: plan)
+        waitForExpectations(timeout: 5)
+        app.buttons["收起"].tap()
+        let back = app.buttons["now.start"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(back.label, "回到计时")
+    }
+
     /// 老板 12-09 真机反馈：周视图不能直接点空闲时间新增。
     /// 流程：计划页 → 点周视图空白 → 弹出轻量新增（日期时间已带好）→ 填名字、选 60 分钟 → 保存 → 周视图里出现这一条
     func testWeekBlankTapQuickAddAppears() {

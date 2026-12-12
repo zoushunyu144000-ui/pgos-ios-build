@@ -380,6 +380,12 @@ struct BlockEditor: View {
                     DatePicker("结束", selection: minuteBinding($b.end), displayedComponents: .hourAndMinute)
                     if b.end <= b.start { Text("结束要晚于开始（跨夜的睡眠不用加，清醒时间在设置里改）").font(V4Font.meta).foregroundStyle(V4.warn) }
                 }.v4Row()
+                // Build 28：每周固定行程也能直接设闹钟或通知，每周这几天都提醒
+                Section {
+                    ReminderPicker(reminder: $b.reminder, before: $b.remindBefore,
+                                   fallback: b.kind == .grow && Reminders.shared.goalTime && Reminders.shared.notifyEnabled ? .notify : .off,
+                                   weekly: true)
+                }.v4Row()
                 if isExisting {
                     Section {
                         Button("从正常周删掉", role: .destructive) {

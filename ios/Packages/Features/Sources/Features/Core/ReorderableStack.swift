@@ -12,7 +12,6 @@ struct ReorderableStack<Item: Identifiable, Row: View>: View where Item.ID == UU
     @ViewBuilder var row: (Item, @escaping () -> Bool) -> Row
 
     @Namespace private var space
-    @GestureState private var holding = false
     @State private var bounds: [UUID: CGRect] = [:]
     @State private var source: UUID?
     @State private var destination: UUID?
@@ -32,7 +31,8 @@ struct ReorderableStack<Item: Identifiable, Row: View>: View where Item.ID == UU
                     .animation(source == item.id || reduceMotion ? nil : Anim.smooth, value: destination)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { bounds[item.id] = $0 }
                     .zIndex(source == item.id ? 1 : 0)
-                    .simultaneousGesture(drag(item.id), isEnabled: canMove(item))
+                    // Build 28：系统长按手势，没按够时间就滑动时让给页面滚动
+                    .gesture(drag(item.id, enabled: canMove(item)))
                     .accessibilityActions {
                         if canMove(item) {
                             Button("上移") { step(item.id, by: -1) }
@@ -42,9 +42,6 @@ struct ReorderableStack<Item: Identifiable, Row: View>: View where Item.ID == UU
             }
         }
         .coordinateSpace(name: space)
-        .onChange(of: holding) { _, active in
-            if !active { clear() }
-        }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: source) { _, next in
             next != nil && pgHapticsEnabled()
         }
@@ -57,33 +54,28 @@ struct ReorderableStack<Item: Identifiable, Row: View>: View where Item.ID == UU
         return lastDrop.map { $0.duration(to: .now) > .milliseconds(230) } ?? true
     }
 
-    private func drag(_ id: UUID) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.34, maximumDistance: 10)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(space)))
-            .updating($holding) { value, state, _ in
-                if case .second(true, _) = value { state = true }
+    private func drag(_ id: UUID, enabled: Bool) -> LongPressDrag {
+        LongPressDrag(enabled: enabled, onBegan: { local in
+            if let handleHeight, let y = local?.y, y > handleHeight { return false }
+            guard source == nil else { return false }
+            source = id; destination = id; translation = 0
+            return true
+        }, onChanged: { delta in
+            guard source == id, let frame = bounds[id] else { return }
+            translation = delta.height
+            guard let from = order.firstIndex(of: id) else { return }
+            let center = frame.midY + translation
+            if translation > 0 {
+                destination = order.dropFirst(from + 1).last { (bounds[$0]?.midY ?? .infinity) < center } ?? id
+            } else {
+                destination = order.prefix(from).first { (bounds[$0]?.midY ?? -.infinity) > center } ?? id
             }
-            .onChanged { value in
-                guard case .second(true, let drag?) = value, let frame = bounds[id] else { return }
-                if let handleHeight, drag.startLocation.y > frame.minY + handleHeight { return }
-                if source == nil && abs(drag.translation.width) > abs(drag.translation.height) { return }
-                if source == nil { source = id; destination = id }
-                guard source == id else { return }
-                translation = drag.translation.height
-                guard let from = order.firstIndex(of: id) else { return }
-                let center = frame.midY + translation
-                if translation > 0 {
-                    destination = order.dropFirst(from + 1).last { (bounds[$0]?.midY ?? .infinity) < center } ?? id
-                } else {
-                    destination = order.prefix(from).first { (bounds[$0]?.midY ?? -.infinity) > center } ?? id
-                }
+        }, onEnded: {
+            if source == id, let destination, id != destination {
+                move(id, destination, translation > 0)
             }
-            .onEnded { _ in
-                if source == id, let destination, id != destination {
-                    move(id, destination, translation > 0)
-                }
-                clear()
-            }
+            clear()
+        })
     }
 
     private func offset(_ id: UUID) -> CGFloat {

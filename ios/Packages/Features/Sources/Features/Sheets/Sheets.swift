@@ -68,6 +68,15 @@ struct OccSheet: View {
                         HStack(spacing: 6) { actions(task: task) }
                     }
                 }
+                // Build 28：点开就能设闹钟或通知（每周固定的整条一起设）
+                if !unscheduled && done == nil && state == nil && occ.kind != .life,
+                   occ.key.hasPrefix("b:") || occ.key.hasPrefix("a:") || occ.key.hasPrefix("t:") {
+                    let r = store.reminderChoice(for: occ)
+                    ReminderChips(kind: r.kind, fallback: reminderFallback, weekly: occ.key.hasPrefix("b:")) { k in
+                        store.setReminder(occ, k, before: r.before)
+                        router.say(reminderToast(k), store: store)
+                    }
+                }
                 // Build 26：点开就能换颜色（每周固定的整条一起换）
                 if occ.key.hasPrefix("b:") || occ.key.hasPrefix("a:") || occ.key.hasPrefix("t:") {
                     ColorDots(selection: Binding(get: { store.colorChoice(for: occ) },
@@ -95,9 +104,26 @@ struct OccSheet: View {
         .accessibilityIdentifier("task.quick")
     }
 
+    /// 没设提醒时实际会怎样：每周固定的默认不提醒（目标时间跟设置走），其余跟「到点通知我」
+    private var reminderFallback: ReminderKind {
+        if occ.key.hasPrefix("b:") {
+            return occ.goalID != nil && Reminders.shared.goalTime && Reminders.shared.notifyEnabled ? .notify : .off
+        }
+        return Reminders.shared.notifyEnabled ? .notify : .off
+    }
+
+    private func reminderToast(_ k: ReminderKind) -> String {
+        let when = occ.key.hasPrefix("b:") ? "每周这几天 \(Cal.hm(occ.start))" : "\(Cal.md(Cal.date(occ.day))) \(Cal.hm(occ.start))"
+        switch k {
+        case .alarm: return "已设闹钟：\(when) 响，可撤销"
+        case .notify: return "已设通知：\(when) 开始前提醒，可撤销"
+        case .off: return "已关掉这件的提醒，可撤销"
+        }
+    }
+
     @ViewBuilder private func actions(task: TaskItem?) -> some View {
         shortcut("开始", "play.fill") {
-            store.startFocus(occ)
+            if store.data.focus?.key != occ.key { store.startFocus(occ) }
             dismiss()
             router.showFocus = true
         }

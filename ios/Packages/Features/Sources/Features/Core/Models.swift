@@ -28,6 +28,10 @@ struct TemplateBlock: Codable, Sendable, Identifiable, Hashable {
     var goalID: UUID?
     /// 自己挑的颜色（Palette.choices 的序号）；nil 用默认
     var color: Int? = nil
+    /// Build 28 提醒：nil 不提醒（目标时间跟设置走）；"off" 不提醒；"notify" 发通知；"alarm" 响闹钟。每周这几天都提醒
+    var reminder: String? = nil
+    /// 提前几分钟；nil 闹钟准点、通知用设置里的默认
+    var remindBefore: Int? = nil
 }
 
 /// 本周（或某一天）的外部约定，只放进那一天，不改模板
