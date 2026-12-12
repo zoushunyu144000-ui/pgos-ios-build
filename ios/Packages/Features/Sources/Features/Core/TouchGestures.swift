@@ -18,6 +18,13 @@ struct LongPressDrag: UIGestureRecognizerRepresentable {
     final class Recognizer: UILongPressGestureRecognizer {
         var start = CGPoint.zero
         var accepted = false
+
+        /// 卡片本身是按钮：按钮的按下手势不能把长按拖动挡掉；只有页面滚动能挡
+        override func canBePrevented(by preventing: UIGestureRecognizer) -> Bool {
+            preventing.view is UIScrollView
+        }
+
+        override func shouldRequireFailure(of other: UIGestureRecognizer) -> Bool { false }
     }
 
     func makeUIGestureRecognizer(context: Context) -> Recognizer {
