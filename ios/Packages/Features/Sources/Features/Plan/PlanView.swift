@@ -434,10 +434,21 @@ struct WeekBoard: View {
         .animation(reduceMotion ? Anim.fade : Anim.soft, value: store.motionTick)
         // Build 27：拿起时震一下，拖过每个刻度（15 分钟或换一天）轻轻一下
         .onChange(of: drag?.id == o.id) { _, now in if now { Feel.haptic(.pick) } }
-        .onChange(of: shown.0 * 10_000 + shown.1 + (drag?.id == o.id && drag?.resize == false ? Int(((drag?.dx ?? 0) / stride).rounded()) * 100_000_000 : 0)) { _, _ in
+        .onChange(of: dragStepKey(o, shown: shown, stride: stride)) { _, _ in
             if drag?.id == o.id { Feel.haptic(.step) }
         }
         .accessibilityLabel("\(o.title) \(Cal.hm(shown.0)) 到 \(Cal.hm(shown.1))")
+    }
+
+    /// 拖动时的刻度编号：开始、结束分钟和挪了几列，变了就轻震一下
+    private func dragStepKey(_ o: Occ, shown: (Int, Int), stride: CGFloat) -> Int {
+        var columns = 0
+        if let d = drag, d.id == o.id, !d.resize {
+            let moved: CGFloat = d.dx / stride
+            columns = Int(moved.rounded())
+        }
+        let minutes: Int = shown.0 * 10_000 + shown.1
+        return minutes + columns * 100_000_000
     }
 
     /// 去掉空格和「·」，按能放下的字数截断（不加省略号）
