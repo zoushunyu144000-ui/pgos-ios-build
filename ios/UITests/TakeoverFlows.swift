@@ -283,7 +283,11 @@ final class TakeoverFlows: XCTestCase {
         extend.tap()
         let half = app.buttons["加 30 分钟"]
         XCTAssertTrue(half.waitForExistence(timeout: 3), app.debugDescription)
+        // 菜单刚弹出时第一下偶尔点不上（菜单还在动）；还开着就再点一下
+        Thread.sleep(forTimeInterval: 0.6)
         half.tap()
+        Thread.sleep(forTimeInterval: 1.2)
+        if half.exists && half.isHittable { half.tap() }
         // 「要往后推吗」可能晚一点才弹出；弹出来就点「不用推」，然后看结束时间变成 8:10
         let skip = app.buttons["不用推"]
         var moved = false
