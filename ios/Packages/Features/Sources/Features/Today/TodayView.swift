@@ -79,6 +79,19 @@ struct TodayView: View {
                     Text("·").foregroundStyle(V4.t3)
                 }
                 Text(freeText).foregroundStyle(V4.t2)
+                Spacer(minLength: 4)
+                // Build 29：临时做什么，点一下开始记时间
+                if isToday && store.data.focus == nil && store.data.doing == nil && !store.data.isEmpty {
+                    Button { router.sheet = .doing } label: {
+                        Label("现在在做…", systemImage: "record.circle")
+                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.brandInk)
+                            .padding(.horizontal, 10).frame(height: 28)
+                            .background(V4.brandSoft, in: Capsule())
+                            .frame(minHeight: V4.touchTarget).contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityIdentifier("today.doing")
+                }
             }
             .font(.subheadline).monospacedDigit().lineLimit(1)
         }

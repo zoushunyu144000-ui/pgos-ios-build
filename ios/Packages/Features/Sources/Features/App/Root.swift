@@ -88,6 +88,11 @@ enum SheetRoute: Identifiable, Hashable {
     case goalSchedule(UUID)
     case paused, areas
     case finish(Occ)
+    /// Build 29：现在在做、补记、时间类别
+    case doing, categories
+    case fillDay(String)
+    case gap(String, Int, Int)
+    case log(TimeLog)
 
     var id: String {
         switch self {
@@ -110,6 +115,11 @@ enum SheetRoute: Identifiable, Hashable {
         case .paused: "paused"
         case .areas: "areas"
         case .finish(let o): "finish" + o.id
+        case .doing: "doing"
+        case .categories: "categories"
+        case .fillDay(let k): "fill" + k
+        case .gap(let k, let a, let b): "gap\(k)#\(a)-\(b)"
+        case .log(let l): "log" + l.id.uuidString
         }
     }
 }
@@ -149,6 +159,8 @@ public struct AppRootView: View {
         case "settings": r.sheet = .settings
         case "template": r.sheet = .template
         case "day": r.sheet = .day(Cal.key(st.now))
+        case "fill": r.sheet = .fillDay(Cal.key(st.now))
+        case "categories": r.sheet = .categories
         case "goal": if let g = st.activeGoals.first { r.sheet = .goal(g.id) }
         case "goalSchedule": if let g = st.activeGoals.first { r.sheet = .goalSchedule(g.id) }
         case "quick":
@@ -327,6 +339,11 @@ struct SheetHost: View {
         case .paused: PausedGoalsSheet()
         case .areas: AreasSheet()
         case .finish(let o): FinishSheet(occ: o)
+        case .doing: DoingSheet()
+        case .categories: CategoriesSheet()
+        case .fillDay(let k): FillDaySheet(day: k)
+        case .gap(let k, let a, let b): GapFillSheet(day: k, start: a, end: b)
+        case .log(let l): LogSheet(log: l)
         }
     }
 }

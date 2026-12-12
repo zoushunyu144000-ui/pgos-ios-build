@@ -39,7 +39,8 @@ struct ReviewView: View {
                 } else {
                     numbers(completions: completions, planned: scheduled, days: days, missed: missed.count)
                     goalChart(completions: completions, planned: scheduled)
-                    timeChart(planned: scheduled)
+                    // Build 29：按时间类别看实际和计划（取代原来只按计划算的时间分布）
+                    TimeSpentSection(from: days[0], days: days.count)
                     if range == .week { dayChart(days: days, completions: completions, planned: scheduled) }
                     if !reflection.nextStep.isEmpty {
                         Label(reflection.nextStep, systemImage: "arrow.turn.down.right")

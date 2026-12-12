@@ -202,6 +202,9 @@ struct TaskEditor: View {
                     }
                 }.v4Row()
                 }
+                Section("类别") {
+                    CategoryChips(selected: t.categoryID, fallback: store.goalCategoryID(store.goal(t.goalID)) ?? store.sameNameCategory(t.title)) { t.categoryID = $0 }
+                }.v4Row()
                 Section("颜色") { ColorDots(selection: $t.color, fallback: weekly ? Palette.fixed : Palette.task) }.v4Row()
                 if !isNew {
                     Section {
@@ -240,6 +243,7 @@ struct TaskEditor: View {
             var b = TemplateBlock(kind: .fixed, title: x.title, days: weekDays.sorted(), start: start, end: end)
             if !x.emoji.isEmpty && x.emoji != "📝" { b.emoji = x.emoji }
             b.color = x.color
+            b.categoryID = x.categoryID
             // 已有的事改成每周固定：换掉原来那件，不留两条
             let old = store.data.tasks.first { $0.id == x.id }
             store.commit("每周固定：" + b.title, upserts: [.block(b)], deletes: old.map { [.task($0)] } ?? [])
@@ -296,6 +300,9 @@ struct AppointmentEditor: View {
                 Section {
                     ReminderPicker(reminder: $a.reminder, before: $a.remindBefore)
                 }.v4Row()
+                Section("类别") {
+                    CategoryChips(selected: a.categoryID, fallback: store.sameNameCategory(a.title)) { a.categoryID = $0 }
+                }.v4Row()
                 Section("颜色") { ColorDots(selection: $a.color, fallback: .appt) }.v4Row()
 
                 if !isNew {
@@ -339,6 +346,15 @@ struct BlockEditor: View {
 
     private var isExisting: Bool { store.data.blocks.contains { $0.id == b.id } }
 
+    /// 没选类别时算哪个：固定行程→第一类（工作），生活必需→生活必需，目标时间→目标的类别
+    private var blockFallbackCategory: UUID? {
+        switch b.kind {
+        case .grow: store.goalCategoryID(store.goal(b.goalID))
+        case .fixed: store.category(TimeCategory.workID)?.id
+        case .life: store.category(TimeCategory.lifeID)?.id
+        }
+    }
+
     var body: some View {
         SheetFrame(title: isExisting ? "修改正常周" : "加到正常周",
                    trailing: ("保存", save, !b.title.trimmingCharacters(in: .whitespaces).isEmpty && b.end > b.start && !b.days.isEmpty && (b.kind != .grow || b.goalID != nil))) {
@@ -360,6 +376,9 @@ struct BlockEditor: View {
                     }
                 } footer: {
                     Text(b.kind == .fixed ? "固定行程：不会被自动挪走。" : b.kind == .life ? "生活必需：吃饭、通勤、休息，被占用会提醒你，不会被删掉。" : "目标时间：每周固定给这个目标的时间。")
+                }.v4Row()
+                Section("类别") {
+                    CategoryChips(selected: b.categoryID, fallback: blockFallbackCategory) { b.categoryID = $0 }
                 }.v4Row()
                 Section("颜色") {
                     ColorDots(selection: $b.color, fallback: b.kind == .fixed ? Palette.fixed : b.kind == .life ? Palette.life : Palette.goal(store.goal(b.goalID)?.color ?? 0))
@@ -456,6 +475,10 @@ struct GoalEditor: View {
                     .onMove { g.stages.move(fromOffsets: $0, toOffset: $1) }
                     Button { g.stages.append(Stage(title: "")) } label: { Label("加一个阶段", systemImage: "plus") }
                 } header: { Text("月度阶段") } footer: { Text("阶段只能由你验收。第一个没完成的阶段会自动变成「进行中」。") }.v4Row()
+
+                Section {
+                    CategoryChips(selected: g.categoryID, fallback: store.category(TimeCategory.growID)?.id) { g.categoryID = $0 }
+                } header: { Text("时间类别") } footer: { Text("花在这个目标上的时间，同时算进目标和这个类别。") }.v4Row()
 
                 Section {
                     TextField("精进主题（例：公开表达）", text: $g.practiceTheme)

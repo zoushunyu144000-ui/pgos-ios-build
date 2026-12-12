@@ -95,6 +95,8 @@ final class AppStore {
         case .entry(let x): return data.entries.first { $0.id == x.id }.map { .entry($0) }
         case .direction: return .direction(data.direction)
         case .personalLists: return .personalLists(data.personalLists ?? [])
+        case .log(let x): return (data.logs ?? []).first { $0.id == x.id }.map { .log($0) }
+        case .categories: return .categories(categories)
         }
     }
 
@@ -111,8 +113,13 @@ final class AppStore {
         case .entry(let x): up(&data.entries, x)
         case .direction(let x): data.direction = x
         case .personalLists(let x): data.personalLists = x
+        case .log(let x):
+            var a = data.logs ?? []
+            up(&a, x)
+            data.logs = a
+        case .categories(let x): data.categories = x
         }
-        if e.entityID != "d" && e.entityID != "personal-lists" {
+        if e.entityID != "d" && e.entityID != "personal-lists" && e.entityID != "categories" {
             data.deletions?.removeAll { $0.entityID == e.entityID }
         }
     }
@@ -127,8 +134,10 @@ final class AppStore {
         case .entry(let x): data.entries.removeAll { $0.id == x.id }
         case .direction: break
         case .personalLists: data.personalLists = nil
+        case .log(let x): data.logs?.removeAll { $0.id == x.id }
+        case .categories: data.categories = TimeCategory.defaults
         }
-        if e.entityID != "d" && e.entityID != "personal-lists" {
+        if e.entityID != "d" && e.entityID != "personal-lists" && e.entityID != "categories" {
             var deletions = data.deletions ?? []
             deletions.removeAll { $0.entityID == e.entityID }
             deletions.append(DeletionRecord(entityID: e.entityID, deletedAt: now, revision: (data.revision ?? 0) + 1))
@@ -212,6 +221,8 @@ final class AppStore {
 
     func palette(for o: Occ) -> Palette {
         if let c = o.color { return Palette.choice(c) }
+        // Build 29：没自己挑颜色的，颜色跟时间类别走
+        if let c = category(categoryID(for: o)) { return c.palette }
         switch o.kind {
         case .fixed: return .fixed
         case .appt: return .appt
@@ -830,9 +841,27 @@ final class AppStore {
     // MARK: 专注
 
     func startFocus(_ o: Occ) {
+        // Build 29：开始计时就把「现在在做」记下来
+        if data.doing != nil { stopDoing() }
         data.focus = RunningFocus(key: o.key, title: o.title, emoji: o.emoji, day: o.day, plannedStart: o.start,
                                   plannedMinutes: o.plannedMinutes, goalID: o.goalID, startedAt: now, kind: o.kind)
         save()
+    }
+
+    /// Build 29：「现在在做」的开始和停下（不进撤销记录；停下时记的那段可撤销）
+    func setDoing(_ d: NowDoing?) {
+        data.doing = d
+        save()
+    }
+
+    /// Build 29：补记时「做了」：按计划算完成（不计时），一步可撤销
+    @discardableResult
+    func confirmAsPlanned(_ list: [Occ]) -> Int {
+        let os = list.filter { !isDone($0.key) && disposition($0.key, day: $0.day, start: $0.start) == nil }
+        guard !os.isEmpty else { return 0 }
+        commit(os.count == 1 ? "做了：\(os[0].title)" : "按计划做了 \(os.count) 件",
+               upserts: os.flatMap { completionChanges($0, minutes: $0.minutes, method: "batch") })
+        return os.count
     }
 
     func pauseFocus() {

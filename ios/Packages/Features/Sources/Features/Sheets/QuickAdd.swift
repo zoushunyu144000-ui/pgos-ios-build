@@ -61,6 +61,8 @@ struct QuickAddSheet: View {
     @State private var minutes = 60
     /// Build 28：加的时候顺手设闹钟
     @State private var alarm = false
+    /// Build 29：时间类别（不选就用同名的上一次）
+    @State private var cat: UUID?
     /// Build 26：日期也能改（之前只能用点的那天）
     @State private var dayDate: Date
     @State private var asTask = false
@@ -166,6 +168,9 @@ struct QuickAddSheet: View {
                             if on { Task { @MainActor in _ = await Reminders.shared.enableAlarms() } }
                         }
                         .accessibilityIdentifier("quickadd.alarm")
+                    if goalPick == nil && !title.trimmingCharacters(in: .whitespaces).isEmpty {
+                        CategoryChips(selected: cat, fallback: picked?.categoryID ?? store.sameNameCategory(title)) { cat = $0 }
+                    }
                 } footer: {
                     Text("\(Cal.hm(start))–\(Cal.hm(end)) · \(Cal.dur(end - start))").monospacedDigit()
                 }.v4Row()
@@ -381,6 +386,7 @@ struct QuickAddSheet: View {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, end > start else { return }
         let ring: String? = alarm ? ReminderKind.alarm.rawValue : nil
+        let category = cat ?? store.sameNameCategory(name)
         if let gid = goalPick, let g = store.goal(gid) {
             if weekly {
                 var b = TemplateBlock(kind: .grow, title: g.title.count > 8 ? String(g.title.prefix(8)) : g.title, emoji: g.emoji,
@@ -400,6 +406,7 @@ struct QuickAddSheet: View {
         } else if writing && weekly {
             var b = TemplateBlock(kind: .fixed, title: name, days: [Cal.weekday(date)], start: start, end: end)
             b.reminder = ring
+            b.categoryID = cat
             store.saveBlock(b)
             router.say("已设为每周固定：每周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.hm(start))，可撤销", store: store)
             dismiss()
@@ -408,15 +415,18 @@ struct QuickAddSheet: View {
             // 把清单里原来的条目排进来，不新建一条
             var q = p
             if let ring { q.reminder = ring }
+            if let cat { q.categoryID = cat }
             guard store.scheduleTask(q, day: dayKey, start: start, minutes: end - start, allowOverlap: true) else { return }
         } else if asTask {
             var t = TaskItem(title: name)
             t.list = .next
             t.estimate = end - start
+            t.categoryID = category
             if let ring { t.reminder = ring }
             guard store.scheduleTask(t, day: dayKey, start: start, minutes: end - start, allowOverlap: true) else { return }
         } else {
             var a = Appointment(title: name, day: dayKey, start: start, end: end)
+            a.categoryID = category
             if let ring { a.reminder = ring }
             guard store.scheduleAppointment(a, allowOverlap: true) else { return }
         }

@@ -145,8 +145,9 @@ struct Palette: Sendable {
     static let choices: [Palette] = [
         Palette(block: 0xD9D2F6, ink: 0x4A3B9C, tint: 0xEFEBFD, dot: 0x8C7BF3),
         goals[1], goals[3], task, goals[2], goals[4], goals[0], appt, fixed, life,
+        Palette(block: 0xF1BCB8, ink: 0x8C2620, tint: 0xFCE6E4, dot: 0xDF5A50),
     ]
-    static let choiceNames = ["紫", "蓝", "绿", "青", "黄", "橙", "粉", "棕", "灰蓝", "沙"]
+    static let choiceNames = ["紫", "蓝", "绿", "青", "黄", "橙", "粉", "棕", "灰蓝", "沙", "红"]
     static func choice(_ i: Int) -> Palette { choices[((i % choices.count) + choices.count) % choices.count] }
 }
 

@@ -389,4 +389,73 @@ final class TakeoverFlows: XCTestCase {
         app.buttons["关闭"].tap()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "plan.weekBlank").firstMatch.waitForExistence(timeout: 5))
     }
+
+    // MARK: Build 29 时间记录和类别
+
+    private func launchAt(_ now: String, tab: String = "today", extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-pg.sample", "-pg.now", now, "-pg.tab", tab, "-pg.week", "list"] + extra
+        app.launch()
+        return app
+    }
+
+    /// 「现在在做…」：点一个类别就开始记，今天页上出现正在做的条，点「停下」结束
+    func testDoingStartsWithOneTapAndStops() {
+        let app = launch()
+        let doing = app.buttons["today.doing"]
+        XCTAssertTrue(doing.waitForExistence(timeout: 8), app.debugDescription)
+        doing.tap()
+        let grow = app.buttons["cat.1"]
+        XCTAssertTrue(grow.waitForExistence(timeout: 4), app.debugDescription)
+        grow.tap()
+        let bar = app.descendants(matching: .any).matching(identifier: "doing.bar").firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 4), app.debugDescription)
+        attach(app, "精进 · 现在在做")
+        app.buttons["doing.stop"].tap()
+        XCTAssertTrue(doing.waitForExistence(timeout: 4), app.debugDescription)
+    }
+
+    /// 点开一件事就能改时间类别
+    func testCategoryChipsOnItem() {
+        let app = launch()
+        let active = app.descendants(matching: .any).matching(identifier: "today.activeTask")
+            .matching(NSPredicate(format: "label == %@", "晨间表达练习")).firstMatch
+        XCTAssertTrue(active.waitForExistence(timeout: 8), app.debugDescription)
+        active.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).tap()
+        let chip = app.buttons["cat.3"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 4), app.debugDescription)
+        chip.tap()
+        let picked = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "cat.3", "休息娱乐，已选")).firstMatch
+        XCTAssertTrue(picked.waitForExistence(timeout: 4), app.debugDescription)
+        attach(app, "精进 · 改时间类别")
+    }
+
+    /// 晚上补记：今天页有提醒；没确认的一下按计划算，没记录的点一个类别就记下，全部补完显示记好了
+    func testNightFillInUnderAMinute() {
+        let app = launchAt("2026-12-09T22:00")
+        let prompt = app.buttons["today.fillPrompt"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 8), app.debugDescription)
+        attach(app, "精进 · 晚上补记提醒")
+        prompt.tap()
+        let all = app.buttons["fill.allDone"]
+        XCTAssertTrue(all.waitForExistence(timeout: 5), app.debugDescription)
+        attach(app, "精进 · 补记今天")
+        all.tap()
+        for _ in 0..<8 {
+            let gap = app.descendants(matching: .any).matching(identifier: "fill.gap").firstMatch
+            guard gap.waitForExistence(timeout: 2) else { break }
+            let chip = gap.buttons["cat.4"]
+            guard chip.exists else { break }
+            chip.tap()
+        }
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "fill.done").firstMatch.waitForExistence(timeout: 5),
+                      app.debugDescription)
+        app.buttons["完成"].firstMatch.tap()
+        app.tabBars.firstMatch.buttons["回顾"].tap()
+        let spent = app.descendants(matching: .any).matching(identifier: "review.timeSpent").firstMatch
+        XCTAssertTrue(spent.waitForExistence(timeout: 5), app.debugDescription)
+        spent.swipeUp()
+        attach(app, "精进 · 时间花在哪")
+    }
 }
+

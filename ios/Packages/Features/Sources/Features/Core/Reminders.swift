@@ -38,6 +38,7 @@ final class Reminders {
     private static let leadKey = "pg.notify.lead"
     private static let goalsKey = "pg.notify.goals"
     private static let alarmsKey = "pg.alarms.v1"
+    private static let fillKey = "pg.fill.enabled"
 
     private var storedNotify: Bool
     private var storedLead: Int
@@ -57,6 +58,14 @@ final class Reminders {
         get { storedGoals }
         set { storedGoals = newValue; UserDefaults.standard.set(newValue, forKey: Self.goalsKey) }
     }
+    /// Build 29：每晚 21:30 提醒补记今天的时间（和「到点通知我」分开）
+    private var storedFill: Bool
+    var fillEnabled: Bool {
+        get { storedFill }
+        set { storedFill = newValue; UserDefaults.standard.set(newValue, forKey: Self.fillKey) }
+    }
+    /// 系统允许发通知
+    private(set) var notifyAuthorized = false
     /// 系统设置里通知被关了
     private(set) var notifyDenied = false
     private(set) var alarmState: AlarmManager.AuthorizationState = .notDetermined
@@ -69,6 +78,7 @@ final class Reminders {
         storedNotify = d.object(forKey: Self.enabledKey) as? Bool ?? false
         storedLead = d.object(forKey: Self.leadKey) as? Int ?? 5
         storedGoals = d.object(forKey: Self.goalsKey) as? Bool ?? true
+        storedFill = d.object(forKey: Self.fillKey) as? Bool ?? true
         alarmState = AlarmManager.shared.authorizationState
     }
 
@@ -87,6 +97,15 @@ final class Reminders {
         return ok
     }
 
+    /// 打开「每晚提醒补记」：要通知权限，不影响「到点通知我」
+    func enableFillReminder() async -> Bool {
+        if ProcessInfo.processInfo.arguments.contains("-pg.sample") { notifyAuthorized = true; fillEnabled = true; return true }
+        let ok = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        notifyAuthorized = ok
+        fillEnabled = ok
+        return ok
+    }
+
     /// 第一次把某件事设成闹钟时调用
     func enableAlarms() async -> Bool {
         if AlarmManager.shared.authorizationState == .authorized { alarmState = .authorized; return true }
@@ -98,9 +117,11 @@ final class Reminders {
     }
 
     func refreshPermissions() async {
-        let denied: Bool = await withCheckedContinuation { cont in
-            UNUserNotificationCenter.current().getNotificationSettings { s in cont.resume(returning: s.authorizationStatus == .denied) }
+        let status: UNAuthorizationStatus = await withCheckedContinuation { cont in
+            UNUserNotificationCenter.current().getNotificationSettings { s in cont.resume(returning: s.authorizationStatus) }
         }
+        let denied = status == .denied
+        notifyAuthorized = status == .authorized || status == .provisional
         notifyDenied = denied
         if notifyDenied { notifyEnabled = false }
         alarmState = AlarmManager.shared.authorizationState
@@ -178,6 +199,16 @@ final class Reminders {
         let center = UNUserNotificationCenter.current()
         // 这个 App 只排自己的提醒，全部清掉再按现在的日程重排
         center.removeAllPendingNotificationRequests()
+        // Build 29：每晚 21:30 提醒补记（每天重复一条）
+        if fillEnabled && notifyAuthorized {
+            let c = UNMutableNotificationContent()
+            c.title = "补记今天"
+            c.body = "花 1 分钟，把今天没记的时间点一个类别补上"
+            c.sound = .default
+            let req = UNNotificationRequest(identifier: "pg.fill.nightly", content: c,
+                                            trigger: UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: 21, minute: 30), repeats: true))
+            try? await center.add(req)
+        }
         guard notifyEnabled else { return }
         // 系统最多排 64 个，留些余量
         for w in list.prefix(56) {

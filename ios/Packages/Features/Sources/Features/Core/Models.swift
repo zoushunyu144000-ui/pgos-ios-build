@@ -32,6 +32,8 @@ struct TemplateBlock: Codable, Sendable, Identifiable, Hashable {
     var reminder: String? = nil
     /// 提前几分钟；nil 闹钟准点、通知用设置里的默认
     var remindBefore: Int? = nil
+    /// Build 29 时间类别；nil = 按种类默认（固定行程→工作、生活必需→生活必需、目标时间→目标的类别）
+    var categoryID: UUID? = nil
 }
 
 /// 本周（或某一天）的外部约定，只放进那一天，不改模板
@@ -48,6 +50,8 @@ struct Appointment: Codable, Sendable, Identifiable, Hashable {
     var remindBefore: Int? = nil
     /// 自己挑的颜色（Palette.choices 的序号）；nil 用默认
     var color: Int? = nil
+    /// Build 29 时间类别；nil = 同名的上一次，没有就是未分类
+    var categoryID: UUID? = nil
 }
 
 enum StageStatus: String, Codable, Sendable { case planned, active, accepted }
@@ -87,6 +91,8 @@ struct Goal: Codable, Sendable, Identifiable, Hashable {
     var stages: [Stage] = []
     var practiceTheme: String = ""
     var practiceRules: [String] = []
+    /// Build 29：目标属于哪个时间类别；nil = 成长。花在目标上的时间同时算进目标和这个类别
+    var categoryID: UUID? = nil
 
     var activeStage: Stage? { stages.first { $0.status == .active } }
     var activeIndex: Int? { stages.firstIndex { $0.status == .active } }
@@ -170,6 +176,8 @@ struct TaskItem: Codable, Sendable, Identifiable, Hashable {
     var deferCount: Int? = nil
     /// 自己挑的颜色（Palette.choices 的序号）；nil 用默认
     var color: Int? = nil
+    /// Build 29 时间类别；nil = 跟目标走，没有目标就用同名的上一次
+    var categoryID: UUID? = nil
 }
 
 /// 自己建的清单：名字、图标随便取，条目可选填预计时长、截止日期。
@@ -274,6 +282,9 @@ enum Entity: Codable, Sendable, Hashable {
     case direction(Direction)
     /// 自建清单的顺序也是用户数据，因此整体作为一个可撤销实体记录。
     case personalLists([PersonalList])
+    /// Build 29：时间记录（补记、现在在做）和时间类别
+    case log(TimeLog)
+    case categories([TimeCategory])
 
     var entityID: String {
         switch self {
@@ -285,6 +296,8 @@ enum Entity: Codable, Sendable, Hashable {
         case .entry(let x): "e:" + x.id.uuidString
         case .direction: "d"
         case .personalLists: "personal-lists"
+        case .log(let x): "l:" + x.id.uuidString
+        case .categories: "categories"
         }
     }
 }
@@ -366,6 +379,10 @@ struct AppData: Codable, Sendable {
     var deletions: [DeletionRecord]?
     /// v4：每天的心情，键是 yyyy-MM-dd
     var moods: [String: DayMood]?
+    /// Build 29：时间类别（颜色）、补记的时间、正在做的事
+    var categories: [TimeCategory]?
+    var logs: [TimeLog]?
+    var doing: NowDoing?
 
     var isEmpty: Bool { blocks.isEmpty && goals.isEmpty && tasks.isEmpty && appointments.isEmpty }
 }
@@ -396,6 +413,8 @@ enum DataMigrator {
             }
         }
         if data.personalLists == nil { data.personalLists = []; changed = true }
+        if data.categories == nil { data.categories = TimeCategory.defaults; changed = true }
+        if data.logs == nil { data.logs = []; changed = true }
         if data.timeZoneID == nil { data.timeZoneID = timeZone.identifier; changed = true }
         if data.updatedAt == nil { data.updatedAt = now; changed = true }
         if data.revision == nil { data.revision = 0; changed = true }

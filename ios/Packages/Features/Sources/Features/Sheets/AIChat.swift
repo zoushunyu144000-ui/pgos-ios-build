@@ -32,6 +32,8 @@ struct ChatTask: Codable, Hashable, Identifiable {
     /// v6：每周哪几天（0 = 周一 … 6 = 周日），改之前是哪几天
     var days: [Int]? = nil
     var fromDays: [Int]? = nil
+    /// Build 29：AI 给的时间类别名字（新加的事、新的固定行程）
+    var category: String? = nil
 
     var isBlock: Bool { target == "block" }
     var isWeekly: Bool { kind == .weekly || kind == .edit || (kind == .delete && isBlock) }
@@ -1001,6 +1003,8 @@ struct AIChatView: View {
             }.joined(separator: "；"))
         }
         if let mood = store.mood(Cal.key(now)) { lines.append("今天的心情：\(DayMood.names[max(1, min(5, mood.score)) - 1])") }
+        // Build 29：时间账（类别、实际 vs 计划、没记录、超时）
+        lines.append(store.timeContext().trimmingCharacters(in: .whitespacesAndNewlines))
         return lines.joined(separator: "\n")
     }
 
@@ -1014,10 +1018,11 @@ struct AIChatView: View {
         只是聊天或提问就直接回答，字段都给 []。
         reply：给用户看的话，不超过 80 个字，说清改了什么。
         points：需要分条时才给，最多 5 条，每条不超过 25 个字；不需要给 []。
-        tasks：新加的单次事，最多 8 件。{"title":"","minutes":30,"day":"YYYY-MM-DD"或null,"start":"HH:MM"或null,"deadline":"YYYY-MM-DD"或null}
+        tasks：新加的单次事，最多 8 件。{"title":"","minutes":30,"day":"YYYY-MM-DD"或null,"start":"HH:MM"或null,"deadline":"YYYY-MM-DD"或null,"category":"类别名"或null}
           title 不超过 15 个字；minutes 是 5 的倍数（5–240）。
           用户说了几点就照填 start。只说了哪天、没说几点（比如「今晚要做这几件」），day 填那天、start 给 null，会按你给的顺序放进那天的「要做」清单。哪天都没说，day 给 null，放进收集箱。
-        weekly：新的每周固定行程（每周重复、时间固定，比如上课、礼拜、上班），最多 8 个。{"title":"","days":[1,2,3,4,5],"start":"HH:MM","end":"HH:MM"}，1=周一 … 7=周日。
+        weekly：新的每周固定行程（每周重复、时间固定，比如上课、礼拜、上班），最多 8 个。{"title":"","days":[1,2,3,4,5],"start":"HH:MM","end":"HH:MM","category":"类别名"或null}，1=周一 … 7=周日。
+        category：从背景里的「时间类别」挑一个名字填，拿不准就给 null。
           同一件事不同天时间不一样，拆成几条。固定行程不要放进 tasks。
         changes：改已有的，只能用背景里的编号，最多 12 处。每处 {"id":"编号","action":"",...}：
           #编号（单次的事项或约定）：move 挪到 day/start；delete 删掉；weekly 变成每周固定（给 days、start、end）。
@@ -1029,6 +1034,7 @@ struct AIChatView: View {
           只有用户说了才删除；你自己挑的时间不要和别的安排重叠。
           用户只说「今天要做 / 今天把这几件做了」、没说几点的，start 一律给 null，放进那天的要做清单；不要自己给它们安排几点。只有用户说了几点、或者明确要你排时间，才填 start。
           用户问某个时间有没有事、约过什么，要看背景里所有的安排（约定、事项、每周固定、其他日历、其他日子），不能只看每周固定。找到在别的日子，就直接说是哪天。
+          用户问时间花在哪、浪费了多少、哪些没做或超时，看背景里的时间账回答，给具体的小时数，没记录的时间要说出来，不要猜。
           说日期写成「12月12日周六」这样，不要只说「明天」「后天」。
           用户发来的图片、文件，App 已经把里面的文字读出来附在后面；照里面的日期、时间、事情来排，看不清的地方在 reply 里问。
         返回 {"reply":"","points":[],"tasks":[],"weekly":[],"changes":[]}
@@ -1265,6 +1271,7 @@ struct AIChatView: View {
             if fixed.contains(where: { similar($0.title, title) && $0.start == st && Set($0.days).isSuperset(of: ds) }) { continue }
             var t = ChatTask(title: String(title.prefix(30)), minutes: en - st)
             t.action = .weekly; t.days = ds; t.start = st; t.end = en
+            t.category = w["category"] as? String
             absorbDuplicates(of: title, into: &t)
             out.append(t)
         }
@@ -1276,6 +1283,7 @@ struct AIChatView: View {
             let deadline = AIAssistView.day(item["deadline"]).map { Cal.cal.date(bySettingHour: 23, minute: 59, second: 0, of: Cal.date($0)) ?? Cal.date($0) }
             var t = ChatTask(title: String(title.prefix(30)), minutes: minutes, deadline: deadline)
             t.action = .add
+            t.category = item["category"] as? String
             if let day = AIAssistView.day(item["day"]) {
                 if let st = AIAssistView.minute(item["start"]) {
                     guard let s = exact(day, st, minutes) else { notes.append("「\(title)」的时间已经过了，没加"); continue }
@@ -1307,6 +1315,11 @@ struct AIChatView: View {
         func appt(_ id: UUID?) -> Appointment? { id.flatMap { i in store.data.appointments.first { $0.id == i } } }
         func task(_ id: UUID?) -> TaskItem? { id.flatMap { i in store.data.tasks.first { $0.id == i } } }
         func block(_ id: UUID?) -> TemplateBlock? { id.flatMap { i in store.data.blocks.first { $0.id == i } } }
+        // Build 29：AI 给的类别名字 → 类别；对不上就用同名的上一次
+        func cat(_ d: ChatTask) -> UUID? {
+            let name = d.category?.trimmingCharacters(in: .whitespaces) ?? ""
+            return store.categories.first { $0.name == name }?.id ?? store.sameNameCategory(d.title)
+        }
         for d in tasks {
             let isAppt = d.target == "appt" || d.isAppt == true
             switch d.kind {
@@ -1315,6 +1328,7 @@ struct AIChatView: View {
                 t.estimate = d.minutes
                 t.deadline = d.deadline
                 t.day = d.day; t.start = d.start; t.end = d.end
+                t.categoryID = cat(d)
                 // Build 28：有截止日期、排了时间的事（AI 拆开排的那几段）默认到点响闹钟
                 if d.deadline != nil && d.start != nil { t.reminder = ReminderKind.alarm.rawValue }
                 ups.append(.task(t))
@@ -1348,6 +1362,7 @@ struct AIChatView: View {
             case .weekly:
                 guard let ds = d.days, let st = d.start, let en = d.end else { continue }
                 var b = TemplateBlock(kind: .fixed, title: d.title, days: ds, start: st, end: en)
+                b.categoryID = cat(d)
                 if isAppt, let a = appt(d.moveID) {
                     b.emoji = a.emoji; dels.append(.appointment(a))
                 } else if let t = task(d.moveID) {

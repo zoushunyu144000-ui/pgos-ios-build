@@ -39,7 +39,11 @@ struct DayTimeline: View {
         let timing: Occ? = isToday ? focusKey.flatMap { k in items.first { $0.key == k } } : nil
         let scheduledNow: Occ? = isToday ? items.first { $0.kind != .life && !store.isDone($0.key) && store.disposition($0.key, day: key) == nil && $0.start <= nowMin && nowMin < $0.end } : nil
         let current: Occ? = timing ?? scheduledNow
-        let gaps = Schedule.gaps(items, awake: store.awake, min: 30).filter { !isToday || $0.1 > nowMin }
+        let isPast = key < Cal.key(store.now)
+        // Build 29：过去了的时间不再显示「空闲」，改成没记录的那几段（点一下补上）和记下的时间
+        let gaps = isPast ? [] : Schedule.gaps(items, awake: store.awake, min: 30).filter { !isToday || $0.1 > nowMin }
+        let book = isPast || isToday ? store.book(date) : DayBook()
+        let logs = store.logs(on: key)
         let freeRemaining = Schedule.gaps(items, awake: store.awake, min: 1).reduce(0) { total, gap in
             total + max(0, gap.1 - max(gap.0, isToday ? nowMin : 0))
         }
@@ -61,6 +65,9 @@ struct DayTimeline: View {
             }
             .buttonStyle(PressStyle())
         }
+        if primary && isToday && store.data.focus == nil && store.data.doing != nil { DoingBar() }
+        // Build 29：晚上 21:30 以后，今天还有没记的时间就提醒补记
+        if primary && isToday && nowMin >= 21 * 60 + 30 && book.needsFill { FillPrompt(book: book, day: key) }
 
         if !items.isEmpty {
             DayStrip(segments: items.map { o in
@@ -74,10 +81,10 @@ struct DayTimeline: View {
             .padding(.bottom, 6)
         }
 
-        if !items.isEmpty || !gaps.isEmpty {
+        if !items.isEmpty || !gaps.isEmpty || !logs.isEmpty || !book.gaps.isEmpty {
             if !todo.isEmpty && anchor == nil { dayListBlock(todo, gaps: gaps, nowMin: nowMin) }
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(rows(items, gaps), id: \.id) { row in
+                ForEach(rows(items, gaps, logs: logs, unlogged: book.gaps), id: \.id) { row in
                     rowView(row, current: current, nowMin: nowMin, key: key)
                     if row.id == anchor { dayListBlock(todo, gaps: gaps, nowMin: nowMin) }
                 }
@@ -145,6 +152,14 @@ struct DayTimeline: View {
                             }
                         }
                         .accessibilityIdentifier("today.free")
+                    case .log(let l):
+                        RailRow(time: Cal.hm(l.start), dot: .big(store.category(l.categoryID)?.palette.blockColor() ?? V4.soft)) {
+                            LogRow(log: l) { router.sheet = .log(l) }.padding(.vertical, 4)
+                        }
+                    case .unlogged(let a, let b):
+                        RailRow(time: Cal.hm(a), dot: .small) {
+                            UnloggedRow(start: a, end: b) { router.sheet = .gap(key, a, b) }.padding(.vertical, 4)
+                        }
                     }
     }
 
@@ -286,22 +301,37 @@ struct DayTimeline: View {
     private enum Row: Identifiable {
         case occ(Occ)
         case free(Int, Int)
+        case log(TimeLog)
+        case unlogged(Int, Int)
         var id: String {
             switch self {
             case .occ(let o): o.id
             case .free(let a, _): "free\(a)"
+            case .log(let l): "log" + l.id.uuidString
+            case .unlogged(let a, _): "unlogged\(a)"
             }
         }
         var start: Int {
             switch self {
             case .occ(let o): o.start
-            case .free(let a, _): a
+            case .free(let a, _), .unlogged(let a, _): a
+            case .log(let l): l.start
+            }
+        }
+        /// 同一时间：没记录的排在空闲前面
+        var order: Int {
+            switch self {
+            case .unlogged: 0
+            case .occ, .log: 1
+            case .free: 2
             }
         }
     }
 
-    private func rows(_ its: [Occ], _ fr: [(Int, Int)]) -> [Row] {
-        (its.map { Row.occ($0) } + fr.map { Row.free($0.0, $0.1) }).sorted { $0.start < $1.start }
+    private func rows(_ its: [Occ], _ fr: [(Int, Int)], logs: [TimeLog] = [], unlogged: [(Int, Int)] = []) -> [Row] {
+        let all: [Row] = its.map { Row.occ($0) } + fr.map { Row.free($0.0, $0.1) }
+            + logs.map { Row.log($0) } + unlogged.map { Row.unlogged($0.0, $0.1) }
+        return all.sorted { $0.start != $1.start ? $0.start < $1.start : $0.order < $1.order }
     }
 
     private func currentSubtitle(_ o: Occ, nowMin: Int) -> String {

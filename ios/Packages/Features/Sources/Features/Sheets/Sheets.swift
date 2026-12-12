@@ -77,6 +77,13 @@ struct OccSheet: View {
                         router.say(reminderToast(k), store: store)
                     }
                 }
+                // Build 29：时间类别，一下就能改（每周固定的整条一起改）
+                if occ.key.hasPrefix("b:") || occ.key.hasPrefix("a:") || occ.key.hasPrefix("t:") {
+                    CategoryChips(selected: store.explicitCategory(for: occ), fallback: store.categoryID(for: occ)) { c in
+                        store.setCategory(occ, c)
+                        router.say("类别改成\(store.categoryName(c))" + (occ.key.hasPrefix("b:") ? "，每周都算" : "") + "，可撤销", store: store)
+                    }
+                }
                 // Build 26：点开就能换颜色（每周固定的整条一起换）
                 if occ.key.hasPrefix("b:") || occ.key.hasPrefix("a:") || occ.key.hasPrefix("t:") {
                     ColorDots(selection: Binding(get: { store.colorChoice(for: occ) },
@@ -148,7 +155,8 @@ struct OccSheet: View {
     }
 
     private var defaultPalette: Palette {
-        switch occ.kind {
+        if let c = store.category(store.categoryID(for: occ)) { return c.palette }
+        return switch occ.kind {
         case .fixed: .fixed
         case .life: .life
         case .appt: .appt
@@ -408,6 +416,17 @@ struct SettingsSheet: View {
                     settingLink("人生领域", "square.grid.2x2") { router.sheet = .areas }
                     settingLink("暂停的目标", "pause.circle") { router.sheet = .paused }
                 } header: { Text("目标") }.v4Row()
+                Section {
+                    settingLink("时间类别", "circle.grid.cross") { router.sheet = .categories }
+                        .accessibilityIdentifier("settings.categories")
+                    Toggle("每晚 21:30 提醒补记", isOn: Binding(get: { reminders.fillEnabled && reminders.notifyAuthorized }, set: { on in
+                        if on { Task { @MainActor in if !(await reminders.enableFillReminder()) { router.say("通知被关了，到系统设置 › 精进 › 通知 里打开", store: store, undoable: false) } } }
+                        else { reminders.fillEnabled = false }
+                    }))
+                    .accessibilityIdentifier("settings.fill")
+                } header: { Text("时间记录") } footer: {
+                    Text("每段时间算一个类别（颜色）。打勾、计时、「现在在做」都会自动记下；没记的时间晚上点一个类别补上就好。")
+                }.v4Row()
                 Section {
                     Toggle("到点通知我", isOn: Binding(get: { reminders.notifyEnabled }, set: { on in
                         if on { Task { @MainActor in if !(await reminders.enableNotifications()) { router.say("通知被关了，到系统设置 › 精进 › 通知 里打开", store: store, undoable: false) } } }

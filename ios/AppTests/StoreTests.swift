@@ -636,4 +636,96 @@ struct StoreTests {
         guard goals.count > 1 else { return }
         s.reorderGoal(goals[1].id, before: goals[0].id)
         #expect(s.activeGoals.first?.id == goals[1].id)
-    }}
+    }
+
+    // MARK: Build 29 时间记录和类别
+
+    /// 2026-12-09（周三）22:00
+    var night: Date { Cal.cal.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 22, minute: 0))! }
+
+    @Test func 默认五个类别且安排按种类归类() throws {
+        let store = sample()
+        #expect(store.categories.map(\.name) == ["工作", "成长", "生活必需", "休息娱乐", "浪费"])
+        let items = store.day(now).items
+        let work = try #require(items.first { $0.kind == .fixed })
+        #expect(store.categoryID(for: work) == TimeCategory.workID)
+        let grow = try #require(items.first { $0.kind == .grow })
+        #expect(store.categoryID(for: grow) == TimeCategory.growID)
+        let life = try #require(items.first { $0.kind == .life })
+        #expect(store.categoryID(for: life) == TimeCategory.lifeID)
+        // 没自己挑颜色的，颜色跟类别走
+        #expect(store.palette(for: grow).block == TimeCategory.defaults[1].palette.block)
+        // 改类别：整条固定行程一起改，可撤销
+        store.setCategory(work, TimeCategory.restID)
+        #expect(store.categoryID(for: work) == TimeCategory.restID)
+        store.undo(try #require(store.data.changes.first?.id))
+        #expect(store.categoryID(for: work) == TimeCategory.workID)
+    }
+
+    @Test func 晚上补记没记录的时间且可撤销() throws {
+        let store = AppStore(ephemeral: true, sample: true, fixedNow: night)
+        let book = store.book(night)
+        #expect(!book.unconfirmed.isEmpty)
+        let gap = try #require(book.gaps.first)
+        #expect(store.addLog(day: Cal.key(night), start: gap.0, end: gap.1, title: "", categoryID: TimeCategory.wasteID))
+        let after = store.book(night)
+        #expect(!after.gaps.contains { $0.0 == gap.0 })
+        #expect((after.actual[TimeCategory.wasteID] ?? 0) == gap.1 - gap.0)
+        #expect(store.data.logs?.last?.title == "浪费")
+        store.undo(try #require(store.data.changes.first?.id))
+        #expect(store.book(night).gaps.contains { $0.0 == gap.0 })
+    }
+
+    @Test func 按计划做了算进类别没做的变成没记录() throws {
+        let store = AppStore(ephemeral: true, sample: true, fixedNow: night)
+        let book = store.book(night)
+        let work = try #require(book.unconfirmed.first { $0.kind == .fixed })
+        let others = book.unconfirmed.filter { $0.key != work.key }
+        #expect(store.confirmAsPlanned([work]) == 1)
+        #expect((store.book(night).actual[TimeCategory.workID] ?? 0) >= work.minutes)
+        if let o = others.first(where: { $0.kind != .life }) {
+            let before = store.book(night).unlogged
+            #expect(store.resolve(o, as: .skipped))
+            let after = store.book(night)
+            #expect(!after.unconfirmed.contains { $0.key == o.key })
+            #expect(after.unlogged >= before)
+            #expect(after.skipped >= 1)
+        }
+    }
+
+    @Test func 现在在做停下时记下来() throws {
+        let store = AppStore(ephemeral: true, sample: true, fixedNow: night.addingTimeInterval(-3 * 3600))
+        store.startDoing(title: "买火锅食材", categoryID: TimeCategory.lifeID)
+        #expect(store.data.doing?.title == "买火锅食材")
+        store.fixedNow = night.addingTimeInterval(-3 * 3600 + 90 * 60)
+        #expect(store.stopDoing() == 90)
+        #expect(store.data.doing == nil)
+        let log = try #require(store.data.logs?.last)
+        #expect(log.title == "买火锅食材" && log.minutes == 90 && log.categoryID == TimeCategory.lifeID)
+        // 同名的下一次不用再选
+        #expect(store.sameNameCategory("买火锅食材") == TimeCategory.lifeID)
+        // 开始计时会先把「现在在做」记下来
+        store.startDoing(title: "", categoryID: TimeCategory.restID)
+        #expect(store.data.doing?.title == "休息娱乐")
+        let o = try #require(store.day(store.now).items.first { $0.kind == .grow })
+        store.startFocus(o)
+        #expect(store.data.doing == nil)
+    }
+
+    @Test func 旧数据迁移补上默认类别() throws {
+        var old = AppData()
+        old.categories = nil
+        old.logs = nil
+        let migrated = DataMigrator.migrate(old, now: now)
+        #expect(migrated.changed)
+        #expect(migrated.data.categories?.count == 5)
+        #expect(migrated.data.logs == [])
+        // 删掉一个类别：用它的事变成未分类，不会崩
+        let store = sample()
+        store.saveCategories(store.categories.filter { $0.id != TimeCategory.workID })
+        let work = try #require(store.day(now).items.first { $0.kind == .fixed })
+        #expect(store.categoryID(for: work) == nil)
+        #expect(store.categoryName(nil) == "未分类")
+    }
+}
+
