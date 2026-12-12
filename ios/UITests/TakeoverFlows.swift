@@ -205,8 +205,9 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertNotNil(put, app.debugDescription)
         put?.tap()
 
-        let listed = app.descendants(matching: .any).matching(identifier: "today.listTask")
-            .matching(NSPredicate(format: "label == %@", name)).firstMatch
+        // 「今天要做」这一块的标识会盖到里面每一行上，所以按名字找、标识以 today.list 开头
+        let listed = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@ AND identifier BEGINSWITH %@", name, "today.list")).firstMatch
         var tries = 0
         while !listed.exists && tries < 4 { app.swipeUp(); tries += 1 }
         XCTAssertTrue(listed.waitForExistence(timeout: 5), "放到今天后，今天页没有出现这件事：\(app.debugDescription)")
@@ -229,21 +230,21 @@ final class TakeoverFlows: XCTestCase {
         let title = app.textFields["quickadd.title"]
         let save = app.buttons["保存"]
         XCTAssertTrue(save.waitForExistence(timeout: 5), "点周六 14:00 空白后没有弹出新增面板：\(app.debugDescription)")
+        // Build 26：时间放在面板最上面，一打开就先点「1小时」，不用来回滑
+        let hour = app.buttons["quickadd.dur.60"]
+        XCTAssertTrue(hour.waitForExistence(timeout: 3), "面板最上面没有时长按钮：\(app.debugDescription)")
+        hour.tap()
         // 第四版：先排目标、再挑清单，「自己写一件」在下面，点开才出现输入框（打开面板不再弹键盘）
         let write = app.buttons["quickadd.write"]
+        // 在面板里面滑（在面板外面滑会点到暗的背景，把面板关掉）
+        let form = app.collectionViews.firstMatch
         var tries = 0
-        while !write.isHittable && tries < 4 { app.swipeUp(); tries += 1 }
+        while !write.isHittable && tries < 4 { form.swipeUp(); tries += 1 }
         XCTAssertTrue(write.waitForExistence(timeout: 3), "新增面板已打开，但没有找到「自己写一件」：\(app.debugDescription)")
         write.tap()
         XCTAssertTrue(title.waitForExistence(timeout: 3), "点了「自己写一件」没有出现输入框：\(app.debugDescription)")
         title.tap()
         title.typeText("T1209 空白新增")
-        // Build 26：时间改成滚轮后，时长那一排在下面，先往上滑到能看到
-        let hour = app.buttons["quickadd.dur.60"]
-        var scrolls = 0
-        while !(hour.exists && hour.isHittable) && scrolls < 5 { app.swipeUp(); scrolls += 1 }
-        XCTAssertTrue(hour.exists, app.debugDescription)
-        hour.tap()
         app.buttons["保存"].tap()
 
         let block = app.descendants(matching: .any)

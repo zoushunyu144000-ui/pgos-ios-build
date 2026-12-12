@@ -135,6 +135,31 @@ struct QuickAddSheet: View {
         let overlap = clashes
         SheetFrame(title: "\(Cal.md(date)) 周\(Cal.dayNames[Cal.weekday(date)])", trailing: ("保存", save, canSave)) {
             Form {
+                // Build 26：时间放最上面，先定哪天几点到几点，再选做什么
+                Section {
+                    DatePicker("哪天", selection: $dayDate, displayedComponents: .date)
+                        .accessibilityIdentifier("quickadd.day")
+                    DatePicker("开始", selection: minuteBinding($start), displayedComponents: .hourAndMinute)
+                        .accessibilityIdentifier("quickadd.start")
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(durations, id: \.self) { d in
+                                Button { minutes = d } label: {
+                                    Text(Cal.dur(d)).font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(minutes == d ? Color.white : V4.ink)
+                                        .padding(.horizontal, 12).frame(height: 34)
+                                        .background(minutes == d ? V4.brand : V4.soft, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("quickadd.dur.\(d)")
+                            }
+                        }
+                    }
+                    DatePicker("结束", selection: endBinding, displayedComponents: .hourAndMinute)
+                        .accessibilityIdentifier("quickadd.end")
+                } footer: {
+                    Text("\(Cal.hm(start))–\(Cal.hm(end)) · \(Cal.dur(end - start))").monospacedDigit()
+                }.v4Row()
                 if !store.activeGoals.isEmpty {
                     Section {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -225,30 +250,6 @@ struct QuickAddSheet: View {
                         Text(weekly ? "会变成每周固定行程：每周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.hm(start)) 都有。要改哪几天，之后在清单页的「每周固定」里改。"
                              : asTask ? "事项会排进这一天这个时段，也出现在清单里。" : "约定只放在这一天。")
                     }
-                }.v4Row()
-                Section {
-                    DatePicker("哪天", selection: $dayDate, displayedComponents: .date)
-                        .accessibilityIdentifier("quickadd.day")
-                    DatePicker("开始", selection: minuteBinding($start), displayedComponents: .hourAndMinute)
-                        .accessibilityIdentifier("quickadd.start")
-                    DatePicker("结束", selection: endBinding, displayedComponents: .hourAndMinute)
-                        .accessibilityIdentifier("quickadd.end")
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(durations, id: \.self) { d in
-                                Button { minutes = d } label: {
-                                    Text(Cal.dur(d)).font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(minutes == d ? Color.white : V4.ink)
-                                        .padding(.horizontal, 12).frame(height: 34)
-                                        .background(minutes == d ? V4.brand : V4.soft, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("quickadd.dur.\(d)")
-                            }
-                        }
-                    }
-                } footer: {
-                    Text("\(Cal.hm(start))–\(Cal.hm(end)) · \(Cal.dur(end - start))").monospacedDigit()
                 }.v4Row()
                 Section {
                     Button {
