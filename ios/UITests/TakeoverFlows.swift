@@ -284,11 +284,15 @@ final class TakeoverFlows: XCTestCase {
         let half = app.buttons["加 30 分钟"]
         XCTAssertTrue(half.waitForExistence(timeout: 3), app.debugDescription)
         half.tap()
+        // 「要往后推吗」可能晚一点才弹出；弹出来就点「不用推」，然后看结束时间变成 8:10
         let skip = app.buttons["不用推"]
-        if skip.waitForExistence(timeout: 2) { skip.tap() }
-        let moved = NSPredicate(format: "label CONTAINS %@", "8:10")
-        expectation(for: moved, evaluatedWith: plan)
-        waitForExpectations(timeout: 5)
+        var moved = false
+        for _ in 0..<20 {
+            if skip.exists && skip.isHittable { skip.tap() }
+            if !skip.exists, plan.exists, plan.label.contains("8:10") { moved = true; break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertTrue(moved, app.debugDescription)
         app.buttons["收起"].tap()
         let back = app.buttons["now.start"]
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)

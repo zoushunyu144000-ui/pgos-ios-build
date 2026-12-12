@@ -380,8 +380,9 @@ struct AppData: Codable, Sendable {
     /// v4：每天的心情，键是 yyyy-MM-dd
     var moods: [String: DayMood]?
     /// Build 29：时间类别（颜色）、补记的时间、正在做的事
-    var categories: [TimeCategory]?
-    var logs: [TimeLog]?
+    // 新建的数据直接带上默认类别，这样重启时不用再迁移一次（旧文件里没有这两项，读出来是 nil，由迁移补上）
+    var categories: [TimeCategory]? = TimeCategory.defaults
+    var logs: [TimeLog]? = []
     var doing: NowDoing?
 
     var isEmpty: Bool { blocks.isEmpty && goals.isEmpty && tasks.isEmpty && appointments.isEmpty }
