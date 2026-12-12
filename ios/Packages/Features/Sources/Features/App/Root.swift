@@ -229,9 +229,11 @@ public struct AppRootView: View {
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: t.id) {
-                    // An action stays available until it is used, dismissed, or replaced.
-                    guard t.undo == nil else { return }
-                    do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                    // Build 31：提示几秒后自己收起；带撤销、带原因的多留一会儿（这段时间里都能点撤销）
+                    let secs: Double = t.reasonFor != nil ? 7 : t.undo != nil ? 5 : 2.5
+                    // 自动测试里留久一点，免得机器慢、还没点到就收了
+                    let wait = ProcessInfo.processInfo.arguments.contains("-pg.sample") ? max(secs, 20) : secs
+                    do { try await Task.sleep(for: .seconds(wait)) } catch { return }
                     if router.toast?.id == t.id { router.toast = nil }
                 }
                 .padding(.horizontal, V4.pad)
@@ -241,7 +243,11 @@ public struct AppRootView: View {
         .animation(Anim.smooth, value: router.toast)
         .animation(Anim.smooth, value: router.feedback)
         // Build 27：打开任何面板轻轻一下
-        .onChange(of: router.sheet?.id) { _, new in if new != nil { Feel.haptic(.tap) } }
+        .onChange(of: router.sheet?.id) { old, new in
+            if new != nil { Feel.play(.open) } else if old != nil { Feel.play(.close) }
+        }
+        // Build 31：换标签页轻轻一下、一声很轻的「嗒」
+        .onChange(of: router.tab) { Feel.play(.page) }
         .sensoryFeedback(.success, trigger: store.data.completions.count) { before, after in
             after > before && pgHapticsEnabled()
         }

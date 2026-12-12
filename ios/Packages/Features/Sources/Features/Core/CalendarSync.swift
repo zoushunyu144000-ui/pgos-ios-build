@@ -66,31 +66,66 @@ final class CalendarSync {
         return ek.calendar(withIdentifier: id)
     }
 
-    var calendarPlace: String { calendar?.source.title ?? "还没建" }
+    var calendarPlace: String {
+        guard let cal = calendar else { return "还没建" }
+        return usingDefault ? "默认日历「\(cal.title)」" : cal.source.title
+    }
 
-    /// 在选定账号下建「精进」日历；已经有了就直接用
+    /// 写在系统默认日历里（账号不让新建「精进」日历时）
+    private(set) var usingDefault = UserDefaults.standard.bool(forKey: "pg.cal.fallback")
+    /// 给用户看的说明（不是出错）
+    private(set) var note: String?
+
+    /// 在选定账号下建「精进」日历；已经有了就直接用。
+    /// Build 31：这个账号不让新建日历时，依次试 iCloud、本机、其他账号；都不行就写进系统默认日历（事件上标「来自精进」，只改自己写的）。
     @discardableResult
     func makeCalendar(in source: EKSource? = nil) -> Bool {
         guard hasAccess else { return false }
-        let src = source ?? ek.defaultCalendarForNewEvents?.source ?? sources.first
-        guard let src else { lastError = "没找到可以放日历的账号"; return false }
-        if let cal = calendar, cal.source.sourceIdentifier == src.sourceIdentifier { return true }
-        if let existing = src.calendars(for: .event).first(where: { $0.title == "精进" && $0.allowsContentModifications }) {
-            UserDefaults.standard.set(existing.calendarIdentifier, forKey: Self.calendarKey)
+        if source == nil, let cal = calendar, cal.allowsContentModifications { return true }
+        var order: [EKSource] = []
+        func add(_ s: EKSource?) { if let s, !order.contains(where: { $0.sourceIdentifier == s.sourceIdentifier }) { order.append(s) } }
+        add(source)
+        add(ek.sources.first { $0.sourceType == .calDAV && $0.title.localizedCaseInsensitiveContains("icloud") })
+        add(ek.defaultCalendarForNewEvents?.source)
+        add(ek.sources.first { $0.sourceType == .local })
+        for s in sources { add(s) }
+        for src in order {
+            if let existing = src.calendars(for: .event).first(where: { $0.title == "精进" && $0.allowsContentModifications }) {
+                use(existing, fallback: false, asked: source, got: src)
+                return true
+            }
+            let cal = EKCalendar(for: .event, eventStore: ek)
+            cal.title = "精进"
+            cal.source = src
+            cal.cgColor = CGColor(red: 0.18, green: 0.61, blue: 0.58, alpha: 1)
+            do {
+                try ek.saveCalendar(cal, commit: true)
+                use(cal, fallback: false, asked: source, got: src)
+                return true
+            } catch {
+                continue
+            }
+        }
+        // 哪个账号都不让建：写进默认日历
+        if let def = ek.defaultCalendarForNewEvents, def.allowsContentModifications {
+            use(def, fallback: true, asked: source, got: def.source)
             return true
         }
-        let cal = EKCalendar(for: .event, eventStore: ek)
-        cal.title = "精进"
-        cal.source = src
-        cal.cgColor = CGColor(red: 0.18, green: 0.61, blue: 0.58, alpha: 1)
-        do {
-            try ek.saveCalendar(cal, commit: true)
-            UserDefaults.standard.set(cal.calendarIdentifier, forKey: Self.calendarKey)
-            lastError = nil
-            return true
-        } catch {
-            lastError = "建日历没成功：这个账号可能不允许新建日历，换一个试试。"
-            return false
+        lastError = "没找到能写入的日历。到 iPhone 设置 › 日历 › 账户 里打开 iCloud 日历后再试。"
+        return false
+    }
+
+    private func use(_ cal: EKCalendar, fallback: Bool, asked: EKSource?, got: EKSource) {
+        UserDefaults.standard.set(cal.calendarIdentifier, forKey: Self.calendarKey)
+        UserDefaults.standard.set(fallback, forKey: "pg.cal.fallback")
+        usingDefault = fallback
+        lastError = nil
+        if fallback {
+            note = "这台手机的日历账号不让新建日历，已改成写进你的默认日历「\(cal.title)」，每件都标着「来自精进」。"
+        } else if let asked, asked.sourceIdentifier != got.sourceIdentifier {
+            note = "「\(asked.title)」不让新建日历，已放在「\(got.title)」。"
+        } else {
+            note = nil
         }
     }
 
@@ -163,12 +198,13 @@ final class CalendarSync {
     /// 某一天其他日历里的事（当作忙）；只在打开了「读其他日历」时有
     func busy(on date: Date) -> [(start: Int, end: Int, title: String)] {
         guard readBusy, hasAccess else { return [] }
-        let mine = calendar?.calendarIdentifier
+        let mine = usingDefault ? nil : calendar?.calendarIdentifier
         let cals = ek.calendars(for: .event).filter { $0.calendarIdentifier != mine }
         guard !cals.isEmpty else { return [] }
         let start = Cal.cal.startOfDay(for: date)
         let events = ek.events(matching: ek.predicateForEvents(withStart: start, end: Cal.add(start, days: 1), calendars: cals))
-        return events.filter { !$0.isAllDay && $0.availability != .free }.map { ev in
+        // 自己写进去的（标着精进）不算忙
+        return events.filter { !$0.isAllDay && $0.availability != .free && $0.url?.absoluteString.hasPrefix(Self.marker) != true }.map { ev in
             let s = ev.startDate < start ? 0 : Cal.minute(ev.startDate)
             let e = ev.endDate >= Cal.add(start, days: 1) ? 24 * 60 : Cal.minute(ev.endDate)
             return (s, max(s + 5, e), ev.title ?? "")

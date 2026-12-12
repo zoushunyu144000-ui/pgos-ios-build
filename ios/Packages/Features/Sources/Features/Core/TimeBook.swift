@@ -256,6 +256,13 @@ extension AppStore {
         let k = Cal.key(date), today = Cal.key(now)
         var b = DayBook()
         guard k <= today else { return b }
+        // Build 31：开始用之前的日子不算（不然「没记录」会把装 App 之前的几天都算进去）
+        var firstMinute = 0
+        if let f = data.startedUsing {
+            let fk = Cal.key(f)
+            if k < fk { return b }
+            if k == fk && data.startedFresh == true { firstMinute = Cal.minute(f) }
+        }
         let items = day(date).items
         let nowMin = Cal.minute(now)
         let closed = k < today ? 24 * 60 : nowMin
@@ -270,7 +277,7 @@ extension AppStore {
             for m in a..<z { cat[m] = c; filled[m] = true }
         }
         let open = items.filter { disposition($0.key, day: k, start: $0.start) == nil }
-        for o in open where o.end <= closed { b.planned[categoryID(for: o), default: 0] += o.minutes }
+        for o in open where o.end <= closed && o.end > firstMinute { b.planned[categoryID(for: o), default: 0] += o.minutes }
         // 生活必需：过去了就按计划算
         for o in open where o.kind == .life { paint(o.start, min(o.end, closed), categoryID(for: o)) }
         let comps = data.completions.filter { $0.day == k }
@@ -295,7 +302,7 @@ extension AppStore {
             }
             if let d = data.doing { paint(minute(d.startedAt), nowMin, d.categoryID) }
         }
-        for o in open where o.kind != .life && o.end <= closed && o.key != running && !isDone(o.key) {
+        for o in open where o.kind != .life && o.end <= closed && o.end > firstMinute && o.key != running && !isDone(o.key) {
             b.unconfirmed.append(o)
             let a = max(0, o.start), z = min(24 * 60, o.end)
             if z > a { for m in a..<z where !filled[m] { pending[m] = true } }
@@ -305,7 +312,7 @@ extension AppStore {
         }
         b.skipped = (data.occurrenceDispositions ?? []).filter { $0.day == k && $0.status == .skipped }.count
         for m in 0..<(24 * 60) where filled[m] { b.actual[cat[m], default: 0] += 1 }
-        let lo = data.awakeStart, hi = min(closed, data.awakeEnd)
+        let lo = max(data.awakeStart, firstMinute), hi = min(closed, data.awakeEnd)
         if hi > lo {
             var run: Int?
             for m in lo..<hi {

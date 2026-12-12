@@ -99,7 +99,7 @@ struct DoingSheet: View {
                         .padding(.vertical, 4).padding(.horizontal, 2)
                     }
                 }
-                Text("点类别开始记，开始下一件或点「停下」时自动记下来").font(V4Font.meta).foregroundStyle(V4.t2)
+                Text("点一个类别就开始记").font(V4Font.meta).foregroundStyle(V4.t2)
                 CategoryChips(selected: nil, fallback: store.sameNameCategory(title)) { start(title, $0) }
             }
         }
@@ -674,7 +674,7 @@ struct CategoriesSheet: View {
                     }
                     .accessibilityIdentifier("categories.add")
                 } footer: {
-                    Text("每段时间算一个类别，颜色就是它在日程里的颜色。固定行程默认算第一个，生活必需、目标时间各算自己的类别；同名的事会沿用上一次的类别。左滑可以删除。")
+                    Text("颜色就是它在日程里的颜色。同名的事会沿用上次的类别。左滑删除。")
                 }
             }
         }
@@ -738,12 +738,12 @@ struct TimeSpentSection: View {
         let waste = b.actual.filter { store.category($0.key)?.isWaste == true }.values.reduce(0, +)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("时间花在哪").font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
+                CapTitle(text: "时间花在哪")
                 Spacer()
                 Text("实际 / 计划").font(V4Font.meta).foregroundStyle(V4.t3)
             }
             if rows.isEmpty {
-                Text("还没有记录。打勾、计时、「现在在做」和补记的时间都会算进来。")
+                Text("还没有记录。")
                     .font(V4Font.meta).foregroundStyle(V4.t2)
             }
             ForEach(rows, id: \.name) { row in

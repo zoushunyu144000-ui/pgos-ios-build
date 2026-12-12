@@ -784,5 +784,32 @@ struct StoreTests {
         #expect(store.addLog(day: Cal.key(night), start: gap.0, end: mid, title: "", categoryID: TimeCategory.lifeID))
         #expect(store.book(night).gaps.contains { $0.0 == mid && $0.1 == gap.1 })
     }
+
+    // MARK: Build 31
+
+    @Test func 图标按标题自动配() {
+        #expect(Icons.guess("打车去机场") == "🚕")
+        #expect(Icons.guess("飞普吉") == "✈️")
+        #expect(Icons.guess("清行李") == "🧳")
+        #expect(Icons.guess("填入境卡") == "🛂")
+        #expect(Icons.shown("📝", "订酒店") == "🏨")
+        #expect(Icons.shown("🎯", "订酒店") == "🎯")
+        #expect(Icons.important("明早航班"))
+        #expect(!Icons.important("看书"))
+    }
+
+    @Test func 回顾只从开始用的那一刻算没记录() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pg-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let start = Cal.cal.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 15, minute: 0))!
+        let store = AppStore(fixedNow: start, storageURL: url, backupsEnabled: false)
+        #expect(store.data.startedUsing == start)
+        #expect(store.data.startedFresh == true)
+        store.fixedNow = night
+        #expect(store.book(Cal.add(night, days: -1)).gaps.isEmpty)
+        #expect(store.book(night).gaps.allSatisfy { $0.0 >= 15 * 60 })
+        let week = store.book(from: Cal.add(night, days: -6), days: 7)
+        #expect(week.unlogged <= 7 * 60)
+    }
 }
 

@@ -34,6 +34,16 @@ enum Feel {
         case step
         /// 拖动：放下
         case drop
+        /// Build 31：换页、换标签
+        case page
+        /// 打开面板
+        case open
+        /// 关上面板
+        case close
+        /// 左右滑开一行
+        case swipe
+        /// 设好闹钟
+        case alarm
     }
 
     static func play(_ kind: Kind) {
@@ -54,6 +64,11 @@ enum Feel {
         case .warn: Haptics.warning()
         case .pick: Haptics.impact(.medium)
         case .drop: Haptics.impact(.rigid, intensity: 0.85)
+        case .page: Haptics.impact(.soft, intensity: 0.5)
+        case .open: Haptics.impact(.soft, intensity: 0.75)
+        case .close: Haptics.impact(.soft, intensity: 0.5)
+        case .swipe: Haptics.impact(.light, intensity: 0.8)
+        case .alarm: Haptics.success()
         }
     }
 
@@ -67,12 +82,18 @@ enum Feel {
         case .remove: "remove"
         case .send: "send"
         case .finish: "finish"
+        case .page: "page"
+        case .open: "open"
+        case .close: "close"
+        case .swipe: "swipe"
+        case .alarm: "chime"
         }
     }
 
     /// 提示条出现时配哪种手感（按提示的话判断）。完成和撤销在别处已经给过，这里不重复。
     static func kind(forToast text: String) -> Kind? {
         if text.hasPrefix("已撤销") { return nil }
+        if text.contains("闹钟") && !text.contains("取消") && !text.contains("关") { return .alarm }
         if text.contains("取消完成") { return .undo }
         if ["权限", "被关了", "不能", "请到", "重叠", "受保护", "含关联"].contains(where: text.contains) { return .warn }
         if text.contains("删除") || text.contains("删掉") { return .remove }
@@ -114,7 +135,7 @@ enum Feel {
             } else {
                 guard let url = Bundle.module.url(forResource: name, withExtension: "wav", subdirectory: "Sounds"),
                       let made = try? AVAudioPlayer(contentsOf: url) else { return }
-                made.volume = 0.55
+                made.volume = ["page", "close", "swipe"].contains(name) ? 0.35 : 0.55
                 made.prepareToPlay()
                 players[name] = made
                 p = made

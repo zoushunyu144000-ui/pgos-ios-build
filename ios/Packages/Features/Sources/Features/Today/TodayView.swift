@@ -73,12 +73,10 @@ struct TodayView: View {
                     .accessibilityIdentifier("today.settings")
             }
             HStack(spacing: 6) {
-                if isToday {
-                    Circle().fill(V4.brand).frame(width: 6, height: 6)
-                    Text("现在 " + Cal.hm(Cal.minute(store.now))).foregroundStyle(V4.brandInk)
-                    Text("·").foregroundStyle(V4.t3)
+                // Build 31：「空闲还剩」只在下面的概览条上写一次；这里不再重复现在几点（手机顶上就有）
+                if store.data.isEmpty || store.day(date).items.isEmpty {
+                    Text(freeText).foregroundStyle(V4.t2)
                 }
-                Text(freeText).foregroundStyle(V4.t2)
                 Spacer(minLength: 4)
                 // Build 29：临时做什么，点一下开始记时间
                 if isToday && store.data.focus == nil && store.data.doing == nil && !store.data.isEmpty {
@@ -162,7 +160,7 @@ struct EmptyStart: View {
             Group16 {
                 Button { router.sheet = .template } label: { ListRow(title: "1  设好正常的一周", subtitle: "上班、上课、吃饭睡觉这些固定时间") }.buttonStyle(.plain)
                 Divider()
-                Button { router.sheet = .editGoal(Goal(title: "")) } label: { ListRow(title: "2  加一个目标", subtitle: "分阶段，再给它绑每周的时间") }.buttonStyle(.plain)
+                Button { router.sheet = .editGoal(Goal(title: "")) } label: { ListRow(title: "2  加一个目标", subtitle: "分阶段，排进每周") }.buttonStyle(.plain)
                 Divider()
                 Button { router.sheet = .task(TaskItem(title: "", list: .inbox)) } label: { ListRow(title: "3  记下要做的事", subtitle: "可以写截止日期") }.buttonStyle(.plain)
             }

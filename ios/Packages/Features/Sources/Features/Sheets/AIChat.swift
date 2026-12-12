@@ -7,7 +7,7 @@ import SwiftUI
 /// AI 提议的一处改动：新加一件事、挪一件已有的事、删掉一件已有的事；
 /// v6 起还可以：建每周固定行程（或把已有的事变成固定）、改固定行程的时间、某天不上。
 struct ChatTask: Codable, Hashable, Identifiable {
-    enum Action: String, Codable { case add, move, delete, weekly, edit, skip }
+    enum Action: String, Codable { case add, move, delete, weekly, edit, skip, set }
     var id = UUID()
     var title: String
     var minutes: Int
@@ -34,9 +34,18 @@ struct ChatTask: Codable, Hashable, Identifiable {
     var fromDays: [Int]? = nil
     /// Build 29：AI 给的时间类别名字（新加的事、新的固定行程）
     var category: String? = nil
+    /// Build 31：AI 能设提醒（alarm 闹钟 / notify 通知 / off 不提醒）、提前几分钟、图标、颜色、新名字
+    var reminder: String? = nil
+    var before: Int? = nil
+    var emoji: String? = nil
+    var color: Int? = nil
+    var rename: String? = nil
+
+    /// 这一处顺带改了提醒、图标、颜色、类别或名字
+    var hasExtras: Bool { reminder != nil || emoji != nil || color != nil || rename != nil || (kind == .set && category != nil) }
 
     var isBlock: Bool { target == "block" }
-    var isWeekly: Bool { kind == .weekly || kind == .edit || (kind == .delete && isBlock) }
+    var isWeekly: Bool { kind == .weekly || kind == .edit || ((kind == .delete || kind == .set) && isBlock) }
 
     var kind: Action { action ?? (moveID != nil ? .move : .add) }
     var isOn: Bool { off != true }
@@ -126,6 +135,8 @@ struct AIChatView: View {
     @State private var showChanges = false
     @State private var askNew = false
     @State private var askUndo: ChatMessage?
+    /// 方案卡里展开了的那几组（一组超过 4 处时先收起）
+    @State private var expanded: Set<String> = []
     @FocusState private var typing: Bool
     /// Build 26：随消息发的图片和文件（在手机上先认出文字）
     @State private var attachments: [ChatAttachment] = []
@@ -241,8 +252,9 @@ struct AIChatView: View {
 
     private var modelLabel: String {
         guard ai.isConnected else { return "未连接 AI" }
-        let m = ai.model.isEmpty ? "自动" : (ai.model.split(separator: "/").last.map(String.init) ?? ai.model)
-        return "\(ai.provider.name) · \(m)"
+        // Build 31：顶上只放模型名；没选模型时放服务名
+        guard !ai.model.isEmpty else { return ai.provider.name }
+        return ai.model.split(separator: "/").last.map(String.init) ?? ai.model
     }
 
     // MARK: 开头
@@ -266,6 +278,7 @@ struct AIChatView: View {
                 }
                 .padding(V4.cardInset).v4Card(V4.panelRadius)
             }
+            if ai.isConnected {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(starters) { s in
                     Button { starter(s.id) } label: {
@@ -277,7 +290,7 @@ struct AIChatView: View {
                                 Text(s.detail).font(.system(size: 12)).foregroundStyle(V4.t2).lineLimit(2)
                             }
                         }
-                        .padding(14).frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
+                        .padding(14).frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
                         .background(V4.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(V4.line))
                     }
@@ -307,6 +320,7 @@ struct AIChatView: View {
             .disabled(!ai.isConnected)
             .opacity(ai.isConnected ? 1 : 0.45)
             .accessibilityIdentifier("ai.starter.photo")
+            }
             Text("AI 给的方案要你确认才会写进日程，改过的都能撤销。").font(V4Font.meta).foregroundStyle(V4.t3)
         }
         .padding(.top, 8)
@@ -436,29 +450,43 @@ struct AIChatView: View {
         let on = tasks.filter(\.isOn)
         let groups = proposalGroups(tasks)
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text("方案").font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.t2)
-                ForEach([ChatTask.Action.add, .move, .weekly, .edit, .skip, .delete], id: \.self) { a in
+            // Build 31：只留一行要点：改几处；分类数目用小灰字，不再一排彩色小标签
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(tasks.count) 处改动").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
+                Spacer(minLength: 4)
+                Text([ChatTask.Action.add, .move, .weekly, .edit, .set, .skip, .delete].compactMap { a -> String? in
                     let n = tasks.filter { $0.kind == a }.count
-                    if n > 0 {
-                        Text("\(Self.chip(a)) \(n)")
-                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(actionColor(a))
-                            .padding(.horizontal, 7).frame(height: 20)
-                            .background(actionColor(a).opacity(0.12), in: Capsule())
-                    }
-                }
-                Spacer()
+                    return n > 0 ? "\(Self.chip(a)) \(n)" : nil
+                }.joined(separator: " · "))
+                .font(.system(size: 12)).monospacedDigit().foregroundStyle(V4.t3)
             }
-            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 4)
+            .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, 2)
+            .accessibilityElement(children: .combine)
 
             ForEach(groups, id: \.key) { g in
+                let key = m.id.uuidString + g.key
+                let folded = g.tasks.count > 4 && !expanded.contains(key)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text(g.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.ink)
+                        Text(g.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(V4.t2)
                         Spacer()
                     }
-                    if let day = g.day { MiniDayBar(store: store, day: day, tasks: g.tasks) }
-                    ForEach(g.tasks) { t in row(m, t, editable: state == .open) }
+                    if let day = g.day, g.tasks.contains(where: { $0.start != nil || $0.fromStart != nil }) {
+                        MiniDayBar(store: store, day: day, tasks: g.tasks)
+                    }
+                    ForEach(folded ? Array(g.tasks.prefix(3)) : g.tasks) { t in row(m, t, editable: state == .open) }
+                    if folded {
+                        Button {
+                            Feel.haptic(.select)
+                            withAnimation(Anim.smooth) { _ = expanded.insert(key) }
+                        } label: {
+                            Label("还有 \(g.tasks.count - 3) 处", systemImage: "chevron.down")
+                                .font(.system(size: 13, weight: .medium)).foregroundStyle(V4.t2)
+                                .frame(minHeight: 36)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("ai.more")
+                    }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 if g.key != groups.last?.key { Divider().padding(.leading, 14) }
@@ -505,7 +533,7 @@ struct AIChatView: View {
     private func proposalGroups(_ tasks: [ChatTask]) -> [ProposalGroup] {
         func dayOf(_ t: ChatTask) -> String? {
             if t.isWeekly { return nil }
-            return t.kind == .delete || t.kind == .skip ? t.fromDay : t.day
+            return t.kind == .delete || t.kind == .skip || t.kind == .set ? t.fromDay : t.day
         }
         let days = Array(Set(tasks.compactMap(dayOf))).sorted()
         var out = days.map { d -> ProposalGroup in
@@ -514,7 +542,7 @@ struct AIChatView: View {
             // 不写「今天 / 明天」：旧消息过了半夜再看会说错，只写星期和日期
             let title = "周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.md(date))" + (d < today ? "（已过）" : "")
             let ts = tasks.filter { dayOf($0) == d }
-            func hasTime(_ t: ChatTask) -> Bool { t.kind == .delete || t.kind == .skip ? t.fromStart != nil : t.start != nil }
+            func hasTime(_ t: ChatTask) -> Bool { t.kind == .delete || t.kind == .skip || t.kind == .set ? t.fromStart != nil : t.start != nil }
             let timed = ts.filter(hasTime)
                 .sorted { ($0.start ?? $0.fromStart ?? 0) < ($1.start ?? $1.fromStart ?? 0) }
             let listed = ts.filter { !hasTime($0) }
@@ -523,7 +551,10 @@ struct AIChatView: View {
         let weekly = tasks.filter(\.isWeekly)
         if !weekly.isEmpty { out.append(ProposalGroup(key: "weekly", title: "每周固定", day: nil, tasks: weekly)) }
         let loose = tasks.filter { !$0.isWeekly && dayOf($0) == nil }
-        if !loose.isEmpty { out.append(ProposalGroup(key: "inbox", title: "收集箱", day: nil, tasks: loose)) }
+        if !loose.isEmpty {
+            let onlyInbox = loose.allSatisfy { $0.kind == .add || $0.kind == .move || $0.kind == .delete }
+            out.append(ProposalGroup(key: "inbox", title: onlyInbox ? "收集箱" : "其他", day: nil, tasks: loose))
+        }
         return out
     }
 
@@ -535,6 +566,7 @@ struct AIChatView: View {
         case .weekly: "固定"
         case .edit: "改"
         case .skip: "不上"
+        case .set: "改"
         }
     }
 
@@ -544,6 +576,7 @@ struct AIChatView: View {
         case .move, .edit: Palette.appt.inkColor()
         case .delete: V4.warn
         case .skip: V4.t2
+        case .set: Palette.appt.inkColor()
         }
     }
 
@@ -555,6 +588,7 @@ struct AIChatView: View {
         case .weekly: "repeat"
         case .edit: "pencil"
         case .skip: "calendar.badge.minus"
+        case .set: "slider.horizontal.3"
         }
     }
 
@@ -574,9 +608,15 @@ struct AIChatView: View {
                         .font(.system(size: 20)).foregroundStyle(t.isOn ? V4.brand : V4.t3)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                Image(systemName: icon(t.kind))
-                    .font(.system(size: 11, weight: .bold)).foregroundStyle(actionColor(t.kind))
-                    .frame(width: 22, height: 22).background(actionColor(t.kind).opacity(0.12), in: Circle())
+                Glyph(emoji: rowEmoji(t), tint: V4.soft, size: 32)
+                    .opacity(t.isOn ? 1 : 0.5)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: icon(t.kind))
+                            .font(.system(size: 8, weight: .heavy)).foregroundStyle(.white)
+                            .frame(width: 15, height: 15).background(actionColor(t.kind), in: Circle())
+                            .overlay(Circle().strokeBorder(V4.card, lineWidth: 1.5))
+                            .offset(x: 3, y: 3)
+                    }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.title).font(.system(size: 15, weight: .medium))
                         .foregroundStyle(t.isOn ? V4.ink : V4.t3)
@@ -594,7 +634,42 @@ struct AIChatView: View {
         .accessibilityLabel(Self.chip(t.kind) + "：" + t.title + "，" + detail(t) + (editable ? (t.isOn ? "，已勾选" : "，没勾选") : ""))
     }
 
+    /// 方案里每一处显示的图标：AI 给的 → 原来那件的 → 按名字配
+    private func rowEmoji(_ t: ChatTask) -> String {
+        if let e = t.emoji { return e }
+        if let id = t.moveID {
+            if let x = store.data.tasks.first(where: { $0.id == id }) { return Icons.shown(x.emoji, x.title) }
+            if let x = store.data.appointments.first(where: { $0.id == id }) { return Icons.shown(x.emoji, x.title) }
+            if let x = store.data.blocks.first(where: { $0.id == id }) { return Icons.shown(x.emoji, x.title) }
+        }
+        return Icons.guess(t.title) ?? "📝"
+    }
+
     private func detail(_ t: ChatTask) -> String {
+        let extra = Self.extrasText(t)
+        if t.kind == .set { return extra.isEmpty ? "没有要改的" : extra }
+        let base = baseDetail(t)
+        return extra.isEmpty ? base : base + " · " + extra
+    }
+
+    /// Build 31：顺带改的提醒、图标、颜色、类别、名字
+    static func extrasText(_ t: ChatTask) -> String {
+        var parts: [String] = []
+        if let r = t.reminder.flatMap(ReminderKind.init(rawValue:)) {
+            switch r {
+            case .alarm: parts.append("闹钟" + ((t.before ?? 0) > 0 ? " 提前 \(t.before ?? 0) 分钟" : " 准点响"))
+            case .notify: parts.append("通知" + ((t.before ?? 0) > 0 ? " 提前 \(t.before ?? 0) 分钟" : ""))
+            case .off: parts.append("不提醒")
+            }
+        }
+        if let r = t.rename { parts.append("改名「\(r)」") }
+        if let e = t.emoji { parts.append("图标 " + e) }
+        if let c = t.color { parts.append(Palette.choiceNames[((c % Palette.choiceNames.count) + Palette.choiceNames.count) % Palette.choiceNames.count] + "色") }
+        if t.kind == .set, let c = t.category { parts.append("类别「\(c)」") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func baseDetail(_ t: ChatTask) -> String {
         let span: (Int, Int) -> String = { "\(Cal.hm($0))–\(Cal.hm($1))" }
         let today = Cal.key(store.now)
         func listName(_ day: String) -> String {
@@ -631,6 +706,8 @@ struct AIChatView: View {
             return weekly(t.fromDays, t.fromStart, t.fromEnd) + " → " + weekly(t.days, t.start, t.end)
         case .skip:
             return "这天不上 · " + span(t.fromStart ?? 0, t.fromEnd ?? 0)
+        case .set:
+            return ""
         }
     }
 
@@ -902,6 +979,18 @@ struct AIChatView: View {
         return out
     }
 
+    /// 背景里每件事现在怎么提醒
+    private func remindTag(_ o: Occ) -> String {
+        let r: String?
+        switch o.kind {
+        case .task: r = store.data.tasks.first { $0.id == o.sourceID }?.reminder
+        case .appt: r = store.data.appointments.first { $0.id == o.sourceID }?.reminder
+        case .fixed: r = store.data.blocks.first { $0.id == o.sourceID }?.reminder
+        default: r = nil
+        }
+        return r == "alarm" ? "，闹钟" : r == "notify" ? "，通知" : ""
+    }
+
     private func kindName(_ o: Occ) -> String {
         switch o.kind {
         case .appt: "约定"
@@ -931,7 +1020,7 @@ struct AIChatView: View {
             lines.append("现在是凌晨：用户说的「今天」就是 \(Cal.key(now))，「昨天」是 \(Cal.key(Cal.add(now, days: -1)))。")
         }
         lines.append("每周固定行程（F编号）：" + (fixed.isEmpty ? "没有" : fixed.enumerated().map { i, b in
-            "F\(i) \(b.title) \(Self.weeklyText(b.days)) \(Cal.hm(b.start))–\(Cal.hm(b.end))"
+            "F\(i) \(b.title) \(Self.weeklyText(b.days)) \(Cal.hm(b.start))–\(Cal.hm(b.end))" + (b.reminder == "alarm" ? "（闹钟）" : b.reminder == "notify" ? "（通知）" : "")
         }.joined(separator: "；")))
         lines.append("接下来 7 天的安排（#编号 是单次的事项或约定）：")
         for i in 0..<7 {
@@ -939,6 +1028,7 @@ struct AIChatView: View {
             let items = store.day(d).items.filter { $0.kind != .life }.sorted { $0.start < $1.start }
             let text = items.isEmpty ? "没有" : items.map { o -> String in
                 var s = "\(Cal.hm(o.start))–\(Cal.hm(o.end)) \(o.title)（\(kindName(o))"
+                s += remindTag(o)
                 if store.isDone(o.key) { s += "，已完成" }
                 else if skippedDay(o) { s += "，这天不上" }
                 else if i == 0 && o.end <= m && o.kind == .task { s += "，已错过" }
@@ -1018,20 +1108,27 @@ struct AIChatView: View {
         只是聊天或提问就直接回答，字段都给 []。
         reply：给用户看的话，不超过 80 个字，说清改了什么。
         points：需要分条时才给，最多 5 条，每条不超过 25 个字；不需要给 []。
-        tasks：新加的单次事，最多 8 件。{"title":"","minutes":30,"day":"YYYY-MM-DD"或null,"start":"HH:MM"或null,"deadline":"YYYY-MM-DD"或null,"category":"类别名"或null}
+        tasks：新加的单次事，最多 8 件。{"title":"","minutes":30,"day":"YYYY-MM-DD"或null,"start":"HH:MM"或null,"deadline":"YYYY-MM-DD"或null,"category":"类别名"或null,"icon":"一个emoji","alarm":"alarm"或"notify"或null,"before":提前几分钟或null,"color":"颜色名"或null}
           title 不超过 15 个字；minutes 是 5 的倍数（5–240）。
           用户说了几点就照填 start。只说了哪天、没说几点（比如「今晚要做这几件」），day 填那天、start 给 null，会按你给的顺序放进那天的「要做」清单。哪天都没说，day 给 null，放进收集箱。
-        weekly：新的每周固定行程（每周重复、时间固定，比如上课、礼拜、上班），最多 8 个。{"title":"","days":[1,2,3,4,5],"start":"HH:MM","end":"HH:MM","category":"类别名"或null}，1=周一 … 7=周日。
+        weekly：新的每周固定行程（每周重复、时间固定，比如上课、礼拜、上班），最多 8 个。{"title":"","days":[1,2,3,4,5],"start":"HH:MM","end":"HH:MM","category":"类别名"或null,"icon":"一个emoji","alarm":"alarm"或"notify"或null,"before":提前几分钟或null,"color":"颜色名"或null}，1=周一 … 7=周日。
         category：从背景里的「时间类别」挑一个名字填，拿不准就给 null。
+        icon：每件新事都给一个最贴切的 emoji，优先从这些里挑：\(Icons.aiList)
+        alarm：到点怎么提醒。"alarm" 是闹钟（锁屏、静音也会响），"notify" 是普通通知，"off" 不提醒。before 是提前几分钟（0 是准点）。
+        color：颜色名，只能是 \(Palette.choiceNames.joined(separator: "、")) 之一；用户没说就给 null。
           同一件事不同天时间不一样，拆成几条。固定行程不要放进 tasks。
         changes：改已有的，只能用背景里的编号，最多 12 处。每处 {"id":"编号","action":"",...}：
           #编号（单次的事项或约定）：move 挪到 day/start；delete 删掉；weekly 变成每周固定（给 days、start、end）。
           F编号（每周固定行程）：edit 改时间（给新的 days/start/end，不变的给 null）；skip 只有某一天不上（给 day）；delete 以后都不要了。
           T编号（还没定几点的事）：move 排到 day/start（start 给 null 就放进那天的要做清单）；delete 删掉；weekly 变成每周固定（给 days、start、end）。
+          三种编号都能用 set：不挪时间，只改提醒、图标、颜色、类别或名字。{"id":"#2","action":"set","alarm":"alarm"/"notify"/"off"或null,"before":10或null,"icon":"emoji"或null,"color":"颜色名"或null,"category":"类别名"或null,"title":"新名字"或null}，不改的给 null。
+          move、weekly、edit 也可以同时带 alarm、before、icon、color。
         规则：
           用户说某件事是固定的，而它已经在 T 或 # 里，用 changes 的 weekly 把它变过去，不要再新建一个；同一件事有好几条的，留一条，其余 delete。
           用户说「今天/今晚/这次不上了」，对 F 用 skip，不要用 delete。用户说以后都不要了，才 delete。
           只有用户说了才删除；你自己挑的时间不要和别的安排重叠。
+          用户要你设闹钟、设提醒、取消闹钟，一定写进 alarm 字段（新的事写在 tasks/weekly 里，已有的事用 changes 的 set），不能只在 reply 里说。背景里每件事后面写了现在是闹钟还是通知。
+          新加的重要的事（航班、打车、出发、约见、看病、面试、考试、截止、交材料）有具体时间的，alarm 给 "alarm"；出门、赶车赶飞机的，before 给 30 左右。
           用户只说「今天要做 / 今天把这几件做了」、没说几点的，start 一律给 null，放进那天的要做清单；不要自己给它们安排几点。只有用户说了几点、或者明确要你排时间，才填 start。
           用户问某个时间有没有事、约过什么，要看背景里所有的安排（约定、事项、每周固定、其他日历、其他日子），不能只看每周固定。找到在别的日子，就直接说是哪天。
           用户问时间花在哪、浪费了多少、哪些没做或超时，看背景里的时间账回答，给具体的小时数，没记录的时间要说出来，不要猜。
@@ -1039,7 +1136,8 @@ struct AIChatView: View {
           用户发来的图片、文件，App 已经把里面的文字读出来附在后面；照里面的日期、时间、事情来排，看不清的地方在 reply 里问。
         返回 {"reply":"","points":[],"tasks":[],"weekly":[],"changes":[]}
         例：用户说「早课周一到周五 6 点到 7 点，是固定的；今晚灵性课不上」，背景里 T3 是早课、F1 是灵性课，就回：
-        {"reply":"早课改成每个工作日 6:00 固定，今晚灵性课不上。","points":[],"tasks":[],"weekly":[],"changes":[{"id":"T3","action":"weekly","days":[1,2,3,4,5],"start":"06:00","end":"07:00"},{"id":"F1","action":"skip","day":"\(today)"}]}
+        {"reply":"早课改成每个工作日 6:00 固定，今晚灵性课不上。","points":[],"tasks":[],"weekly":[],"changes":[{"id":"T3","action":"weekly","days":[1,2,3,4,5],"start":"06:00","end":"07:00","icon":"🎓"},{"id":"F1","action":"skip","day":"\(today)"}]}
+        例：用户说「#4 开会前 10 分钟叫我」，就回：{"reply":"开会前 10 分钟响闹钟。","points":[],"tasks":[],"weekly":[],"changes":[{"id":"#4","action":"set","alarm":"alarm","before":10}]}
         """
     }
 
@@ -1066,6 +1164,24 @@ struct AIChatView: View {
                            points: points.isEmpty ? nil : Array(points), notes: plan.notes.isEmpty ? nil : plan.notes)
     }
 
+    /// "alarm"/"闹钟"/true → alarm，"notify"/"通知" → notify，"off"/"不提醒"/false → off
+    static func reminderValue(_ v: Any?) -> String? {
+        if let b = v as? Bool { return b ? ReminderKind.alarm.rawValue : ReminderKind.off.rawValue }
+        guard let s = (v as? String)?.lowercased().trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
+        if s.contains("alarm") || s.contains("闹钟") { return ReminderKind.alarm.rawValue }
+        if s.contains("notif") || s.contains("通知") || s.contains("提醒") && !s.contains("不") { return ReminderKind.notify.rawValue }
+        if s == "off" || s == "none" || s.contains("不提醒") || s.contains("取消") || s.contains("关") { return ReminderKind.off.rawValue }
+        return nil
+    }
+
+    /// 颜色名或序号 → Palette.choices 的序号
+    static func colorValue(_ v: Any?) -> Int? {
+        if let n = v as? Int, Palette.choices.indices.contains(n) { return n }
+        guard var s = (v as? String)?.trimmingCharacters(in: .whitespaces), !s.isEmpty else { return nil }
+        if s.hasSuffix("色") { s.removeLast() }
+        return Palette.choiceNames.firstIndex(of: s) ?? Palette.choiceNames.firstIndex { s.contains($0) }
+    }
+
     static func verb(_ t: ChatTask) -> String {
         switch t.kind {
         case .add: "加"
@@ -1074,6 +1190,7 @@ struct AIChatView: View {
         case .weekly: "设为每周固定"
         case .edit: "改时间"
         case .skip: "这天不上"
+        case .set: "改"
         }
     }
 
@@ -1164,10 +1281,31 @@ struct AIChatView: View {
             }
         }
 
+        // Build 31：顺带改的提醒、图标、颜色（set 时还有类别、名字）
+        func extras(_ item: [String: Any], into t: inout ChatTask, set: Bool = false) {
+            if let r = Self.reminderValue(item["alarm"] ?? item["reminder"]) { t.reminder = r }
+            if let b = AIAssistView.number(item["before"]), (0...24 * 60).contains(b) { t.before = b }
+            if let e = item["icon"] as? String, let picked = Icons.pick(e, title: "") { t.emoji = picked }
+            if let c = Self.colorValue(item["color"]) { t.color = c }
+            if set {
+                if let n = (item["title"] as? String)?.trimmingCharacters(in: .whitespaces), !n.isEmpty, n != t.title { t.rename = String(n.prefix(30)) }
+                if let c = (item["category"] as? String)?.trimmingCharacters(in: .whitespaces), !c.isEmpty { t.category = c }
+            }
+        }
+
         // 1. 改已有的
         for item in ((obj["changes"] as? [[String: Any]]) ?? []).prefix(12) {
             guard let id = parseID(item["id"] ?? item["i"]) else { notes.append("有一处没写清改哪件，没改"); continue }
             let action = ((item["action"] as? String) ?? "move").lowercased()
+            // 同一件事已经在改了：把 set 的内容并进去
+            if action == "set" {
+                let target: UUID? = id.kind == "F" ? (fixed.indices.contains(id.n) ? fixed[id.n].id : nil)
+                    : id.kind == "T" ? (loose.indices.contains(id.n) ? loose[id.n].id : nil)
+                    : (refs.indices.contains(id.n) ? refs[id.n].sourceID : nil)
+                if let target, let i = out.firstIndex(where: { $0.moveID == target && $0.kind != .delete }) {
+                    extras(item, into: &out[i], set: true); continue
+                }
+            }
             switch id.kind {
             case "F":
                 guard fixed.indices.contains(id.n) else { notes.append("F\(id.n) 找不到，没改"); continue }
@@ -1182,13 +1320,21 @@ struct AIChatView: View {
                     t.action = .skip; t.fromDay = day
                 case "delete":
                     t.action = .delete
+                case "set":
+                    t.action = .set
+                    extras(item, into: &t, set: true)
+                    guard t.hasExtras else { continue }
                 default:
                     let ds = days(item["days"]) ?? b.days
                     let st = AIAssistView.minute(item["start"]) ?? b.start
                     let en = endMinute(item["end"]) ?? st + (b.end - b.start)
                     guard en > st, en <= 24 * 60 else { notes.append("「\(b.title)」的新时间不对，没改"); continue }
-                    if ds == b.days.sorted() && st == b.start && en == b.end { continue }
                     t.action = .edit; t.days = ds; t.start = st; t.end = en
+                    extras(item, into: &t)
+                    if ds == b.days.sorted() && st == b.start && en == b.end {
+                        guard t.hasExtras else { continue }
+                        t.action = .set; t.days = nil; t.start = nil; t.end = nil
+                    }
                 }
                 out.append(t)
 
@@ -1202,6 +1348,10 @@ struct AIChatView: View {
                 switch action {
                 case "delete":
                     t.action = .delete
+                case "set":
+                    t.action = .set
+                    extras(item, into: &t, set: true)
+                    guard t.hasExtras else { continue }
                 case "weekly", "fixed":
                     guard let ds = days(item["days"]), let st = AIAssistView.minute(item["start"]) else {
                         notes.append("「\(task.title)」没说清每周哪几天、几点，没设成固定"); continue
@@ -1209,6 +1359,7 @@ struct AIChatView: View {
                     let en = endMinute(item["end"]) ?? st + max(15, task.estimate ?? 60)
                     guard en > st, en <= 24 * 60 else { notes.append("「\(task.title)」的时间不对，没设成固定"); continue }
                     t.action = .weekly; t.days = ds; t.start = st; t.end = en; t.minutes = en - st
+                    extras(item, into: &t)
                     absorbDuplicates(of: task.title, into: &t)
                 default:
                     guard let day = AIAssistView.day(item["day"]) else { notes.append("「\(task.title)」没说排到哪天，留在原处"); continue }
@@ -1220,6 +1371,7 @@ struct AIChatView: View {
                         if task.day == day { continue }
                         t.day = day
                     }
+                    extras(item, into: &t)
                 }
                 out.append(t)
 
@@ -1234,14 +1386,20 @@ struct AIChatView: View {
                 switch action {
                 case "delete":
                     t.action = .delete
+                case "set":
+                    t.action = .set
+                    extras(item, into: &t, set: true)
+                    guard t.hasExtras else { continue }
                 case "weekly", "fixed":
                     let ds = days(item["days"]) ?? [Cal.weekday(Cal.date(o.day))]
                     let st = AIAssistView.minute(item["start"]) ?? o.start
                     let en = endMinute(item["end"]) ?? st + (o.end - o.start)
                     guard en > st, en <= 24 * 60 else { notes.append("「\(o.title)」的时间不对，没设成固定"); continue }
                     t.action = .weekly; t.days = ds; t.start = st; t.end = en; t.minutes = en - st
+                    extras(item, into: &t)
                 default:
                     t.action = .move
+                    extras(item, into: &t)
                     let len = o.end - o.start
                     let wantDay = AIAssistView.day(item["day"]) ?? o.day
                     var s: (day: String, start: Int, end: Int)?
@@ -1252,7 +1410,11 @@ struct AIChatView: View {
                         s = store.firstFreeSlot(minutes: len, before: deadline, avoiding: taken)
                     }
                     guard let s else { notes.append("「\(o.title)」\(Cal.md(Cal.date(wantDay))) 找不到空档，没挪"); continue }
-                    if s.day == o.day && s.start == o.start { continue }
+                    if s.day == o.day && s.start == o.start {
+                        guard t.hasExtras else { continue }
+                        t.action = .set
+                        out.append(t); continue
+                    }
                     taken.append(s); t.day = s.day; t.start = s.start; t.end = s.end
                 }
                 out.append(t)
@@ -1272,6 +1434,7 @@ struct AIChatView: View {
             var t = ChatTask(title: String(title.prefix(30)), minutes: en - st)
             t.action = .weekly; t.days = ds; t.start = st; t.end = en
             t.category = w["category"] as? String
+            extras(w, into: &t)
             absorbDuplicates(of: title, into: &t)
             out.append(t)
         }
@@ -1284,6 +1447,7 @@ struct AIChatView: View {
             var t = ChatTask(title: String(title.prefix(30)), minutes: minutes, deadline: deadline)
             t.action = .add
             t.category = item["category"] as? String
+            extras(item, into: &t)
             if let day = AIAssistView.day(item["day"]) {
                 if let st = AIAssistView.minute(item["start"]) {
                     guard let s = exact(day, st, minutes) else { notes.append("「\(title)」的时间已经过了，没加"); continue }
@@ -1292,6 +1456,8 @@ struct AIChatView: View {
                     t.day = day   // 那天要做，不定几点
                 }
             }
+            // 重要的事（航班、打车、看病、截止……）排了时间的，默认带闹钟
+            if t.reminder == nil, t.start != nil, t.deadline != nil || Icons.important(title) { t.reminder = ReminderKind.alarm.rawValue }
             // 收集箱里已经有这件事：排时间就挪它，不再新建一条
             if let dup = loose.first(where: { $0.day == nil && !usedTasks.contains($0.id) && similar($0.title, title) }) {
                 if t.day == nil { continue }
@@ -1320,8 +1486,18 @@ struct AIChatView: View {
             let name = d.category?.trimmingCharacters(in: .whitespaces) ?? ""
             return store.categories.first { $0.name == name }?.id ?? store.sameNameCategory(d.title)
         }
+        // Build 31：AI 顺带改的提醒、图标、颜色、名字
+        func deco(_ r: inout String?, _ before: inout Int?, _ emoji: inout String, _ color: inout Int?, _ title: inout String, _ d: ChatTask) {
+            if let x = d.reminder { r = x; before = x == ReminderKind.off.rawValue ? nil : d.before }
+            else if let b = d.before { before = b }
+            if let e = d.emoji { emoji = e }
+            if let c = d.color { color = c }
+            if let n = d.rename { title = n }
+        }
+        var wantsAlarm = false
         for d in tasks {
             let isAppt = d.target == "appt" || d.isAppt == true
+            if d.reminder == ReminderKind.alarm.rawValue { wantsAlarm = true }
             switch d.kind {
             case .add:
                 var t = TaskItem(title: d.title, list: d.day == nil ? .inbox : .next)
@@ -1331,12 +1507,15 @@ struct AIChatView: View {
                 t.categoryID = cat(d)
                 // Build 28：有截止日期、排了时间的事（AI 拆开排的那几段）默认到点响闹钟
                 if d.deadline != nil && d.start != nil { t.reminder = ReminderKind.alarm.rawValue }
+                deco(&t.reminder, &t.remindBefore, &t.emoji, &t.color, &t.title, d)
+                if d.emoji == nil, let g = Icons.guess(t.title) { t.emoji = g }
                 ups.append(.task(t))
                 if d.start == nil && d.day != nil { addOrder.append(t.id) }
             case .move:
                 if isAppt {
                     guard var a = appt(d.moveID), let s = d.slot else { continue }
                     a.day = s.day; a.start = s.start; a.end = s.end
+                    deco(&a.reminder, &a.remindBefore, &a.emoji, &a.color, &a.title, d)
                     ups.append(.appointment(a))
                 } else {
                     guard var t = task(d.moveID) else { continue }
@@ -1349,6 +1528,7 @@ struct AIChatView: View {
                         if d.day != nil { addOrder.append(t.id) }
                     }
                     if t.personalListID == nil { t.list = t.day == nil ? .inbox : .next }
+                    deco(&t.reminder, &t.remindBefore, &t.emoji, &t.color, &t.title, d)
                     ups.append(.task(t))
                 }
             case .delete:
@@ -1364,20 +1544,42 @@ struct AIChatView: View {
                 var b = TemplateBlock(kind: .fixed, title: d.title, days: ds, start: st, end: en)
                 b.categoryID = cat(d)
                 if isAppt, let a = appt(d.moveID) {
-                    b.emoji = a.emoji; dels.append(.appointment(a))
+                    b.emoji = a.emoji; b.reminder = a.reminder; b.remindBefore = a.remindBefore; dels.append(.appointment(a))
                 } else if let t = task(d.moveID) {
                     if t.emoji != "📝" { b.emoji = t.emoji }
+                    b.reminder = t.reminder; b.remindBefore = t.remindBefore
                     dels.append(.task(t))
                 }
+                deco(&b.reminder, &b.remindBefore, &b.emoji, &b.color, &b.title, d)
+                if d.emoji == nil, Icons.defaults.contains(b.emoji), let g = Icons.guess(b.title) { b.emoji = g }
                 ups.append(.block(b))
             case .edit:
                 guard var b = block(d.moveID), let ds = d.days, let st = d.start, let en = d.end else { continue }
                 b.days = ds; b.start = st; b.end = en
+                deco(&b.reminder, &b.remindBefore, &b.emoji, &b.color, &b.title, d)
                 ups.append(.block(b))
             case .skip:
                 guard let b = block(d.moveID), let day = d.fromDay else { continue }
                 skips.append(OccurrenceDispositionRecord(key: "b:\(b.id.uuidString):\(day)", day: day, title: b.title,
                                                          status: .skipped, start: b.start))
+            case .set:
+                let catID = d.category.flatMap { name in store.categories.first { $0.name == name.trimmingCharacters(in: .whitespaces) }?.id }
+                if d.isBlock {
+                    guard var b = block(d.moveID) else { continue }
+                    deco(&b.reminder, &b.remindBefore, &b.emoji, &b.color, &b.title, d)
+                    if let catID { b.categoryID = catID }
+                    ups.append(.block(b))
+                } else if isAppt {
+                    guard var a = appt(d.moveID) else { continue }
+                    deco(&a.reminder, &a.remindBefore, &a.emoji, &a.color, &a.title, d)
+                    if let catID { a.categoryID = catID }
+                    ups.append(.appointment(a))
+                } else {
+                    guard var t = task(d.moveID) else { continue }
+                    deco(&t.reminder, &t.remindBefore, &t.emoji, &t.color, &t.title, d)
+                    if let catID { t.categoryID = catID }
+                    ups.append(.task(t))
+                }
             }
         }
         guard !ups.isEmpty || !dels.isEmpty || !skips.isEmpty else {
@@ -1389,6 +1591,13 @@ struct AIChatView: View {
         let id = store.commit("AI 修改：\(n) 处", upserts: ups, deletes: dels, moreDispositions: skips)
         // 放进「要做」清单的，按 AI 给的顺序排到最后
         if !addOrder.isEmpty { store.moveToEnd(addOrder) }
+        // 设了闹钟：第一次会问系统闹钟权限，然后马上排上
+        if wantsAlarm || ups.contains(where: { if case .task(let t) = $0 { return t.reminder == ReminderKind.alarm.rawValue }; return false }) {
+            Task { @MainActor in
+                _ = await Reminders.shared.enableAlarms()
+                await Reminders.shared.sync(store)
+            }
+        }
         withAnimation(Anim.smooth) { log.update(m.id) { $0.state = .added; $0.changeID = id } }
         router.say("已改好 \(tasks.count) 处", store: store)
     }
@@ -1468,34 +1677,52 @@ struct RecentChangesSheet: View {
     @Environment(Router.self) private var router
     @State private var askUndo: ChangeSet?
 
+    private func dayTitle(_ k: String) -> String {
+        let today = Cal.key(store.now)
+        if k == today { return "今天" }
+        if k == Cal.key(Cal.add(store.now, days: -1)) { return "昨天" }
+        let d = Cal.date(k)
+        return "\(Cal.md(d)) 周\(Cal.dayNames[Cal.weekday(d)])"
+    }
+
     var body: some View {
         SheetFrame(title: "最近的修改") {
             ScrollView {
                 let cs = Array(store.data.changes.prefix(30))
-                VStack(alignment: .leading, spacing: 8) {
+                // Build 31：按天分组，每条只写几点和改了几处
+                let days = cs.reduce(into: [String]()) { acc, c in let k = Cal.key(c.at); if acc.last != k { acc.append(k) } }
+                VStack(alignment: .leading, spacing: 14) {
                     if cs.isEmpty {
                         Text("还没有修改记录").font(V4Font.meta).foregroundStyle(V4.t3)
-                    } else {
-                        Group16 {
-                            ForEach(Array(cs.enumerated()), id: \.element.id) { i, c in
-                                if i > 0 { Divider() }
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(c.title).font(.system(size: 14.5)).foregroundStyle(c.undone ? V4.t3 : V4.ink).strikethrough(c.undone).lineLimit(1)
-                                        Text(c.at.formatted(date: .abbreviated, time: .shortened) + (c.records.isEmpty ? "" : " · \(c.records.count) 处"))
-                                            .font(V4Font.meta).foregroundStyle(V4.t3)
-                                    }
-                                    Spacer()
-                                    if c.undone {
-                                        Text("已撤销").font(V4Font.meta).foregroundStyle(V4.t3)
-                                    } else if !c.records.isEmpty {
-                                        Button("撤销") {
-                                            if store.changedSince(c.id) { askUndo = c } else { store.undo(c.id); router.say("已撤销「\(c.title)」", store: store, undoable: false) }
+                    }
+                    ForEach(days, id: \.self) { day in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(dayTitle(day)).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(V4.t2)
+                            Group16 {
+                                let list = cs.filter { Cal.key($0.at) == day }
+                                ForEach(Array(list.enumerated()), id: \.element.id) { i, c in
+                                    if i > 0 { Divider() }
+                                    HStack(spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(c.title).font(.system(size: 15)).foregroundStyle(c.undone ? V4.t3 : V4.ink).strikethrough(c.undone).lineLimit(1)
+                                            Text(Cal.hm(Cal.minute(c.at)) + (c.records.count > 1 ? " · \(c.records.count) 处" : ""))
+                                                .font(V4Font.meta).monospacedDigit().foregroundStyle(V4.t3)
                                         }
-                                        .font(.system(size: 14, weight: .semibold))
+                                        Spacer()
+                                        if c.undone {
+                                            Text("已撤销").font(V4Font.meta).foregroundStyle(V4.t3)
+                                        } else if !c.records.isEmpty {
+                                            Button("撤销") {
+                                                Feel.haptic(.select)
+                                                if store.changedSince(c.id) { askUndo = c } else { store.undo(c.id); router.say("已撤销「\(c.title)」", store: store, undoable: false) }
+                                            }
+                                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(V4.ink)
+                                            .padding(.horizontal, 12).frame(height: 30)
+                                            .background(V4.soft, in: Capsule())
+                                        }
                                     }
+                                    .frame(minHeight: 50)
                                 }
-                                .frame(minHeight: 50)
                             }
                         }
                     }

@@ -5,14 +5,29 @@ import SwiftUI
 /// 第 8 版立体图标（Microsoft Fluent Emoji 3D，MIT）。常用 emoji 换成立体图，其余仍用系统 emoji。
 enum Emoji3D {
     static let map: [String: String] = [
-        "🛏": "bed", "😴": "bed", "🚲": "bike", "🚴": "bike", "📖": "book", "📚": "book", "📝": "book",
-        "🧹": "broom", "🧺": "broom", "💡": "bulb", "📅": "calendar", "🗓": "calendar", "🛒": "cart",
-        "📊": "chart", "📈": "chart", "🙏": "hands", "⏳": "hourglass", "⌛": "hourglass", "📥": "inbox", "📦": "inbox",
+        "🛏": "bed", "😴": "bed", "🚲": "bike", "🚴": "bike", "📖": "book", "📚": "book", 
+        "🧹": "broom", "💡": "bulb", "📅": "calendar", "🗓": "calendar", "🛒": "cart",
+        "📊": "chart", "📈": "chart", "⏳": "hourglass", "⌛": "hourglass", "📥": "inbox", 
         "💻": "laptop", "🖥": "laptop", "🎤": "mic", "🎙": "mic", "🌙": "moon", "🌛": "moon", "🎵": "music", "🎶": "music",
         "🎉": "party", "🥳": "party", "📷": "photo", "📸": "photo", "🖼": "photo", "📍": "pin", "📌": "pin",
-        "🤖": "robot", "🌸": "sakura", "🥗": "salad", "🍜": "salad", "🍲": "salad", "🍱": "salad",
-        "🏪": "shop", "🛍": "shop", "✨": "sparkles", "☀": "sun", "🌅": "sunrise", "🌄": "sunrise",
-        "🍵": "tea", "☕": "tea", "💼": "work", "⚡": "zap",
+        "🤖": "robot", "🌸": "sakura", "🥗": "salad", "🍱": "salad",
+        "🏪": "shop", "✨": "sparkles", "☀": "sun", "🌅": "sunrise", "🌄": "sunrise",
+        "🍵": "tea", "☕": "coffee", "💼": "work", "⚡": "zap",
+        "✈": "airplane", "🛫": "airplane", "🚕": "taxi", "🚖": "taxi", "🚗": "car", "🚙": "car", "🚇": "metro", "🚌": "bus",
+        "🧳": "luggage", "🏨": "hotel", "🛂": "passport", "🏖": "beach", "🗺": "map", "🦷": "tooth", "🏥": "hospital",
+        "💊": "pill", "🩺": "stethoscope", "🏃": "running", "🏋": "lifting", "🧘": "yoga", "🏊": "swim", "⚽": "soccer",
+        "🏀": "basketball", "🍳": "cooking", "🍽": "plate", "🍲": "pot", "🎂": "cake", "🍰": "cake", "🎁": "gift", "🧼": "soap",
+        "🚿": "shower", "🪥": "toothbrush", "🧾": "receipt", "💰": "moneybag", "💳": "card", "🏦": "bank", "✉": "envelope",
+        "📧": "envelope", "📞": "phone", "☎": "phone", "📱": "mobile", "💬": "speech", "👥": "people", "⛪": "church",
+        "✝": "cross", "📜": "scroll", "🎓": "graduation", "✏": "pencil", "🧠": "brain", "🔬": "microscope", "🎨": "palette",
+        "🎬": "clapper", "🎮": "game", "📺": "tv", "🌳": "tree", "🌱": "seedling", "🐶": "dog", "🐕": "dog", "🔧": "wrench",
+        "🛠": "tools", "⏰": "alarm", "📋": "clipboard", "📄": "document", "📃": "document", "🛁": "bathtub", "🏠": "house",
+        "🏡": "house", "🔑": "key", "🚚": "truck", "👕": "shirt", "❤": "heart", "👶": "baby", "✅": "check", "🎹": "piano",
+        "🎸": "guitar", "📰": "newspaper", "🎧": "headphone", "🔔": "bell", "⏱": "stopwatch", "🔥": "fire", "🍜": "noodles",
+        "🧽": "sponge", "💇": "haircut", "🏆": "trophy", "🚩": "flag", "🚀": "rocket", "🔒": "lock", "🔗": "link",
+        "📹": "camera", "🎞": "film", "🖌": "paint", "🎫": "ticket", "🎟": "ticket", "🚄": "train", "🚆": "train", "🚢": "ship",
+        "⛴": "ship", "🚶": "walk", "⭐": "star", "✍": "writing", "👓": "glasses", "🏬": "store", "🏢": "office", "🏫": "school",
+        "🗒": "memo", "📆": "calendar2", "🧺": "basket", "📦": "package", "📝": "memo", "🙏": "pray", "🛍": "shopping",
     ]
     nonisolated(unsafe) private static let cache = NSCache<NSString, UIImage>()
 
@@ -122,8 +137,11 @@ struct PillButton: View {
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .brightness(configuration.isPressed ? -0.02 : 0)
             .animation(Anim.quick, value: configuration.isPressed)
+            // Build 31：按下去轻轻一下
+            .onChange(of: configuration.isPressed) { _, down in if down { Feel.haptic(.select) } }
     }
 }
 
@@ -641,6 +659,10 @@ struct ToastView: View {
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(V4.line, lineWidth: 0.5))
         .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
         .shadow(color: .black.opacity(0.10), radius: 16, y: 8)
+        // Build 31：往下一划也能收起
+        .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { v in
+            if v.translation.height > 18 { Feel.haptic(.select); dismiss() }
+        })
         .accessibilityIdentifier("toast")
     }
 }

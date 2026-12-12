@@ -48,6 +48,13 @@ final class AppStore {
                 lastError = "旧数据读不出，已另存一份，没有覆盖"
             }
         }
+        // Build 31：记下从什么时候开始用（以前的日子不算「没记录」）
+        if !ephemeral && !sample && data.startedUsing == nil {
+            let fresh = !FileManager.default.fileExists(atPath: self.storageURL.path)
+            data.startedUsing = fresh ? (fixedNow ?? Date()) : earliestUse()
+            data.startedFresh = fresh
+            needsMigrationSave = true
+        }
         if needsMigrationSave { save() }
         if !ephemeral && !sample { rollOverDayLists() }
     }
@@ -154,6 +161,8 @@ final class AppStore {
                 disposition: OccurrenceDispositionRecord? = nil,
                 moreDispositions: [OccurrenceDispositionRecord] = []) -> UUID {
         var recs: [ChangeRecord] = []
+        // Build 31：新建的还是默认图标的，按名字配一个
+        let upserts = upserts.map { current($0) == nil ? Icons.fill($0) : $0 }
         for e in upserts { recs.append(ChangeRecord(before: current(e), after: e)); put(e) }
         for e in deletes { if let b = current(e) { recs.append(ChangeRecord(before: b, after: nil)); remove(e) } }
         let previous = disposition.flatMap { self.disposition($0.key, day: $0.day, start: $0.start) }
@@ -1073,12 +1082,23 @@ final class AppStore {
 
     func replaceAll(_ d: AppData) {
         data = DataMigrator.migrate(d, now: now).data
+        if data.startedUsing == nil { data.startedUsing = earliestUse(); data.startedFresh = false }
         save()
     }
 
     func eraseAll() {
         data = AppData()
+        data.startedUsing = now
+        data.startedFresh = true
         save()
+    }
+
+    /// 旧数据里最早有动静的那天（打勾、改动、补记）
+    func earliestUse() -> Date {
+        var dates: [Date] = data.completions.map(\.at) + data.changes.map(\.at)
+        dates += (data.logs ?? []).map { Cal.date($0.day) }
+        dates += data.completions.map { Cal.date($0.day) }
+        return dates.min() ?? now
     }
 
     func setAwake(_ s: Int, _ e: Int) {

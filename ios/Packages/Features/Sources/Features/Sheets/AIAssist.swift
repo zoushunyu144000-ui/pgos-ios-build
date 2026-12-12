@@ -561,6 +561,20 @@ struct AIConnectSheet: View {
     var body: some View {
         SheetFrame(title: "连接 AI") {
             Form {
+                // Build 31：最上面一行先说清现在连没连上、用的哪个模型
+                Section {
+                    HStack(spacing: 10) {
+                        Circle().fill(ai.isConnected ? V4.brand : V4.t3).frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(ai.isConnected ? "已连接 \(ai.provider.name)" : "还没连接").font(.system(size: 16, weight: .semibold))
+                            if ai.isConnected {
+                                Text("模型：" + modelName(ai.provider)).font(V4Font.meta).foregroundStyle(V4.t2).lineLimit(1)
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("ai.status")
+                }.v4Row()
                 Section {
                     Picker("服务", selection: Binding(get: { ai.provider }, set: { ai.select($0); message = nil; keyInput = "" })) {
                         ForEach(AIProvider.allCases) { Text($0.name).tag($0) }
@@ -628,8 +642,8 @@ struct AIConnectSheet: View {
                 .disabled(busy)
                 .accessibilityIdentifier("ai.login.chatgpt")
             }
-        } header: { Text("ChatGPT") } footer: {
-            Text("这是 OpenAI 官方给个人项目用的登录方式。额度用完要等它恢复；看不到你的聊天记录。")
+        } footer: {
+            Text("额度用完要等它恢复；看不到你的聊天记录。")
         }.v4Row()
     }
 
@@ -660,8 +674,8 @@ struct AIConnectSheet: View {
                         .disabled(codeInput.trimmingCharacters(in: .whitespaces).isEmpty || busy)
                 }
             }
-        } header: { Text("OpenRouter") } footer: {
-            Text("登录后，OpenRouter 会给这台手机发一把只属于你的密钥（默认用量上限 5 美元，网页上可以改）。")
+        } footer: {
+            Text("登录后会给这台手机发一把只属于你的密钥，默认用量上限 5 美元。")
         }.v4Row()
     }
 
@@ -687,7 +701,7 @@ struct AIConnectSheet: View {
                 }
                 .disabled(keyInput.trimmingCharacters(in: .whitespaces).count < 10)
             }
-        } header: { Text(p.name) } footer: {
+        } footer: {
             Text(footer)
         }.v4Row()
     }
@@ -708,8 +722,8 @@ struct AIConnectSheet: View {
                 if let err = ai.modelsError[p] {
                     Text(err).font(V4Font.meta).foregroundStyle(V4.warn)
                 }
-            } header: { Text("模型") } footer: {
-                Text(p == .chatgpt ? "列表是你的账号能用的模型。" : "列表是这个密钥能用的模型，不确定就用默认的。")
+            } footer: {
+                Text("不确定就用默认的。")
             }.v4Row()
             .task(id: p) { if ai.models(p).isEmpty { await ai.loadModels(p) } }
         }

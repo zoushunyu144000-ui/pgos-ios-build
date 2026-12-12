@@ -171,9 +171,22 @@ struct QuickAddSheet: View {
                     if goalPick == nil && !title.trimmingCharacters(in: .whitespaces).isEmpty {
                         CategoryChips(selected: cat, fallback: picked?.categoryID ?? store.sameNameCategory(title)) { cat = $0 }
                     }
-                } footer: {
-                    Text("\(Cal.hm(start))–\(Cal.hm(end)) · \(Cal.dur(end - start))").monospacedDigit()
                 }.v4Row()
+                // Build 31：重叠提醒紧跟在时间下面（以前在最底下，看不到）；时间也不在脚注里再写一遍
+                if !overlap.isEmpty {
+                    Section {
+                        ForEach(overlap) { o in
+                            HStack(spacing: 8) {
+                                Circle().fill(V4.warnDot).frame(width: 7, height: 7)
+                                Text("和「\(o.title)」\(Cal.hm(o.start))–\(Cal.hm(o.end)) 重叠")
+                                    .font(V4Font.meta).foregroundStyle(V4.warn)
+                            }
+                        }
+                    } footer: {
+                        Text("照样能保存，会并排显示。")
+                    }.v4Row()
+                    .accessibilityIdentifier("quickadd.conflict")
+                }
                 if !store.activeGoals.isEmpty {
                     Section {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -191,11 +204,7 @@ struct QuickAddSheet: View {
                             Toggle("每周这个时候都做", isOn: $weekly.animation(Anim.smooth))
                                 .accessibilityIdentifier("quickadd.weekly")
                         }
-                    } header: { Text("排一个目标") } footer: {
-                        if goalPick != nil {
-                            Text(weekly ? "会放进正常周，每周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.hm(start)) 都有。" : "只排这一次；打开上面的开关就每周都有。")
-                        }
-                    }.v4Row()
+                    } header: { Text("排一个目标") }.v4Row()
                 }
                 if hasPickable {
                     Section {
@@ -260,9 +269,8 @@ struct QuickAddSheet: View {
                         .accessibilityIdentifier("quickadd.write")
                     }
                 } footer: {
-                    if writing {
-                        Text(weekly ? "会变成每周固定行程：每周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.hm(start)) 都有。要改哪几天，之后在清单页的「每周固定」里改。"
-                             : asTask ? "事项会排进这一天这个时段，也出现在清单里。" : "约定只放在这一天。")
+                    if writing && weekly {
+                        Text("每周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.hm(start)) 都有，在清单 › 每周固定里改。")
                     }
                 }.v4Row()
                 Section {
@@ -275,23 +283,7 @@ struct QuickAddSheet: View {
                     .disabled(minutes > free || !overlap.isEmpty)
                     Button("保持空闲") { dismiss() }
                         .frame(minHeight: V4.touchTarget)
-                } footer: {
-                    Text("保持空闲不会写入任何数据；休息会作为这一天的一次安排，可撤销。")
                 }.v4Row()
-                if !overlap.isEmpty {
-                    Section {
-                        ForEach(overlap) { o in
-                            HStack(spacing: 8) {
-                                Circle().fill(V4.warnDot).frame(width: 7, height: 7)
-                                Text("和「\(o.title)」\(Cal.hm(o.start))–\(Cal.hm(o.end)) 重叠")
-                                    .font(V4Font.meta).foregroundStyle(V4.warn)
-                            }
-                        }
-                    } footer: {
-                        Text("也可以照样保存，两件会并排显示；原来的安排不会被改。")
-                    }.v4Row()
-                    .accessibilityIdentifier("quickadd.conflict")
-                }
             }
             .scrollDismissesKeyboard(.interactively)
         }

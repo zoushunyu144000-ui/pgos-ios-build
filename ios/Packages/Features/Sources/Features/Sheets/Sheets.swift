@@ -12,6 +12,8 @@ struct OccSheet: View {
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Build 31：类别和颜色不常改，收起来，点一下再展开
+    @State private var showStyle = false
 
     private var task: TaskItem? {
         guard occ.kind == .task else { return nil }
@@ -39,9 +41,8 @@ struct OccSheet: View {
                 .accessibilityIdentifier("task.quick.header")
 
                 if !context(task: task).isEmpty {
-                    Text(context(task: task)).font(.footnote).foregroundStyle(V4.ink)
+                    Text(context(task: task)).font(.footnote).foregroundStyle(V4.t2)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(9).background(V4.soft, in: RoundedRectangle(cornerRadius: 12))
                 }
                 if let title = occ.trimmedBy ?? occ.conflictWith {
                     Label(occ.trimmedBy != nil ? "受「\(title)」占用" : "与「\(title)」重叠", systemImage: "exclamationmark.circle")
@@ -94,18 +95,32 @@ struct OccSheet: View {
                         router.say(reminderToast(k), store: store)
                     }
                 }
-                // Build 29：时间类别，一下就能改（每周固定的整条一起改）
+                // Build 31：类别和颜色收成一行，点开再改（每周固定的整条一起改）
                 if occ.key.hasPrefix("b:") || occ.key.hasPrefix("a:") || occ.key.hasPrefix("t:") {
-                    CategoryChips(selected: store.explicitCategory(for: occ), fallback: store.categoryID(for: occ)) { c in
-                        store.setCategory(occ, c)
-                        router.say("类别改成\(store.categoryName(c))" + (occ.key.hasPrefix("b:") ? "，每周都算" : "") + "，可撤销", store: store)
+                    Button {
+                        Feel.haptic(.select)
+                        withAnimation(Anim.quick) { showStyle.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle().fill(store.palette(for: occ).dotColor()).frame(width: 9, height: 9)
+                            Text(store.categoryName(store.categoryID(for: occ))).foregroundStyle(V4.ink)
+                            Text("· 类别和颜色").foregroundStyle(V4.t3)
+                            Spacer()
+                            Image(systemName: showStyle ? "chevron.up" : "chevron.down").font(.caption2).foregroundStyle(V4.t3)
+                        }
+                        .font(.footnote).frame(minHeight: 36).contentShape(Rectangle())
                     }
-                }
-                // Build 26：点开就能换颜色（每周固定的整条一起换）
-                if occ.key.hasPrefix("b:") || occ.key.hasPrefix("a:") || occ.key.hasPrefix("t:") {
-                    ColorDots(selection: Binding(get: { store.colorChoice(for: occ) },
-                                                 set: { store.setColor(occ, $0) }),
-                              fallback: defaultPalette)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("occ.style")
+                    if showStyle {
+                        CategoryChips(selected: store.explicitCategory(for: occ), fallback: store.categoryID(for: occ)) { c in
+                            store.setCategory(occ, c)
+                            router.say("类别改成\(store.categoryName(c))" + (occ.key.hasPrefix("b:") ? "，每周都算" : "") + "，可撤销", store: store)
+                        }
+                        ColorDots(selection: Binding(get: { store.colorChoice(for: occ) },
+                                                     set: { store.setColor(occ, $0) }),
+                                  fallback: defaultPalette)
+                    }
                 }
                 HStack(spacing: 8) {
                     Button(editText, action: edit)
@@ -257,7 +272,7 @@ struct TaskMoveSheet: View {
                                 move(to: .someday, personalListID: list.id)
                             } label: {
                                 HStack {
-                                    Glyph(emoji: list.emoji, tint: V4.brandSoft, size: V4.taskGlyph)
+                                    Glyph(emoji: Icons.shown(list.emoji, list.name), tint: V4.brandSoft, size: V4.taskGlyph)
                                     Text(list.name)
                                 }
                             }
@@ -299,7 +314,7 @@ struct TaskScheduleSheet: View {
         CompactSheet {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Glyph(emoji: task.emoji, tint: Palette.task.tintColor())
+                    Glyph(emoji: Icons.shown(task.emoji, task.title), tint: Palette.task.tintColor())
                     Text(task.title).font(.title3.weight(.medium)).foregroundStyle(V4.ink)
                     Spacer()
                     RoundButton(symbol: "xmark", label: "关闭") { dismiss() }
@@ -348,7 +363,7 @@ struct IssuesSheet: View {
                             }
                         }
                     }
-                    Text("规则：约定不会覆盖固定行程；只占掉目标时间里重叠的那一段；生活必需不会被删掉。要改就点那一段去调整。")
+                    Text("点那一段去调整。")
                         .font(V4Font.meta).foregroundStyle(V4.t3)
                 }
                 .padding(V4.pad)
@@ -366,7 +381,7 @@ struct TemplateSheet: View {
         SheetFrame(title: "正常的一周") {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("这里设的每周都会沿用。临时的事用「约定」加在某一天，不用改这里。")
+                    Text("每周都会照这个来。临时的事加在那一天就行。")
                         .font(V4Font.meta).foregroundStyle(V4.t2)
                     ForEach(BlockKind.allCases, id: \.self) { k in
                         let bs = store.data.blocks.filter { $0.kind == k }.sorted { $0.start < $1.start }
@@ -376,7 +391,7 @@ struct TemplateSheet: View {
                                 ForEach(bs) { b in
                                     Button { router.sheet = .block(b) } label: {
                                         HStack(spacing: 10) {
-                                            Text(b.emoji).font(.system(size: 16))
+                                            WeekEmoji(emoji: Icons.shown(b.emoji, b.title), size: 22)
                                             ListRow(title: b.title + (b.kind == .grow ? (store.goal(b.goalID)?.status == .paused ? "（目标暂停中）" : "") : ""),
                                                     subtitle: "\(Cal.daysText(b.days)) \(Cal.hm(b.start))–\(Cal.hm(b.end))")
                                         }
@@ -403,210 +418,6 @@ struct TemplateSheet: View {
                 }
                 .padding(V4.pad)
             }
-        }
-    }
-}
-
-// MARK: 设置
-
-struct SettingsSheet: View {
-    @Environment(AppStore.self) private var store
-    @Environment(Router.self) private var router
-    @Environment(\.dismiss) private var dismiss
-    @State private var askSample = false
-    @State private var askErase = false
-    @State private var exportURL: URL?
-    @State private var importing = false
-    @State private var pending: AppData?
-    @State private var pendingName = ""
-    @State private var showBackups = false
-    @State private var showAI = false
-    @State private var reminders = Reminders.shared
-    @State private var calendar = CalendarSync.shared
-
-    var body: some View {
-        SheetFrame(title: "设置") {
-            Form {
-                Section {
-                    DatePicker("起床", selection: minuteBinding(Binding(get: { store.data.awakeStart }, set: { store.setAwake($0, store.data.awakeEnd) })),
-                               displayedComponents: .hourAndMinute)
-                    DatePicker("睡觉", selection: minuteBinding(Binding(get: { store.data.awakeEnd }, set: { store.setAwake(store.data.awakeStart, max($0, store.data.awakeStart + 60)) })),
-                               displayedComponents: .hourAndMinute)
-                    settingLink("正常的一周", "repeat") { router.sheet = .template }
-                } header: { Text("我的作息") }.v4Row()
-                Section {
-                    settingLink("长期方向", "scope") { router.sheet = .direction }
-                    settingLink("人生领域", "square.grid.2x2") { router.sheet = .areas }
-                    settingLink("暂停的目标", "pause.circle") { router.sheet = .paused }
-                } header: { Text("目标") }.v4Row()
-                Section {
-                    settingLink("时间类别", "circle.grid.cross") { router.sheet = .categories }
-                        .accessibilityIdentifier("settings.categories")
-                    Toggle("每晚 21:30 提醒补记", isOn: Binding(get: { reminders.fillEnabled && reminders.notifyAuthorized }, set: { on in
-                        if on { Task { @MainActor in if !(await reminders.enableFillReminder()) { router.say("通知被关了，到系统设置 › 精进 › 通知 里打开", store: store, undoable: false) } } }
-                        else { reminders.fillEnabled = false }
-                    }))
-                    .accessibilityIdentifier("settings.fill")
-                } header: { Text("时间记录") } footer: {
-                    Text("每段时间算一个类别（颜色）。打勾、计时、「现在在做」都会自动记下；没记的时间晚上点一个类别补上就好。")
-                }.v4Row()
-                Section {
-                    Toggle("到点通知我", isOn: Binding(get: { reminders.notifyEnabled }, set: { on in
-                        if on { Task { @MainActor in if !(await reminders.enableNotifications()) { router.say("通知被关了，到系统设置 › 精进 › 通知 里打开", store: store, undoable: false) } } }
-                        else { reminders.notifyEnabled = false }
-                    }))
-                    .accessibilityIdentifier("settings.notify")
-                    if reminders.notifyEnabled {
-                        Picker("默认", selection: Binding(get: { reminders.lead }, set: { reminders.lead = $0 })) {
-                            ForEach(Reminders.leadChoices, id: \.self) { Text(Reminders.leadText($0)).tag($0) }
-                        }
-                        Toggle("目标时间也提醒", isOn: Binding(get: { reminders.goalTime }, set: { reminders.goalTime = $0 }))
-                    }
-                    LabeledContent("闹钟", value: reminders.alarmState == .denied ? "权限被关了" : reminders.alarmCount > 0 ? "排了 \(reminders.alarmCount) 个" : "在每件事里设")
-                } header: { Text("提醒") } footer: {
-                    Text(reminders.notifyDenied ? "系统设置里关掉了精进的通知，要先到 设置 › 精进 › 通知 打开。"
-                         : "通知：到点在锁屏上提示一下。闹钟：在事项或约定里把提醒设成「闹钟」，到点会响，App 关着、静音时也会响。")
-                }.v4Row()
-                Section {
-                    Toggle("同步到 iPhone 日历", isOn: Binding(get: { calendar.enabled }, set: { on in
-                        if on {
-                            Task { @MainActor in
-                                var ok = calendar.hasAccess
-                                if !ok { ok = await calendar.requestAccess() }
-                                if ok {
-                                    calendar.enabled = true
-                                    calendar.makeCalendar()
-                                    calendar.sync(store)
-                                } else {
-                                    router.say("没有日历权限，到系统设置 › 精进 › 日历 里选「完全访问」", store: store, undoable: false)
-                                }
-                            }
-                        } else {
-                            calendar.clear()
-                            calendar.enabled = false
-                        }
-                    }))
-                    .accessibilityIdentifier("settings.calendar")
-                    if calendar.enabled && calendar.hasAccess {
-                        Picker("放在", selection: Binding(get: { calendar.calendar?.source.sourceIdentifier ?? "" }, set: { id in
-                            if let src = calendar.sources.first(where: { $0.sourceIdentifier == id }) {
-                                calendar.clear()
-                                calendar.makeCalendar(in: src)
-                                calendar.sync(store)
-                            }
-                        })) {
-                            ForEach(calendar.sources, id: \.sourceIdentifier) { Text($0.title).tag($0.sourceIdentifier) }
-                        }
-                        if let t = calendar.lastSync {
-                            LabeledContent("已写入", value: "\(calendar.written) 件 · \(t.formatted(date: .omitted, time: .shortened))")
-                        }
-                    }
-                    Toggle("避开其他日历里的安排", isOn: Binding(get: { calendar.readBusy }, set: { on in
-                        if on {
-                            Task { @MainActor in
-                                var ok = calendar.hasAccess
-                                if !ok { ok = await calendar.requestAccess() }
-                                if ok { calendar.readBusy = true }
-                                else { router.say("没有日历权限，到系统设置 › 精进 › 日历 里选「完全访问」", store: store, undoable: false) }
-                            }
-                        } else { calendar.readBusy = false }
-                    }))
-                    if let e = calendar.lastError { Text(e).font(V4Font.meta).foregroundStyle(V4.warn) }
-                } header: { Text("日历") } footer: {
-                    Text("在 iPhone 日历里建一个「精进」日历，放接下来两周的事项、约定和目标时间（单向：在日历 App 里改不会改回精进）。选 Google 账号就会同步到谷歌日历，前提是在 iPhone 设置里添加过这个 Google 账号。打开「避开其他日历」后，AI 排时间会绕开你别的日历里的事。")
-                }.v4Row()
-                Section {
-                    Toggle("触觉反馈", isOn: Binding(get: { Haptics.isEnabled }, set: { Haptics.isEnabled = $0 }))
-                    Toggle("操作音效", isOn: Binding(get: { Sounds.isEnabled }, set: { Sounds.isEnabled = $0 }))
-                } header: { Text("反馈") } footer: {
-                    Text("完成、加上、删除、撤销、拖动时会轻震一下，配一声很短的提示音。声音跟着手机的静音键，不会打断你在听的音乐。")
-                }.v4Row()
-                Section {
-                    Button { showAI = true } label: {
-                        HStack {
-                            Label("AI 服务", systemImage: "sparkles").foregroundStyle(V4.ink)
-                            Spacer()
-                            Text(AIAccount.shared.isConnected ? AIAccount.shared.provider.name : "未连接").foregroundStyle(V4.t2)
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(V4.t3)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("settings.ai")
-                } header: { Text("AI 助手") }.v4Row()
-                Section {
-                    if let exportURL {
-                        ShareLink(item: exportURL) { Label("导出全部数据", systemImage: "square.and.arrow.up") }
-                    } else {
-                        Button { exportURL = store.exportURL() } label: { Label("准备导出数据", systemImage: "square.and.arrow.up") }
-                    }
-                    Button { importing = true } label: { Label("从备份文件恢复", systemImage: "square.and.arrow.down") }
-                    Button { showBackups = true } label: { Label("自动备份（最近 14 天）", systemImage: "clock.arrow.circlepath") }
-                    Button("载入示例数据") { askSample = true }
-                    Button("清空全部数据", role: .destructive) { askErase = true }
-                } header: { Text("数据") } footer: {
-                    Text("数据只存在这台手机上，每天自动备份到「文件」App 的「精进」文件夹。删除 App 会连备份一起删。")
-                }.v4Row()
-                Section {
-                    LabeledContent("版本", value: (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") + " (" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") + ")")
-                    LabeledContent("云同步", value: "还没接入（日程可同步到 iPhone 日历）")
-                } header: { Text("关于") }.v4Row()
-            }
-            .confirmationDialog("载入示例会替换现在的全部安排、目标和事项。", isPresented: $askSample, titleVisibility: .visible) {
-                Button("替换成示例", role: .destructive) {
-                    store.snapshot("载入示例前")
-                    store.loadSample()
-                    router.say("已载入示例数据", store: store, undoable: false)
-                    dismiss()
-                }
-            }
-            .confirmationDialog("清空前会自动存一份备份，可在「自动备份」里恢复。确定清空全部数据？", isPresented: $askErase, titleVisibility: .visible) {
-                Button("清空", role: .destructive) {
-                    store.snapshot("清空前")
-                    store.eraseAll()
-                    router.say("已清空", store: store, undoable: false)
-                    dismiss()
-                }
-            }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { r in
-                if case .success(let url) = r { load(url) }
-            }
-            .sheet(isPresented: $showAI) { AIConnectSheet() }
-            .sheet(isPresented: $showBackups) {
-                BackupList { url in showBackups = false; load(url) }
-                    .environment(store)
-            }
-            .alert("用这份备份替换现在的数据？", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
-                Button("恢复", role: .destructive) {
-                    if let d = pending { store.restore(d); router.say("已恢复：\(AppStore.summary(d))", store: store, undoable: false) }
-                    pending = nil
-                    dismiss()
-                }
-                Button("取消", role: .cancel) { pending = nil }
-            } message: {
-                Text("\(pendingName)\n里面有 \(pending.map(AppStore.summary) ?? "")。\n现在的数据会先自动另存一份。")
-            }
-        }
-    }
-
-    private func settingLink(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Label(title, systemImage: symbol).foregroundStyle(V4.ink)
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(V4.t3)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func load(_ url: URL) {
-        do {
-            pending = try store.peekBackup(url)
-            pendingName = url.lastPathComponent
-        } catch {
-            store.lastError = "这个文件读不出来，不是精进导出的备份：\(error.localizedDescription)"
         }
     }
 }

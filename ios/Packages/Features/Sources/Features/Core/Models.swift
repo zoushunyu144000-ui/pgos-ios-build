@@ -384,6 +384,9 @@ struct AppData: Codable, Sendable {
     var categories: [TimeCategory]? = TimeCategory.defaults
     var logs: [TimeLog]? = []
     var doing: NowDoing?
+    /// Build 31：从哪天开始用的（回顾里「没记录」只从这天算起）；fresh = 是在全新安装时记下的，精确到分钟
+    var startedUsing: Date?
+    var startedFresh: Bool?
 
     var isEmpty: Bool { blocks.isEmpty && goals.isEmpty && tasks.isEmpty && appointments.isEmpty }
 }

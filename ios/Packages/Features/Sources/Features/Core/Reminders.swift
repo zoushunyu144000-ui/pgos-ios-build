@@ -39,6 +39,7 @@ final class Reminders {
     private static let goalsKey = "pg.notify.goals"
     private static let alarmsKey = "pg.alarms.v1"
     private static let fillKey = "pg.fill.enabled"
+    private static let fillMinuteKey = "pg.fill.minute"
 
     private var storedNotify: Bool
     private var storedLead: Int
@@ -64,6 +65,19 @@ final class Reminders {
         get { storedFill }
         set { storedFill = newValue; UserDefaults.standard.set(newValue, forKey: Self.fillKey) }
     }
+    /// Build 31：补记提醒几点（一天里的第几分钟），默认 21:30，可以自己改
+    private var storedFillMinute: Int
+    var fillMinute: Int {
+        get { storedFillMinute }
+        set { storedFillMinute = max(0, min(24 * 60 - 1, newValue)); UserDefaults.standard.set(storedFillMinute, forKey: Self.fillMinuteKey) }
+    }
+    /// 接下来排着的闹钟（设置 › 提醒与闹钟 里列出来）
+    struct Upcoming: Identifiable, Hashable {
+        var id: String
+        var title: String
+        var fire: Date
+    }
+    private(set) var upcoming: [Upcoming] = []
     /// 系统允许发通知
     private(set) var notifyAuthorized = false
     /// 系统设置里通知被关了
@@ -79,6 +93,7 @@ final class Reminders {
         storedLead = d.object(forKey: Self.leadKey) as? Int ?? 5
         storedGoals = d.object(forKey: Self.goalsKey) as? Bool ?? true
         storedFill = d.object(forKey: Self.fillKey) as? Bool ?? true
+        storedFillMinute = d.object(forKey: Self.fillMinuteKey) as? Int ?? (21 * 60 + 30)
         alarmState = AlarmManager.shared.authorizationState
     }
 
@@ -114,6 +129,25 @@ final class Reminders {
         let state = (try? await AlarmManager.shared.requestAuthorization()) ?? .denied
         alarmState = state
         return state == .authorized
+    }
+
+    /// Build 31：「试一下」——10 秒后响一次，看看锁屏上是什么样子、声音多大
+    func testAlarm() async -> Bool {
+        guard await enableAlarms() else { lastError = "闹钟权限没打开，到系统设置 › 精进 里打开「闹钟」。"; return false }
+        let alert = AlarmPresentation.Alert(
+            title: "精进 · 试一下闹钟",
+            stopButton: AlarmButton(text: "知道了", textColor: .white, systemImageName: "checkmark"),
+            secondaryButton: nil, secondaryButtonBehavior: nil)
+        let attributes = AlarmAttributes<PGAlarmMeta>(presentation: AlarmPresentation(alert: alert),
+                                                      metadata: PGAlarmMeta(), tintColor: Color(red: 0.18, green: 0.61, blue: 0.58))
+        do {
+            _ = try await AlarmManager.shared.schedule(id: UUID(), configuration: AlarmManager.AlarmConfiguration<PGAlarmMeta>.alarm(schedule: .fixed(Date().addingTimeInterval(10)), attributes: attributes))
+            lastError = nil
+            return true
+        } catch {
+            lastError = "这次没排上，稍后再试。"
+            return false
+        }
     }
 
     func refreshPermissions() async {
@@ -199,14 +233,14 @@ final class Reminders {
         let center = UNUserNotificationCenter.current()
         // 这个 App 只排自己的提醒，全部清掉再按现在的日程重排
         center.removeAllPendingNotificationRequests()
-        // Build 29：每晚 21:30 提醒补记（每天重复一条）
+        // Build 29：每晚提醒补记（每天重复一条）；Build 31 起时间可以自己设
         if fillEnabled && notifyAuthorized {
             let c = UNMutableNotificationContent()
             c.title = "补记今天"
             c.body = "花 1 分钟，把今天没记的时间点一个类别补上"
             c.sound = .default
             let req = UNNotificationRequest(identifier: "pg.fill.nightly", content: c,
-                                            trigger: UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: 21, minute: 30), repeats: true))
+                                            trigger: UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: fillMinute / 60, minute: fillMinute % 60), repeats: true))
             try? await center.add(req)
         }
         guard notifyEnabled else { return }
@@ -253,7 +287,7 @@ final class Reminders {
                                                               metadata: PGAlarmMeta(), tintColor: Color(red: 0.18, green: 0.61, blue: 0.58))
                 do {
                     _ = try await manager.schedule(id: id, configuration: AlarmManager.AlarmConfiguration<PGAlarmMeta>.alarm(schedule: .fixed(w.fire), attributes: attributes))
-                    saved[key] = [id.uuidString, String(w.fire.timeIntervalSince1970)]
+                    saved[key] = [id.uuidString, String(w.fire.timeIntervalSince1970), w.title]
                     lastError = nil
                 } catch {
                     lastError = "有闹钟没排上，可以在系统设置里看看精进的闹钟权限。"
@@ -262,6 +296,10 @@ final class Reminders {
         }
         d.set(saved, forKey: Self.alarmsKey)
         alarmCount = saved.count
+        upcoming = saved.compactMap { k, v -> Upcoming? in
+            guard v.count > 1, let t = Double(v[1]) else { return nil }
+            return Upcoming(id: k, title: v.count > 2 ? v[2] : (wanted[k]?.title ?? "闹钟"), fire: Date(timeIntervalSince1970: t))
+        }.sorted { $0.fire < $1.fire }
         alarmState = manager.authorizationState
     }
 }

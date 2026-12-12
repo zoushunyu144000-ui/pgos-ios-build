@@ -426,6 +426,10 @@ final class TakeoverFlows: XCTestCase {
             .matching(NSPredicate(format: "label == %@", "晨间表达练习")).firstMatch
         XCTAssertTrue(active.waitForExistence(timeout: 8), app.debugDescription)
         active.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).tap()
+        // Build 31：类别和颜色收起来了，先点开
+        let style = app.buttons["occ.style"]
+        XCTAssertTrue(style.waitForExistence(timeout: 4), app.debugDescription)
+        style.tap()
         let chip = app.buttons["cat.3"]
         XCTAssertTrue(chip.waitForExistence(timeout: 4), app.debugDescription)
         chip.tap()

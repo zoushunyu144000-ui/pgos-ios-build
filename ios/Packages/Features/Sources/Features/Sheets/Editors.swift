@@ -116,13 +116,13 @@ struct TaskEditor: View {
                         if end <= start { Text("结束要晚于开始").font(V4Font.meta).foregroundStyle(V4.warn) }
                     }
                 } footer: {
-                    Text(weekly ? "会变成每周固定行程，每\(AIChatView.weeklyText(weekDays).dropFirst()) \(Cal.hm(start)) 都在日程里，不会被自动挪走。" : "上课、上班、礼拜这类每周都有的，打开这个。")
+                    if weekly { Text("每\(AIChatView.weeklyText(weekDays).dropFirst()) \(Cal.hm(start)) 都有。") }
                 }.v4Row()
                 if !weekly {
                 Section {
                     Toggle("有截止日期", isOn: $hasDeadline.animation(Anim.smooth))
                     if hasDeadline { DatePicker("截止", selection: $deadline) }
-                } footer: { Text("截止日期是最晚完成的时间；什么时候做在下面单独排。") }.v4Row()
+                }.v4Row()
                 Section {
                     Menu {
                         ForEach(TaskList.allCases.filter { $0 != .someday }, id: \.self) { list in
@@ -290,7 +290,7 @@ struct AppointmentEditor: View {
                         EmojiField(emoji: $a.emoji)
                         TextField("约了什么", text: $a.title).font(.system(size: 17))
                     }
-                } footer: { Text("约定只放在这一天，不改正常周。和目标时间重叠时只占掉重叠的那一段。") }.v4Row()
+                } footer: { Text("只放在这一天。") }.v4Row()
                 Section {
                     DatePicker("哪天", selection: $day, displayedComponents: .date)
                     DatePicker("开始", selection: minuteBinding($a.start), displayedComponents: .hourAndMinute)
@@ -375,7 +375,7 @@ struct BlockEditor: View {
                         }
                     }
                 } footer: {
-                    Text(b.kind == .fixed ? "固定行程：不会被自动挪走。" : b.kind == .life ? "生活必需：吃饭、通勤、休息，被占用会提醒你，不会被删掉。" : "目标时间：每周固定给这个目标的时间。")
+                    Text(b.kind == .fixed ? "不会被自动挪走。" : b.kind == .life ? "被占用时会提醒你。" : "每周固定给这个目标的时间。")
                 }.v4Row()
                 Section("类别") {
                     CategoryChips(selected: b.categoryID, fallback: blockFallbackCategory) { b.categoryID = $0 }
@@ -474,11 +474,11 @@ struct GoalEditor: View {
                     .onDelete { g.stages.remove(atOffsets: $0) }
                     .onMove { g.stages.move(fromOffsets: $0, toOffset: $1) }
                     Button { g.stages.append(Stage(title: "")) } label: { Label("加一个阶段", systemImage: "plus") }
-                } header: { Text("月度阶段") } footer: { Text("阶段只能由你验收。第一个没完成的阶段会自动变成「进行中」。") }.v4Row()
+                } header: { Text("月度阶段") } footer: { Text("做完一个阶段，要你自己点完成。") }.v4Row()
 
                 Section {
                     CategoryChips(selected: g.categoryID, fallback: store.category(TimeCategory.growID)?.id) { g.categoryID = $0 }
-                } header: { Text("时间类别") } footer: { Text("花在这个目标上的时间，同时算进目标和这个类别。") }.v4Row()
+                } header: { Text("时间类别") }.v4Row()
 
                 Section {
                     TextField("精进主题（例：公开表达）", text: $g.practiceTheme)

@@ -109,7 +109,7 @@ struct DayTimeline: View {
                 ForEach(due) { task in
                     let occurrence = store.occ(for: task)
                     HStack(spacing: 8) {
-                        TaskCard(emoji: task.emoji, tint: Palette.task.tintColor(), title: task.title,
+                        TaskCard(emoji: Icons.shown(task.emoji, task.title), tint: Palette.task.tintColor(), title: task.title,
                                  subtitle: task.estimate.map { "约 \(Cal.dur($0))" } ?? "",
                                  done: false, accent: task.deadline.map { store.deadlineText($0).text },
                                  onCheck: { check(occurrence) })
@@ -196,7 +196,7 @@ struct DayTimeline: View {
                 let occurrence = store.occ(for: task)
                 let done = store.isDone(occurrence.key)
                 let n = (open.firstIndex(where: { $0.id == task.id }) ?? -1) + 1
-                let card = TaskCard(emoji: task.emoji, tint: Palette.task.tintColor(), title: task.title,
+                let card = TaskCard(emoji: Icons.shown(task.emoji, task.title), tint: Palette.task.tintColor(), title: task.title,
                                     subtitle: done ? "做完了" : (n == 1 ? "先做这件" : "第 \(n) 件") + (task.estimate.map { " · 约 \(Cal.dur($0))" } ?? ""),
                                     done: done, accent: done ? nil : task.deadline.map { store.deadlineText($0).text },
                                     onCheck: { check(occurrence) })

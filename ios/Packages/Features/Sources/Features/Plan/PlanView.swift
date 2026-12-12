@@ -50,8 +50,8 @@ struct PlanView: View {
                     .font(V4Font.cardTitle).foregroundStyle(V4.ink)
                     .accessibilityLabel("\(weekTitle)，\(Cal.md(mon))至\(Cal.md(Cal.add(mon, days: 6)))")
                 Spacer()
-                RoundButton(symbol: "chevron.left", label: "上一周") { withAnimation(Anim.smooth) { weekOffset -= 1 } }
-                RoundButton(symbol: "chevron.right", label: "下一周") { withAnimation(Anim.smooth) { weekOffset += 1 } }
+                RoundButton(symbol: "chevron.left", label: "上一周") { Feel.play(.page); withAnimation(Anim.smooth) { weekOffset -= 1 } }
+                RoundButton(symbol: "chevron.right", label: "下一周") { Feel.play(.page); withAnimation(Anim.smooth) { weekOffset += 1 } }
             }
 
             // 时间格子按屏幕撑开：上面的标题和日期行约 188pt，下面的提示和留白约 66pt，其余都给格子
@@ -69,7 +69,7 @@ struct PlanView: View {
                                   router.say("已改到 \(Cal.md(day)) \(Cal.hm(start))–\(Cal.hm(end))", store: store)
                               }
                           })
-            Text("点日期看那一天 · 点空白加事 · 长按色块拖动 · 点色块可换颜色").font(.system(size: 11)).foregroundStyle(V4.t3)
+            Text("点空白加事 · 长按拖动 · 点一下看详情").font(.system(size: 11)).foregroundStyle(V4.t3)
                 .frame(maxWidth: .infinity)
         }
     }
@@ -295,6 +295,7 @@ struct WeekBoard: View {
                         .accessibilityIdentifier("plan.weekTapProbe")
                     ForEach(Array(week.enumerated()), id: \.element.0) { i, day in
                         let x = gutter + CGFloat(i) * columnStride
+                        let lane = lanes(day.1, axis: ax)
                         if Cal.key(day.0) == today {
                             V4.todayCol.frame(width: colW, height: height).offset(x: x).allowsHitTesting(false)
                         }
@@ -304,9 +305,11 @@ struct WeekBoard: View {
                                 $0.resize ? ax.resized(start: o.start, end: o.end, deltaY: $0.dy)
                                           : ax.moved(start: o.start, end: o.end, deltaY: $0.dy)
                             } ?? (o.start, o.end)
-                            block(o, col: i, colW: colW, stride: columnStride, axis: ax, shown: shown)
+                            let ln = lane[o.id] ?? (0, 1)
+                            let laneW = colW / CGFloat(ln.1)
+                            block(o, col: i, colW: colW, w: live == nil ? laneW : colW, stride: columnStride, axis: ax, shown: shown)
                                 .offset(
-                                    x: x + (o.half ? colW / 2 : 0) + (live?.resize == false ? live?.dx ?? 0 : 0),
+                                    x: x + (live == nil ? CGFloat(ln.0) * laneW : 0) + (live?.resize == false ? live?.dx ?? 0 : 0),
                                     y: ax.y(shown.0) + 1
                                 )
                                 .zIndex(live == nil ? 0 : 4)
@@ -337,25 +340,67 @@ struct WeekBoard: View {
         }
     }
 
-    @ViewBuilder private func block(_ o: Occ, col: Int, colW: CGFloat, stride: CGFloat, axis ax: WeekAxis, shown: (Int, Int)) -> some View {
+    /// Build 31：块最矮多高（短的约定也放得下一个图标）
+    private func minBlockH(_ o: Occ) -> CGFloat { o.kind == .life ? 10 : 18 }
+
+    /// Build 31：一天里重叠的块并排放。按画出来的高度算（短块被撑高后也不会和下一个叠在一起）。
+    /// 返回 id → (第几道, 这一堆一共几道)
+    private func lanes(_ items: [Occ], axis ax: WeekAxis) -> [String: (Int, Int)] {
+        struct R { let id: String; let top: CGFloat; let bottom: CGFloat }
+        let rs: [R] = items.map { o in
+            let t = ax.y(o.start)
+            return R(id: o.id, top: t, bottom: max(ax.y(o.end) - 1, t + minBlockH(o)))
+        }.sorted { $0.top == $1.top ? $0.bottom > $1.bottom : $0.top < $1.top }
+        var out: [String: (Int, Int)] = [:]
+        var cluster: [(String, Int)] = []
+        var laneEnds: [CGFloat] = []
+        var clusterEnd: CGFloat = -1
+        func flush() {
+            let n = max(1, min(3, laneEnds.count))
+            for (id, l) in cluster { out[id] = (min(l, n - 1), n) }
+            cluster = []; laneEnds = []
+        }
+        for r in rs {
+            if !cluster.isEmpty && r.top >= clusterEnd - 0.5 { flush() }
+            if let l = laneEnds.firstIndex(where: { $0 <= r.top + 0.5 }) {
+                laneEnds[l] = r.bottom
+                cluster.append((r.id, l))
+            } else {
+                laneEnds.append(r.bottom)
+                cluster.append((r.id, laneEnds.count - 1))
+            }
+            clusterEnd = cluster.count == 1 ? r.bottom : max(clusterEnd, r.bottom)
+        }
+        flush()
+        return out
+    }
+
+    @ViewBuilder private func block(_ o: Occ, col: Int, colW: CGFloat, w: CGFloat, stride: CGFloat, axis ax: WeekAxis, shown: (Int, Int)) -> some View {
         let p = store.palette(for: o)
-        let w = o.half ? colW / 2 : colW
         let life = o.kind == .life
-        // 块至少 14pt 高，保证放得下一行字（上班时间里插进去的约定也看得到名字）
-        let h = max(life ? 10 : 14, ax.y(shown.1) - ax.y(shown.0) - 2)
+        // Build 31：块至少 18pt 高，放得下一个图标；重叠的并排放，不再叠在一起
+        let h = max(minBlockH(o), ax.y(shown.1) - ax.y(shown.0) - 2)
         let soft = life || o.kind == .fixed
         let movable = o.kind == .appt || o.kind == .task
         // 生活块的名字只在第一天写一次，后面几天同样的就不写，画面干净
         let sameAsYesterday = life && col > 0 && week[col - 1].1.contains { $0.kind == .life && $0.title == o.title && $0.start == o.start }
         let fontSize: CGFloat = h >= 30 ? 12 : h >= 16 ? 11 : 9.5
         let lineH = fontSize * 1.25
-        let lines = max(1, min(3, Int((h - 4) / lineH)))
+        let iconH: CGFloat = !life && h >= 34 ? 14 : 0
+        let lines = max(1, min(3, Int((h - 4 - iconH) / lineH)))
         let perLine = max(1, Int((w - 5) / fontSize))
         let label = ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
                 .fill(life ? p.blockColor().opacity(0.85) : p.blockColor())
-            if w >= 16 && h >= 9 && !sameAsYesterday {
-                VStack(alignment: .leading, spacing: 0) {
+            if !life && (w < 26 || h < 16) && w >= 12 && h >= 12 {
+                // 窄或矮的块只放图标，点开看详情
+                WeekEmoji(emoji: o.emoji, size: min(14, w - 4, h - 3))
+                    .frame(width: w, height: h)
+            } else if w >= 16 && h >= 9 && !sameAsYesterday {
+                VStack(alignment: .leading, spacing: 1) {
+                    if !life && h >= 34 {
+                        WeekEmoji(emoji: o.emoji, size: 13)
+                    }
                     // 放不下就换行，最多三行；按格子宽度截字，不出现省略号
                     Text(fullName(o.title, max: perLine * lines))
                         .font(.system(size: fontSize, weight: soft ? .regular : .medium))
@@ -377,7 +422,8 @@ struct WeekBoard: View {
         }
         .frame(width: w, height: h)
         .clipped()
-        .opacity(store.isDone(o.key) ? 0.45 : 1)
+        // Build 31：做完的稍淡一点，但字还看得清
+        .opacity(store.isDone(o.key) ? 0.7 : 1)
         .contentShape(Rectangle())
         .shadow(color: .black.opacity(drag?.id == o.id ? 0.16 : 0), radius: 7, y: 3)
         .scaleEffect(drag?.id == o.id ? 1.025 : 1)
@@ -483,5 +529,18 @@ struct Legend: View {
     }
     private func item(_ c: Color, _ t: String) -> some View {
         HStack(spacing: 4) { RoundedRectangle(cornerRadius: 2).fill(c).frame(width: 10, height: 10); Text(t) }
+    }
+}
+
+/// 周视图块里的小图标
+struct WeekEmoji: View {
+    var emoji: String
+    var size: CGFloat
+    var body: some View {
+        if let img = Emoji3D.image(emoji) {
+            Image(uiImage: img).resizable().interpolation(.high).scaledToFit().frame(width: size, height: size)
+        } else {
+            Text(emoji).font(.system(size: size * 0.85))
+        }
     }
 }

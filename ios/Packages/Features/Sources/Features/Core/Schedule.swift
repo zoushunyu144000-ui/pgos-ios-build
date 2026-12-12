@@ -103,12 +103,12 @@ enum Schedule {
         let k = Cal.key(day), wi = Cal.weekday(day)
         var cuts: [Occ] = []
         for a in data.appointments where a.day == k {
-            cuts.append(Occ(key: "a:" + a.id.uuidString, kind: .appt, title: a.title, emoji: a.emoji, start: a.start, end: a.end,
+            cuts.append(Occ(key: "a:" + a.id.uuidString, kind: .appt, title: a.title, emoji: Icons.shown(a.emoji, a.title), start: a.start, end: a.end,
                             day: k, sourceID: a.id, goalID: nil, plannedMinutes: a.end - a.start, color: a.color))
         }
         for t in data.tasks where t.day == k {
             if let s = t.start, let e = t.end, e > s {
-                cuts.append(Occ(key: "t:" + t.id.uuidString, kind: .task, title: t.title, emoji: t.emoji, start: s, end: e,
+                cuts.append(Occ(key: "t:" + t.id.uuidString, kind: .task, title: t.title, emoji: Icons.shown(t.emoji, t.title), start: s, end: e,
                                 day: k, sourceID: t.id, goalID: t.goalID, plannedMinutes: e - s, color: t.color))
             }
         }
@@ -120,7 +120,7 @@ enum Schedule {
             }
             let key = "b:\(b.id.uuidString):\(k)"
             let over = cuts.indices.filter { cuts[$0].start < b.end && b.start < cuts[$0].end }
-            var o = Occ(key: key, kind: b.kind == .fixed ? .fixed : b.kind == .life ? .life : .grow, title: b.title, emoji: b.emoji,
+            var o = Occ(key: key, kind: b.kind == .fixed ? .fixed : b.kind == .life ? .life : .grow, title: b.title, emoji: Icons.shown(b.emoji, b.title),
                         start: b.start, end: b.end, day: k, sourceID: b.id, goalID: b.goalID, plannedMinutes: b.end - b.start, color: b.color)
             switch b.kind {
             case .fixed:

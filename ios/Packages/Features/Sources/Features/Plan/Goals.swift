@@ -289,42 +289,7 @@ struct GoalDetail: View {
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading).v4Card(16)
                         }
 
-                        // 6 每周怎么安排：已有的固定时间 + 安排按钮
-                        if g.status == .active {
-                            let blocks = store.goalBlocks(g.id)
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text("每周怎么安排").font(V4Font.cap).foregroundStyle(V4.t2)
-                                    Spacer()
-                                    if !blocks.isEmpty {
-                                        Text("每周共 \(Cal.dur(store.weeklyMinutes(g.id)))").font(V4Font.meta).foregroundStyle(V4.t3)
-                                    }
-                                }
-                                ForEach(blocks) { b in
-                                    Button { router.sheet = .block(b) } label: {
-                                        HStack(spacing: 10) {
-                                            Circle().fill(p.dotColor()).frame(width: 7, height: 7)
-                                            Text(Cal.daysText(b.days)).foregroundStyle(V4.ink)
-                                            Text("\(Cal.hm(b.start))–\(Cal.hm(b.end))").monospacedDigit().foregroundStyle(V4.t2)
-                                            Spacer(minLength: 0)
-                                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(V4.t3)
-                                        }
-                                        .font(.system(size: 15)).frame(minHeight: 40).contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                if blocks.isEmpty {
-                                    Text("还没排进每周。排好后会自动出现在周视图和今天。").font(V4Font.meta).foregroundStyle(V4.t2)
-                                }
-                                PillButton(title: blocks.isEmpty ? "排进每周" : "再排一段", kind: blocks.isEmpty ? .primary : .secondary, symbol: "calendar.badge.plus") {
-                                    router.sheet = .goalSchedule(g.id)
-                                }
-                                .accessibilityIdentifier("goal.schedule")
-                            }
-                            .padding(14).frame(maxWidth: .infinity, alignment: .leading).v4Card(16)
-                        }
-
-                        // 3 下一步：下一次做的时间 + 上次写下的下一步
+                        // 3 下一步（Build 31：挪到每周安排前面，最该看的先看到）：下一次做的时间 + 上次写下的下一步
                         let next = g.status == .active ? store.goalNextSession(g) : nil
                         let nextStep = store.goalLatestNextStep(g)
                         if next != nil || nextStep != nil {
@@ -352,6 +317,41 @@ struct GoalDetail: View {
                                     }
                                     .accessibilityIdentifier("goal.nextStep")
                                 }
+                            }
+                            .padding(14).frame(maxWidth: .infinity, alignment: .leading).v4Card(16)
+                        }
+
+                        // 6 每周怎么安排：已有的固定时间 + 安排按钮
+                        if g.status == .active {
+                            let blocks = store.goalBlocks(g.id)
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text("每周怎么安排").font(V4Font.cap).foregroundStyle(V4.t2)
+                                    Spacer()
+                                    if !blocks.isEmpty {
+                                        Text("每周共 \(Cal.dur(store.weeklyMinutes(g.id)))").font(V4Font.meta).foregroundStyle(V4.t3)
+                                    }
+                                }
+                                ForEach(blocks) { b in
+                                    Button { router.sheet = .block(b) } label: {
+                                        HStack(spacing: 10) {
+                                            Circle().fill(p.dotColor()).frame(width: 7, height: 7)
+                                            Text(Cal.daysText(b.days)).foregroundStyle(V4.ink)
+                                            Text("\(Cal.hm(b.start))–\(Cal.hm(b.end))").monospacedDigit().foregroundStyle(V4.t2)
+                                            Spacer(minLength: 0)
+                                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(V4.t3)
+                                        }
+                                        .font(.system(size: 15)).frame(minHeight: 40).contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                if blocks.isEmpty {
+                                    Text("还没排进每周。").font(V4Font.meta).foregroundStyle(V4.t2)
+                                }
+                                PillButton(title: blocks.isEmpty ? "排进每周" : "再排一段", kind: blocks.isEmpty ? .primary : .secondary, symbol: "calendar.badge.plus") {
+                                    router.sheet = .goalSchedule(g.id)
+                                }
+                                .accessibilityIdentifier("goal.schedule")
                             }
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading).v4Card(16)
                         }

@@ -21,7 +21,9 @@ struct ReviewView: View {
         let startKey = Cal.key(days[0])
         let endKey = Cal.key(Cal.add(days[days.count - 1], days: 1))
         let completions = store.data.completions.filter { $0.day >= startKey && $0.day < endKey }
-        let scheduled = days.flatMap { store.day($0).items }
+        // Build 31：开始用之前的日子不算计划，也不算「没做」
+        let usedFrom = store.data.startedUsing.map { Cal.key($0) } ?? ""
+        let scheduled = days.filter { Cal.key($0) >= usedFrom }.flatMap { store.day($0).items }
         let today = Cal.key(store.now)
         let missed = scheduled.filter {
             $0.kind != .life && $0.kind != .fixed && ($0.day < today || ($0.day == today && $0.end <= Cal.minute(store.now))) &&
@@ -38,10 +40,7 @@ struct ReviewView: View {
                     Text("这段时间还没有安排和完成记录。").font(V4Font.body).foregroundStyle(V4.t2).padding(.top, 24)
                 } else {
                     numbers(completions: completions, planned: scheduled, days: days, missed: missed.count)
-                    goalChart(completions: completions, planned: scheduled)
-                    // Build 29：按时间类别看实际和计划（取代原来只按计划算的时间分布）
-                    TimeSpentSection(from: days[0], days: days.count)
-                    if range == .week { dayChart(days: days, completions: completions, planned: scheduled) }
+                    // Build 31：自己写的下一步紧跟在大数字下面，不再压在最底下
                     if !reflection.nextStep.isEmpty {
                         Label(reflection.nextStep, systemImage: "arrow.turn.down.right")
                             .font(.system(size: 14)).foregroundStyle(V4.ink).lineLimit(2)
@@ -49,6 +48,10 @@ struct ReviewView: View {
                             .v4Card(14)
                             .accessibilityLabel("我的下一步：" + reflection.nextStep)
                     }
+                    goalChart(completions: completions, planned: scheduled)
+                    // Build 29：按时间类别看实际和计划（取代原来只按计划算的时间分布）
+                    TimeSpentSection(from: days[0], days: days.count)
+                    if range == .week { dayChart(days: days, completions: completions, planned: scheduled) }
                 }
                 // Build 26：周、月都能看到这个月每天的心情
                 if range != .day { moodMonth(range == .month ? days[0] : days[min(3, days.count - 1)]) }

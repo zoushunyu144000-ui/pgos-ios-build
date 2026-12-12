@@ -6,7 +6,7 @@ extension AppStore {
         let day = t.day ?? Cal.key(now)
         let s = t.start ?? Cal.minute(now)
         let e = t.end ?? (s + (t.estimate ?? 15))
-        return Occ(key: "t:" + t.id.uuidString, kind: .task, title: t.title, emoji: t.emoji, start: s, end: e,
+        return Occ(key: "t:" + t.id.uuidString, kind: .task, title: t.title, emoji: Icons.shown(t.emoji, t.title), start: s, end: e,
                    day: day, sourceID: t.id, goalID: t.goalID, plannedMinutes: max(0, e - s), color: t.color)
     }
 

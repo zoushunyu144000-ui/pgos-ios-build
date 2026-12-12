@@ -58,6 +58,9 @@ struct SwipeTaskRow<Content: View>: View {
     private var swipe: HorizontalSwipe {
         HorizontalSwipe(onChanged: { dx in
             var t = Transaction(); t.disablesAnimations = true
+            // Build 31：滑过能打开的那一下，轻轻震一下
+            let was = abs(position + translation) > 36, now = abs(position + dx) > 36
+            if was != now { Feel.haptic(.step) }
             withTransaction(t) { translation = dx }
             lastSwipe = .now
         }, onEnded: { dx in
@@ -66,7 +69,7 @@ struct SwipeTaskRow<Content: View>: View {
             lastSwipe = .now
             let projected = position + dx
             position = projected > 36 ? widthLeading : projected < -36 ? -widthTrailing : 0
-            if position != 0 { revealed = id }
+            if position != 0 { Feel.play(.swipe); revealed = id }
             else if revealed == id { revealed = nil }
         })
     }
@@ -87,6 +90,7 @@ struct SwipeTaskRow<Content: View>: View {
         HStack(spacing: 0) {
             ForEach(actions) { action in
                 Button {
+                    Feel.haptic(.tap)
                     close()
                     action.action()
                 } label: {

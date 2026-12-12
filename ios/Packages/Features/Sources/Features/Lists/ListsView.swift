@@ -115,7 +115,7 @@ struct ListsView: View {
             .sorted { ($0.days.min() ?? 0, $0.start) < ($1.days.min() ?? 0, $1.start) }
         return Button { router.sheet = .template } label: {
             HStack(spacing: 10) {
-                Glyph(emoji: "🔁", tint: V4.soft, size: V4.taskGlyph + 4)
+                Glyph(emoji: "🗓", tint: V4.soft, size: V4.taskGlyph + 4)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("每周固定").font(.body.weight(.medium)).foregroundStyle(V4.ink)
                     Text(fixed.isEmpty ? "上课、上班这类每周都有的" : fixed.prefix(3).map(\.title).joined(separator: "、") + (fixed.count > 3 ? " 等 \(fixed.count) 个" : ""))
@@ -139,12 +139,13 @@ struct ListsView: View {
                 Glyph(emoji: icons[list] ?? "📌", tint: list == .automate ? V4.brandSoft : V4.soft, size: V4.taskGlyph + 4)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title(for: list)).font(.body.weight(.medium)).foregroundStyle(V4.ink)
-                    Text("\(count) 件").font(.footnote).foregroundStyle(V4.t2).monospacedDigit()
+                    // Build 31：空的清单写「空」，淡一点，有事的数字才显眼
+                    Text(count == 0 ? "空" : "\(count) 件").font(.footnote).foregroundStyle(count == 0 ? V4.t3 : V4.t2).monospacedDigit()
                 }
                 Spacer(minLength: 2)
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(V4.t2)
             }
-            .padding(V4.cardInset).frame(maxWidth: .infinity, minHeight: 90, alignment: .leading)
+            .padding(V4.cardInset).frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
             .v4Card(16).contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
@@ -163,10 +164,10 @@ struct ListsView: View {
                     revealed = nil
                 } label: {
                     HStack(spacing: 8) {
-                        Glyph(emoji: list.emoji, tint: V4.brandSoft, size: V4.taskGlyph)
+                        Glyph(emoji: Icons.shown(list.emoji, list.name), tint: V4.brandSoft, size: V4.taskGlyph)
                         Text(list.name).font(.subheadline.weight(.medium)).foregroundStyle(V4.ink)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("\(tasks.count) 件").font(.caption).foregroundStyle(V4.t2)
+                        if !tasks.isEmpty { Text("\(tasks.count) 件").font(.caption).foregroundStyle(V4.t2) }
                         Image(systemName: open ? "chevron.up" : "chevron.down")
                             .font(.caption2).foregroundStyle(V4.t2)
                     }
@@ -266,7 +267,7 @@ struct ListsView: View {
         let disposition = task.day == nil ? nil : store.disposition(occurrence.key, day: occurrence.day, start: occurrence.start)
         let picked = selection.contains(task.id)
         let accent = completed ? nil : task.deadline.map { store.deadlineText($0).text }
-        let card = TaskCard(emoji: task.emoji, tint: Palette.task.tintColor(), title: task.title,
+        let card = TaskCard(emoji: Icons.shown(task.emoji, task.title), tint: Palette.task.tintColor(), title: task.title,
                             subtitle: disposition?.status.title ?? metadata(task), done: completed, accent: accent,
                             selection: selecting ? picked : nil,
                             onMore: selecting ? nil : { more = task },
