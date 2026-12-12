@@ -10,11 +10,14 @@ struct DayTimeline: View {
     @Environment(Router.self) private var router
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var revealed: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isToday: Bool { Cal.key(date) == Cal.key(store.now) }
 
     var body: some View {
         content
+            // Build 27：加、删、完成、撤销时，行顺滑地让位，不再一下子跳
+            .animation(Anim.calm(Anim.smooth, reduceMotion), value: store.motionTick)
     }
 
     /// 快到截止、还没定哪天做的事（3 天内或已过期）：今天页提醒一下，点一下放到今天

@@ -419,7 +419,6 @@ struct AIAssistView: View {
             return .task(t)
         }
         _ = store.commit("AI 排计划：\(drafts.count) 件", upserts: tasks)
-        Sounds.play(.confirm)
         router.say("已加上 \(drafts.count) 件", store: store)
         text = ""
         clear()
@@ -433,7 +432,6 @@ struct AIAssistView: View {
             return .task(t)
         }
         _ = store.commit("AI 拆小步：\(parent)", upserts: tasks)
-        Sounds.play(.confirm)
         router.say("已放进「自己做」：\(steps.count) 步", store: store)
         text = ""
         clear()
@@ -474,7 +472,6 @@ struct AIAssistView: View {
             return .task(t)
         }
         _ = store.commit("AI 重排今天：\(items.count) 件", upserts: tasks)
-        Sounds.play(.confirm)
         router.say("已重排 \(items.count) 件", store: store)
         clear()
     }

@@ -144,7 +144,7 @@ struct QuickAddSheet: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(durations, id: \.self) { d in
-                                Button { minutes = d } label: {
+                                Button { Feel.haptic(.select); withAnimation(Anim.quick) { minutes = d } } label: {
                                     Text(Cal.dur(d)).font(.system(size: 14, weight: .semibold))
                                         .foregroundStyle(minutes == d ? Color.white : V4.ink)
                                         .padding(.horizontal, 12).frame(height: 34)

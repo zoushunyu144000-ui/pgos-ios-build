@@ -137,6 +137,9 @@ final class AppStore {
     }
 
     /// 一次确认 = 一个变更集。afters 为空表示删除（传 deletes）。
+    /// Build 27：每次改动 +1（不存盘），页面用它把增删改做成顺滑的动画
+    var motionTick = 0
+
     @discardableResult
     func commit(_ title: String, upserts: [Entity] = [], deletes: [Entity] = [],
                 disposition: OccurrenceDispositionRecord? = nil,
@@ -157,6 +160,7 @@ final class AppStore {
             cs.moreDispositionsAfter = moreDispositions
         }
         data.changes.insert(cs, at: 0)
+        motionTick &+= 1
         if data.changes.count > 80 { data.changes.removeLast(data.changes.count - 80) }
         save()
         return cs.id
@@ -194,7 +198,9 @@ final class AppStore {
             replaceDisposition(old, replacing: state)
         }
         data.changes[i].undone = true
+        motionTick &+= 1
         save()
+        Feel.play(.undo)
     }
 
     // MARK: 查询

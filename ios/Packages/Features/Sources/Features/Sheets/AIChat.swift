@@ -799,6 +799,7 @@ struct AIChatView: View {
         guard !typed.isEmpty || !files.isEmpty, !busy, reading == 0 else { return }
         let input = typed.isEmpty ? "帮我看看附件里的安排，照着排进日程" : typed
         let extra = files.isEmpty ? nil : AttachmentReader.prompt(files)
+        Feel.play(.send)
         text = ""
         attachments = []
         typing = false
@@ -831,6 +832,7 @@ struct AIChatView: View {
                     stream.phase = "在想方案…"
                     let reply = try await ask(client, input, history: history)
                     withAnimation(Anim.smooth) { log.append(reply) }
+                    Feel.haptic(.tap)
                     return
                 } catch AIError.network where attempt == 0 {
                     lastError = AIError.network
@@ -842,6 +844,7 @@ struct AIChatView: View {
             }
             let msg = (lastError as? AIError)?.errorDescription ?? AIError.network.errorDescription ?? ""
             withAnimation(Anim.smooth) { log.append(ChatMessage(role: .ai, text: msg, isError: true, retry: input)) }
+            Feel.haptic(.warn)
         }
     }
 
@@ -1369,7 +1372,6 @@ struct AIChatView: View {
         let id = store.commit("AI 修改：\(n) 处", upserts: ups, deletes: dels, moreDispositions: skips)
         // 放进「要做」清单的，按 AI 给的顺序排到最后
         if !addOrder.isEmpty { store.moveToEnd(addOrder) }
-        Sounds.play(.confirm)
         withAnimation(Anim.smooth) { log.update(m.id) { $0.state = .added; $0.changeID = id } }
         router.say("已改好 \(tasks.count) 处", store: store)
     }

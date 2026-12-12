@@ -4,6 +4,7 @@ struct ListsView: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @State private var showCompleted = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded: Set<UUID> = []
     @State private var current: Scope?
     @State private var multiSelect = false
@@ -36,6 +37,7 @@ struct ListsView: View {
                 else { home }
             }
             .padding(.horizontal, V4.pad).padding(.top, 8).padding(.bottom, V4.navigationClearance)
+            .animation(Anim.calm(Anim.smooth, reduceMotion), value: store.motionTick)
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)

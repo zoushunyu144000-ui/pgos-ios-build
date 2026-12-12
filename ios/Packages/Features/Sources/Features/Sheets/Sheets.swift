@@ -450,7 +450,9 @@ struct SettingsSheet: View {
                 Section {
                     Toggle("触觉反馈", isOn: Binding(get: { Haptics.isEnabled }, set: { Haptics.isEnabled = $0 }))
                     Toggle("操作音效", isOn: Binding(get: { Sounds.isEnabled }, set: { Sounds.isEnabled = $0 }))
-                } header: { Text("反馈") }.v4Row()
+                } header: { Text("反馈") } footer: {
+                    Text("完成、加上、删除、撤销、拖动时会轻震一下，配一声很短的提示音。声音跟着手机的静音键，不会打断你在听的音乐。")
+                }.v4Row()
                 Section {
                     Button { showAI = true } label: {
                         HStack {

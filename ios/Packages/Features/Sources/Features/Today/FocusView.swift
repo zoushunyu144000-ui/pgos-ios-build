@@ -90,7 +90,7 @@ struct FocusView: View {
     private func finish() {
         if let occurrence = store.finishFocus(countsForOutcome: false) {
             router.pendingFocusReview = occurrence
-            Sounds.play(.finish)
+            Feel.play(.finish)
         }
         router.showFocus = false
     }
@@ -210,7 +210,7 @@ struct FinishSheet: View {
                 saved.feeling = feeling
                 store.saveCompletion(saved)
             }
-            Sounds.play(.done)
+            Feel.Player.shared.play("done")
         }
         router.say("完成记录已保存，可撤销", store: store)
         dismiss()

@@ -170,9 +170,15 @@ struct CheckCircle: View {
             ZStack {
                 Circle().strokeBorder(V4.ink, lineWidth: 2)
                     .background(Circle().fill(on ? V4.ink : Color.clear))
-                if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(V4.bg) }
+                if on {
+                    Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(V4.bg)
+                        .transition(.scale(scale: 0.3).combined(with: .opacity))
+                }
             }
             .frame(width: 22, height: 22)
+            // Build 27：勾上时轻轻弹一下
+            .phaseAnimator([1.0, 1.2, 1.0], trigger: on) { v, s in v.scaleEffect(on ? s : 1) } animation: { _ in .spring(duration: 0.2, bounce: 0.35) }
+            .animation(Anim.quick, value: on)
             .frame(width: V4.touchTarget, height: V4.touchTarget)
             .contentShape(Rectangle())
         }
@@ -660,6 +666,7 @@ struct ColorDots: View {
     private func dot(_ value: Int?, _ p: Palette, _ name: String) -> some View {
         let on = selection == value
         return Button {
+            Feel.tick()
             withAnimation(Anim.quick) { selection = value }
         } label: {
             ZStack {

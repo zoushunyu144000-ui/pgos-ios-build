@@ -41,6 +41,7 @@ struct MoodButton: View {
                     let on = m?.score == score
                     Button {
                         store.setMood(day, score: on ? nil : score)
+                        Feel.tick()
                         withAnimation(Anim.soft) { bump = true }
                         withAnimation(Anim.soft.delay(0.18)) { bump = false }
                     } label: {

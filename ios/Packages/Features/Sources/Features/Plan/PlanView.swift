@@ -430,6 +430,13 @@ struct WeekBoard: View {
             }
         }
         .animation(reduceMotion ? nil : Anim.follow, value: drag)
+        // Build 27：放下后落到新位置有回弹，加和删也是渐变
+        .animation(reduceMotion ? Anim.fade : Anim.soft, value: store.motionTick)
+        // Build 27：拿起时震一下，拖过每个刻度（15 分钟或换一天）轻轻一下
+        .onChange(of: drag?.id == o.id) { _, now in if now { Feel.haptic(.pick) } }
+        .onChange(of: shown.0 * 10_000 + shown.1 + (drag?.id == o.id && drag?.resize == false ? Int(((drag?.dx ?? 0) / stride).rounded()) * 100_000_000 : 0)) { _, _ in
+            if drag?.id == o.id { Feel.haptic(.step) }
+        }
         .accessibilityLabel("\(o.title) \(Cal.hm(shown.0)) 到 \(Cal.hm(shown.1))")
     }
 

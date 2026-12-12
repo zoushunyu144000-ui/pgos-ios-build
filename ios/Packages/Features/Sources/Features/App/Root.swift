@@ -25,6 +25,7 @@ final class Router {
     /// 提示刚做的修改，带「撤销」（撤销按变更记录还原）
     func say(_ text: String, store: AppStore, undoable: Bool = true, reasonFor: ReasonTarget? = nil) {
         feedback = nil
+        if let k = Feel.kind(forToast: text) { Feel.play(k) }
         toast = ToastMsg(text: text, undo: undoable ? store.data.changes.first?.id : nil, reasonFor: reasonFor)
     }
 
@@ -43,7 +44,8 @@ final class Router {
     /// 直接完成，不打断；底部浮出反馈条，可以点感受、写一句或撤销。
     func complete(_ occurrence: Occ, store: AppStore) {
         guard let change = store.quickComplete(occurrence) else { return }
-        Sounds.play(.done)
+        // 震动由下面 completions 计数的 sensoryFeedback 给，这里只出声
+        Feel.Player.shared.play("done")
         toast = nil
         feedback = FeedbackMsg(key: occurrence.key, title: occurrence.title, undo: change,
                                asksOutcome: store.asksOutcome(occurrence))
@@ -224,6 +226,8 @@ public struct AppRootView: View {
         }
         .animation(Anim.smooth, value: router.toast)
         .animation(Anim.smooth, value: router.feedback)
+        // Build 27：打开任何面板轻轻一下
+        .onChange(of: router.sheet?.id) { _, new in if new != nil { Feel.haptic(.tap) } }
         .sensoryFeedback(.success, trigger: store.data.completions.count) { before, after in
             after > before && pgHapticsEnabled()
         }
