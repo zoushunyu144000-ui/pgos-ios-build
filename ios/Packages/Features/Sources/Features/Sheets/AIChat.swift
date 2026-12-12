@@ -1,4 +1,5 @@
 import enum DesignSystem.Sounds
+import PhotosUI
 import SwiftUI
 
 // MARK: 对话记录（只存在手机本地）
@@ -66,6 +67,10 @@ struct ChatMessage: Codable, Identifiable, Hashable {
     var retry: String? = nil
     /// v6：AI 说了要改、但 App 没法照做的地方（显示在方案卡下面，不藏起来）
     var notes: [String]? = nil
+    /// Build 26：随消息发的图片、文件的名字（显示成小标签）
+    var files: [String]? = nil
+    /// 从图片、文件里读出来的文字（发给 AI，也留着给后面几轮对话用）
+    var extra: String? = nil
 }
 
 /// 一直进行的一段对话；「新对话」清空重来。最多留 60 条。
@@ -120,6 +125,12 @@ struct AIChatView: View {
     @State private var askNew = false
     @State private var askUndo: ChatMessage?
     @FocusState private var typing: Bool
+    /// Build 26：随消息发的图片和文件（在手机上先认出文字）
+    @State private var attachments: [ChatAttachment] = []
+    @State private var reading = 0
+    @State private var showPhotos = false
+    @State private var showFiles = false
+    @State private var photoItems: [PhotosPickerItem] = []
     private var ai: AIAccount { .shared }
 
     private struct Starter: Identifiable {
@@ -127,12 +138,14 @@ struct AIChatView: View {
         let title: String
         let detail: String
         let symbol: String
+        /// 图标底色（Palette.choices 的序号），每张卡一个颜色
+        let tint: Int
     }
     private let starters = [
-        Starter(id: "today", title: "排今天", detail: "把剩下的时间安排好", symbol: "sun.max"),
-        Starter(id: "clash", title: "查查这周哪里撞了", detail: "找出重叠，给出挪法", symbol: "rectangle.on.rectangle"),
-        Starter(id: "dump", title: "理一理脑子里的事", detail: "说出来，我帮你分好放好", symbol: "tray.and.arrow.down"),
-        Starter(id: "goal", title: "拆一个目标", detail: "拆成小步，排进空闲", symbol: "target"),
+        Starter(id: "today", title: "排今天", detail: "把剩下的时间安排好", symbol: "sun.max", tint: 4),
+        Starter(id: "clash", title: "查查这周哪里撞了", detail: "找出重叠，给出挪法", symbol: "rectangle.on.rectangle", tint: 1),
+        Starter(id: "dump", title: "理一理脑子里的事", detail: "说出来，我帮你分好放好", symbol: "tray.and.arrow.down", tint: 2),
+        Starter(id: "goal", title: "拆一个目标", detail: "拆成小步，排进空闲", symbol: "target", tint: 6),
     ]
 
     var body: some View {
@@ -165,6 +178,15 @@ struct AIChatView: View {
         }
         .background(V4.bg)
         .animation(Anim.smooth, value: busy)
+        .photosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 4, matching: .images)
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            photoItems = []
+            loadPhotos(items)
+        }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: AttachmentReader.fileTypes, allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { loadFiles(urls) }
+        }
         .sheet(isPresented: $showConnect) { AIConnectSheet() }
         .sheet(isPresented: $showChanges) { RecentChangesSheet() }
         .confirmationDialog("清空这段对话，重新开始？已经加进日程的事不受影响。", isPresented: $askNew, titleVisibility: .visible) {
@@ -246,8 +268,8 @@ struct AIChatView: View {
                 ForEach(starters) { s in
                     Button { starter(s.id) } label: {
                         VStack(alignment: .leading, spacing: 10) {
-                            Image(systemName: s.symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(V4.brandInk)
-                                .frame(width: 34, height: 34).background(V4.brandSoft, in: Circle())
+                            Image(systemName: s.symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(Palette.choice(s.tint).inkColor())
+                                .frame(width: 38, height: 38).background(Palette.choice(s.tint).blockColor(), in: Circle())
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(s.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink).lineLimit(1).minimumScaleFactor(0.85)
                                 Text(s.detail).font(.system(size: 12)).foregroundStyle(V4.t2).lineLimit(2)
@@ -263,6 +285,26 @@ struct AIChatView: View {
                     .accessibilityIdentifier("ai.starter." + s.id)
                 }
             }
+            Button { showPhotos = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "photo.on.rectangle.angled").font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Palette.choice(0).inkColor())
+                        .frame(width: 38, height: 38).background(Palette.choice(0).blockColor(), in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("发一张课表或行程截图").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
+                        Text("我照着图里的时间排进日程").font(.system(size: 12)).foregroundStyle(V4.t2)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.t3)
+                }
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(V4.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(V4.line))
+            }
+            .buttonStyle(PressStyle())
+            .disabled(!ai.isConnected)
+            .opacity(ai.isConnected ? 1 : 0.45)
+            .accessibilityIdentifier("ai.starter.photo")
             Text("AI 给的方案要你确认才会写进日程，改过的都能撤销。").font(V4Font.meta).foregroundStyle(V4.t3)
         }
         .padding(.top, 8)
@@ -291,10 +333,20 @@ struct AIChatView: View {
         if m.role == .me {
             HStack {
                 Spacer(minLength: 56)
-                Text(m.text).font(.system(size: 16)).foregroundStyle(V4.ink)
-                    .padding(.horizontal, 15).padding(.vertical, 10)
-                    .background(V4.brandSoft, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .textSelection(.enabled)
+                VStack(alignment: .trailing, spacing: 6) {
+                    if let files = m.files, !files.isEmpty {
+                        ForEach(Array(files.enumerated()), id: \.offset) { _, f in
+                            Label(f, systemImage: "paperclip").font(.system(size: 13, weight: .medium)).foregroundStyle(V4.t2)
+                                .lineLimit(1)
+                                .padding(.horizontal, 10).frame(height: 28)
+                                .background(V4.soft, in: Capsule())
+                        }
+                    }
+                    Text(m.text).font(.system(size: 16)).foregroundStyle(V4.ink)
+                        .padding(.horizontal, 15).padding(.vertical, 10)
+                        .background(V4.brandSoft, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .textSelection(.enabled)
+                }
             }
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         } else {
@@ -457,7 +509,8 @@ struct AIChatView: View {
         var out = days.map { d -> ProposalGroup in
             let date = Cal.date(d)
             let today = Cal.key(store.now)
-            let title = (d == today ? "今天 · " : d == Cal.key(Cal.add(store.now, days: 1)) ? "明天 · " : "") + "周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.md(date))"
+            // 不写「今天 / 明天」：旧消息过了半夜再看会说错，只写星期和日期
+            let title = "周\(Cal.dayNames[Cal.weekday(date)]) \(Cal.md(date))" + (d < today ? "（已过）" : "")
             let ts = tasks.filter { dayOf($0) == d }
             func hasTime(_ t: ChatTask) -> Bool { t.kind == .delete || t.kind == .skip ? t.fromStart != nil : t.start != nil }
             let timed = ts.filter(hasTime)
@@ -581,31 +634,145 @@ struct AIChatView: View {
 
     // MARK: 输入
 
+    private var canSend: Bool {
+        ai.isConnected && !busy && reading == 0
+            && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+    }
+
     private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField(ai.isConnected ? "想做什么，或者哪里卡住了…" : "连接 AI 后可用", text: $text, axis: .vertical)
-                .font(.system(size: 16)).focused($typing).lineLimit(1...5)
-                .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 12)
-                .disabled(!ai.isConnected)
-                .accessibilityIdentifier("ai.input")
-            let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            Button { send() } label: {
-                Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(empty || busy ? V4.t3 : V4.ink, in: Circle())
-                    .frame(width: V4.touchTarget, height: V4.touchTarget)
+        VStack(spacing: 8) {
+            if !log.messages.isEmpty && !busy && text.isEmpty && attachments.isEmpty && reading == 0 && ai.isConnected {
+                quickChips
             }
-            .buttonStyle(.plain)
-            .disabled(empty || busy || !ai.isConnected)
-            .accessibilityLabel("发送")
-            .accessibilityIdentifier("ai.send")
+            VStack(alignment: .leading, spacing: 0) {
+                if !attachments.isEmpty || reading > 0 {
+                    attachmentStrip.padding(.horizontal, 10).padding(.top, 10)
+                }
+                HStack(alignment: .bottom, spacing: 2) {
+                    Menu {
+                        Button { showPhotos = true } label: { Label("照片", systemImage: "photo.on.rectangle") }
+                        Button { showFiles = true } label: { Label("文件（PDF、文字）", systemImage: "doc") }
+                    } label: {
+                        Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
+                            .frame(width: 34, height: 34).background(V4.soft, in: Circle())
+                            .frame(width: V4.touchTarget, height: V4.touchTarget)
+                    }
+                    .disabled(!ai.isConnected || busy || attachments.count >= 6)
+                    .accessibilityLabel("添加图片或文件")
+                    .accessibilityIdentifier("ai.attach")
+                    TextField(ai.isConnected ? (attachments.isEmpty ? "想做什么，或者哪里卡住了…" : "说说要怎么排（可不写）") : "连接 AI 后可用",
+                              text: $text, axis: .vertical)
+                        .font(.system(size: 16)).focused($typing).lineLimit(1...5)
+                        .padding(.leading, 2).padding(.trailing, 6).padding(.vertical, 12)
+                        .disabled(!ai.isConnected)
+                        .accessibilityIdentifier("ai.input")
+                    Button { send() } label: {
+                        Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(canSend ? V4.brand : V4.t3.opacity(0.6), in: Circle())
+                            .frame(width: V4.touchTarget, height: V4.touchTarget)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .accessibilityLabel("发送")
+                    .accessibilityIdentifier("ai.send")
+                }
+                .padding(.leading, 2).padding(.trailing, 2)
+            }
+            .background(V4.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(V4.line))
+            .shadow(color: .black.opacity(0.05), radius: 10, y: 2)
+            .padding(.horizontal, 12)
         }
-        .padding(.trailing, 2)
-        .background(V4.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(V4.line))
-        .shadow(color: .black.opacity(0.05), radius: 10, y: 2)
-        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 8)
+        .padding(.top, 6).padding(.bottom, 8)
         .background(V4.bg)
+        .animation(Anim.smooth, value: attachments)
+    }
+
+    /// 对话进行中也能一点就问的几句（像 Tiimo 那样，不用每次都打字）
+    private var quickChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                quickChip("排今天剩下的时间", "sun.max") { text = "帮我排一下今天剩下的时间"; send() }
+                quickChip("这周哪里撞了", "rectangle.on.rectangle") { text = "查查这周哪里撞了，帮我挪开"; send() }
+                quickChip("发一张课表", "photo") { showPhotos = true }
+            }
+            .padding(.horizontal, 12)
+        }
+        .accessibilityIdentifier("ai.quickChips")
+    }
+
+    private func quickChip(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).font(.system(size: 13.5, weight: .medium)).foregroundStyle(V4.ink)
+                .padding(.horizontal, 12).frame(height: 34)
+                .background(V4.card, in: Capsule())
+                .overlay(Capsule().strokeBorder(V4.line))
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    private var attachmentStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(attachments) { a in
+                    HStack(spacing: 6) {
+                        if let d = a.thumbnail, let img = UIImage(data: d) {
+                            Image(uiImage: img).resizable().scaledToFill().frame(width: 30, height: 30)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        } else {
+                            Image(systemName: a.symbol).font(.system(size: 14)).foregroundStyle(V4.t2).frame(width: 30, height: 30)
+                        }
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(a.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(V4.ink).lineLimit(1)
+                            Text(a.isEmpty ? "没读出文字" : "读出 \(a.text.count) 字").font(.system(size: 11))
+                                .foregroundStyle(a.isEmpty ? V4.warn : V4.t3)
+                        }
+                        .frame(maxWidth: 110, alignment: .leading)
+                        Button { attachments.removeAll { $0.id == a.id } } label: {
+                            Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(V4.t2)
+                                .frame(width: 22, height: 22).background(V4.card, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("去掉 \(a.name)")
+                    }
+                    .padding(5).padding(.trailing, 2)
+                    .background(V4.soft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                if reading > 0 {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("在读图里的字…").font(.system(size: 12.5)).foregroundStyle(V4.t2)
+                    }
+                    .padding(.horizontal, 10).frame(height: 40)
+                    .background(V4.soft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+        }
+        .accessibilityIdentifier("ai.attachments")
+    }
+
+    private func loadPhotos(_ items: [PhotosPickerItem]) {
+        for item in items.prefix(max(0, 6 - attachments.count)) {
+            reading += 1
+            Task {
+                defer { reading -= 1 }
+                guard let data = try? await item.loadTransferable(type: Data.self) else { return }
+                let a = await AttachmentReader.image(data, name: "图片 \(attachments.count + 1)")
+                attachments.append(a)
+            }
+        }
+    }
+
+    private func loadFiles(_ urls: [URL]) {
+        for url in urls.prefix(max(0, 6 - attachments.count)) {
+            reading += 1
+            Task {
+                defer { reading -= 1 }
+                let a = await AttachmentReader.file(url)
+                attachments.append(a)
+            }
+        }
     }
 
     private func starter(_ id: String) {
@@ -627,13 +794,19 @@ struct AIChatView: View {
     }
 
     private func send() {
-        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty, !busy else { return }
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let files = attachments
+        guard !typed.isEmpty || !files.isEmpty, !busy, reading == 0 else { return }
+        let input = typed.isEmpty ? "帮我看看附件里的安排，照着排进日程" : typed
+        let extra = files.isEmpty ? nil : AttachmentReader.prompt(files)
         text = ""
+        attachments = []
         typing = false
         let history = Array(log.messages.suffix(10))
-        withAnimation(Anim.smooth) { log.append(ChatMessage(role: .me, text: input)) }
-        run(input, history: history)
+        withAnimation(Anim.smooth) {
+            log.append(ChatMessage(role: .me, text: input, files: files.isEmpty ? nil : files.map(\.name), extra: extra))
+        }
+        run(input + (extra.map { "\n\n" + $0 } ?? ""), history: history)
     }
 
     private func retry(_ m: ChatMessage, _ input: String) {
@@ -674,10 +847,12 @@ struct AIChatView: View {
 
     // MARK: 发给 AI 的背景
 
-    /// 接下来 7 天里能被 AI 挪或删的单次的事（事项和约定），按天、按时间排好；编号就是在数组里的位置（#0、#1…）
+    /// 能被 AI 挪或删的单次的事（事项和约定），按天、按时间排好；编号就是在数组里的位置（#0、#1…）
+    /// Build 26：从昨天看到 3 周后，你点错到下周的约定 AI 也看得到
+    private static let refDays = -1..<21
     private var refs: [Occ] {
         let today = Cal.cal.startOfDay(for: store.now)
-        return (0..<7).flatMap { i in
+        return Self.refDays.flatMap { i in
             store.day(Cal.add(today, days: i)).items
                 .filter { ($0.kind == .task || $0.kind == .appt) && !store.isDone($0.key) }
                 .sorted { $0.start < $1.start }
@@ -746,7 +921,10 @@ struct AIChatView: View {
         let today = Cal.cal.startOfDay(for: now)
         let m = Cal.minute(now)
         let refs = refs, fixed = fixedBlocks, loose = looseTasks
-        var lines = ["今天 \(Cal.key(now)) 周\(Cal.dayNames[Cal.weekday(now)])，现在 \(Cal.hm(m))。每天 \(Cal.hm(store.awake.0)) 起床，\(Cal.hm(store.awake.1)) 睡觉。"]
+        var lines = ["今天 \(Cal.key(now)) 周\(Cal.dayNames[Cal.weekday(now)])（\(Cal.md(now))），现在 \(Cal.hm(m))。每天 \(Cal.hm(store.awake.0)) 起床，\(Cal.hm(store.awake.1)) 睡觉。"]
+        if m < 5 * 60 {
+            lines.append("现在是凌晨：用户说的「今天」就是 \(Cal.key(now))，「昨天」是 \(Cal.key(Cal.add(now, days: -1)))。")
+        }
         lines.append("每周固定行程（F编号）：" + (fixed.isEmpty ? "没有" : fixed.enumerated().map { i, b in
             "F\(i) \(b.title) \(Self.weeklyText(b.days)) \(Cal.hm(b.start))–\(Cal.hm(b.end))"
         }.joined(separator: "；")))
@@ -769,6 +947,20 @@ struct AIChatView: View {
             if !busy.isEmpty {
                 lines.append("  其他日历里的事（忙，不能改，排时间要避开）：" + busy.prefix(8).map { "\(Cal.hm($0.start))–\(Cal.hm($0.end)) \($0.title)" }.joined(separator: "；"))
             }
+        }
+        // 昨天和 7 天以后的单次约定、事项也给 AI（不给每周固定，太长）
+        let others = Self.refDays.filter { $0 < 0 || $0 >= 7 }.compactMap { i -> String? in
+            let d = Cal.add(today, days: i)
+            let k = Cal.key(d)
+            let items = refs.enumerated().filter { $0.element.day == k }
+            guard !items.isEmpty else { return nil }
+            return "\(k) 周\(Cal.dayNames[Cal.weekday(d)])" + (i < 0 ? "（昨天）" : "") + "：" + items.map { n, o in
+                "#\(n) \(Cal.hm(o.start))–\(Cal.hm(o.end)) \(o.title)（\(kindName(o))）"
+            }.joined(separator: "；")
+        }
+        if !others.isEmpty {
+            lines.append("其他日子里的单次约定和事项：")
+            lines.append(contentsOf: others)
         }
         lines.append("还没定几点的事（T编号）：" + (loose.isEmpty ? "没有" : loose.enumerated().map { i, t in
             var s = "T\(i) \(t.title)"
@@ -832,6 +1024,10 @@ struct AIChatView: View {
           用户说某件事是固定的，而它已经在 T 或 # 里，用 changes 的 weekly 把它变过去，不要再新建一个；同一件事有好几条的，留一条，其余 delete。
           用户说「今天/今晚/这次不上了」，对 F 用 skip，不要用 delete。用户说以后都不要了，才 delete。
           只有用户说了才删除；你自己挑的时间不要和别的安排重叠。
+          用户只说「今天要做 / 今天把这几件做了」、没说几点的，start 一律给 null，放进那天的要做清单；不要自己给它们安排几点。只有用户说了几点、或者明确要你排时间，才填 start。
+          用户问某个时间有没有事、约过什么，要看背景里所有的安排（约定、事项、每周固定、其他日历、其他日子），不能只看每周固定。找到在别的日子，就直接说是哪天。
+          说日期写成「12月12日周六」这样，不要只说「明天」「后天」。
+          用户发来的图片、文件，App 已经把里面的文字读出来附在后面；照里面的日期、时间、事情来排，看不清的地方在 reply 里问。
         返回 {"reply":"","points":[],"tasks":[],"weekly":[],"changes":[]}
         例：用户说「早课周一到周五 6 点到 7 点，是固定的；今晚灵性课不上」，背景里 T3 是早课、F1 是灵性课，就回：
         {"reply":"早课改成每个工作日 6:00 固定，今晚灵性课不上。","points":[],"tasks":[],"weekly":[],"changes":[{"id":"T3","action":"weekly","days":[1,2,3,4,5],"start":"06:00","end":"07:00"},{"id":"F1","action":"skip","day":"\(today)"}]}
@@ -841,6 +1037,7 @@ struct AIChatView: View {
     private func ask(_ c: AIClient, _ input: String, history: [ChatMessage]) async throws -> ChatMessage {
         let past = history.map { msg -> String in
             var s = (msg.role == .me ? "用户：" : "助手：") + msg.text
+            if let e = msg.extra { s += "\n（那次附件里的文字：" + String(e.prefix(800)) + "）" }
             if let t = msg.tasks, !t.isEmpty {
                 let done = msg.state == .added ? "（用户确认了）" : msg.state == .open ? "（还没确认）" : "（没采用）"
                 s += " [方案\(done)：" + t.map { "\(Self.verb($0))\($0.title)" }.joined(separator: "、") + "]"

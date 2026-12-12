@@ -26,6 +26,8 @@ struct TemplateBlock: Codable, Sendable, Identifiable, Hashable {
     var start: Int
     var end: Int
     var goalID: UUID?
+    /// 自己挑的颜色（Palette.choices 的序号）；nil 用默认
+    var color: Int? = nil
 }
 
 /// 本周（或某一天）的外部约定，只放进那一天，不改模板
@@ -40,6 +42,8 @@ struct Appointment: Codable, Sendable, Identifiable, Hashable {
     var reminder: String? = nil
     /// 提前几分钟提醒；nil 用设置里的默认
     var remindBefore: Int? = nil
+    /// 自己挑的颜色（Palette.choices 的序号）；nil 用默认
+    var color: Int? = nil
 }
 
 enum StageStatus: String, Codable, Sendable { case planned, active, accepted }
@@ -160,6 +164,8 @@ struct TaskItem: Codable, Sendable, Identifiable, Hashable {
     var remindBefore: Int? = nil
     /// 被往后挪过几次（拖到更晚、延期都算），给 AI 分析用；旧数据为 nil
     var deferCount: Int? = nil
+    /// 自己挑的颜色（Palette.choices 的序号）；nil 用默认
+    var color: Int? = nil
 }
 
 /// 自己建的清单：名字、图标随便取，条目可选填预计时长、截止日期。

@@ -4,6 +4,7 @@ import Charts
 private enum ReviewRange: String, CaseIterable {
     case day = "日"
     case week = "周"
+    case month = "月"
 }
 
 /// 回顾（图表版）：三个大数字 + 三张图，不放说明文字；反思放在右上角的笔按钮里。
@@ -48,6 +49,8 @@ struct ReviewView: View {
                             .accessibilityLabel("我的下一步：" + reflection.nextStep)
                     }
                 }
+                // Build 26：周、月都能看到这个月每天的心情
+                if range != .day { moodMonth(range == .month ? days[0] : days[min(3, days.count - 1)]) }
             }
             .padding(.horizontal, V4.pad).padding(.top, 8).padding(.bottom, V4.navigationClearance)
         }
@@ -63,6 +66,12 @@ struct ReviewView: View {
 
     private var periodDays: [Date] {
         if range == .day { return [Cal.add(Cal.cal.startOfDay(for: store.now), days: offset)] }
+        if range == .month {
+            let thisMonth = Cal.cal.date(from: Cal.cal.dateComponents([.year, .month], from: store.now)) ?? store.now
+            let first = Cal.cal.date(byAdding: .month, value: offset, to: thisMonth) ?? thisMonth
+            let count = Cal.cal.range(of: .day, in: .month, for: first)?.count ?? 30
+            return (0..<count).map { Cal.add(first, days: $0) }
+        }
         let monday = store.monday(offset: offset)
         return (0..<7).map { Cal.add(monday, days: $0) }
     }
@@ -79,12 +88,12 @@ struct ReviewView: View {
                 Picker("范围", selection: $range) {
                     ForEach(ReviewRange.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .pickerStyle(.segmented).frame(width: 92)
+                .pickerStyle(.segmented).frame(width: 132)
                 Spacer()
-                RoundButton(symbol: "chevron.left", label: range == .day ? "前一天" : "上一周") { offset -= 1 }
+                RoundButton(symbol: "chevron.left", label: range == .day ? "前一天" : range == .week ? "上一周" : "上个月") { offset -= 1 }
                 Text(periodTitle).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(V4.ink)
                     .frame(minWidth: 48)
-                RoundButton(symbol: "chevron.right", label: range == .day ? "后一天" : "下一周") { offset += 1 }
+                RoundButton(symbol: "chevron.right", label: range == .day ? "后一天" : range == .week ? "下一周" : "下个月") { offset += 1 }
                     .disabled(offset >= 0).opacity(offset >= 0 ? 0.45 : 1)
             }
         }
@@ -95,7 +104,84 @@ struct ReviewView: View {
             let day = periodDays[0]
             return offset == 0 ? "今天" : Cal.md(day)
         }
+        if range == .month { return offset == 0 ? "本月" : offset == -1 ? "上个月" : "\(Cal.month(periodDays[0]))月" }
         return offset == 0 ? "本周" : offset == -1 ? "上周" : "\(Cal.md(periodDays[0]))起"
+    }
+
+    // MARK: 这个月的心情：像日历一样一格一天，记过的那天是那张脸和颜色
+
+    private struct MoodCell: Identifiable {
+        let id: String
+        let date: Date?
+        let header: String?
+    }
+
+    private func moodColor(_ score: Int) -> Palette {
+        switch score {
+        case ...1: Palette.choice(5)
+        case 2: Palette.choice(4)
+        case 3: Palette.choice(8)
+        case 4: Palette.choice(2)
+        default: Palette.choice(0)
+        }
+    }
+
+    private func moodMonth(_ anchor: Date) -> some View {
+        let first = Cal.cal.date(from: Cal.cal.dateComponents([.year, .month], from: anchor)) ?? anchor
+        let count = Cal.cal.range(of: .day, in: .month, for: first)?.count ?? 30
+        let lead = Cal.weekday(first)
+        let today = Cal.key(store.now)
+        let cells: [MoodCell] = (0..<7).map { MoodCell(id: "h\($0)", date: nil, header: Cal.dayNames[$0]) }
+            + (0..<lead).map { MoodCell(id: "e\($0)", date: nil, header: nil) }
+            + (0..<count).map { i in let d = Cal.add(first, days: i); return MoodCell(id: Cal.key(d), date: d, header: nil) }
+        let scores = (0..<count).compactMap { store.mood(Cal.key(Cal.add(first, days: $0)))?.score }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                CapTitle(text: "\(Cal.month(first))月的心情")
+                Spacer()
+                Text(scores.isEmpty ? "还没记" : "记了 \(scores.count) 天").font(V4Font.meta).foregroundStyle(V4.t2)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
+                ForEach(cells) { c in
+                    if let h = c.header {
+                        Text(h).font(.system(size: 11)).foregroundStyle(V4.t3)
+                    } else if let d = c.date {
+                        let k = Cal.key(d)
+                        let m = store.mood(k)
+                        ZStack {
+                            Circle().fill(m.map { moodColor($0.score).blockColor() } ?? V4.soft)
+                            if let m {
+                                Text(m.face).font(.system(size: 16))
+                            } else {
+                                Text("\(Cal.dayNumber(d))").font(.system(size: 11.5)).monospacedDigit()
+                                    .foregroundStyle(k > today ? V4.t3.opacity(0.5) : V4.t3)
+                            }
+                            if k == today { Circle().strokeBorder(V4.brand, lineWidth: 1.5) }
+                        }
+                        .frame(width: 34, height: 34)
+                        .accessibilityLabel("\(Cal.md(d))" + (m.map { "，" + DayMood.names[max(1, min(5, $0.score)) - 1] } ?? "，没记"))
+                    } else {
+                        Color.clear.frame(height: 34)
+                    }
+                }
+            }
+            if !scores.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach((1...5).reversed(), id: \.self) { sc in
+                        let n = scores.filter { $0 == sc }.count
+                        if n > 0 {
+                            HStack(spacing: 3) {
+                                Text(DayMood.faces[sc - 1]).font(.system(size: 13))
+                                Text("\(n) 天").font(V4Font.meta).monospacedDigit().foregroundStyle(V4.t2)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(14).v4Card(16)
+        .accessibilityIdentifier("review.moodMonth")
     }
 
     // MARK: 三个数：完成几件、目标时间做了多少、心情

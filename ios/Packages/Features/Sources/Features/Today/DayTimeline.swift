@@ -38,8 +38,8 @@ struct DayTimeline: View {
         }
         let todo = store.dayList(key)
         let due = primary && isToday ? dueSoon : []
-        // 「今天要做」放在最后一段空闲（一般是晚上）下面；没有空闲就放在最后
-        let anchor = todo.isEmpty ? nil : (gaps.last.map { "free\($0.0)" } ?? rows(items, gaps).last?.id)
+        // Build 26：「今天要做」放在接下来第一段空闲下面（放在最后一段时要滑到底才看得到）；没有空闲就放在时间线最上面
+        let anchor = todo.isEmpty ? nil : gaps.first.map { "free\($0.0)" }
 
         if primary, let f = store.data.focus, !router.showFocus {
             Button { router.showFocus = true } label: {
@@ -58,7 +58,7 @@ struct DayTimeline: View {
         if !items.isEmpty {
             DayStrip(segments: items.map { o in
                 DayStrip.Segment(id: o.id, start: o.start, end: o.end,
-                                 color: o.kind == .life ? V4.soft : store.palette(for: o).blockColor(),
+                                 color: o.kind == .life && o.color == nil ? V4.soft : store.palette(for: o).blockColor(),
                                  ink: store.palette(for: o).inkColor(),
                                  label: o.kind == .life ? "" : o.title)
             }, awake: store.awake, nowMin: isToday ? nowMin : nil,
@@ -68,6 +68,7 @@ struct DayTimeline: View {
         }
 
         if !items.isEmpty || !gaps.isEmpty {
+            if !todo.isEmpty && anchor == nil { dayListBlock(todo, gaps: gaps, nowMin: nowMin) }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(rows(items, gaps), id: \.id) { row in
                     rowView(row, current: current, nowMin: nowMin, key: key)

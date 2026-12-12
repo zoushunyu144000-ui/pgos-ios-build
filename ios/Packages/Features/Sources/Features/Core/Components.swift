@@ -636,3 +636,43 @@ struct ToastView: View {
         .accessibilityIdentifier("toast")
     }
 }
+
+
+/// 一排颜色圆点：第一个是「默认」，其余是 Palette.choices。点一下就换。
+struct ColorDots: View {
+    @Binding var selection: Int?
+    /// 默认颜色长什么样（不同种类默认不一样）
+    var fallback: Palette
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                dot(nil, fallback, "默认")
+                ForEach(Palette.choices.indices, id: \.self) { i in
+                    dot(i, Palette.choices[i], Palette.choiceNames[i])
+                }
+            }
+            .padding(.vertical, 4).padding(.horizontal, 2)
+        }
+        .accessibilityIdentifier("color.dots")
+    }
+
+    private func dot(_ value: Int?, _ p: Palette, _ name: String) -> some View {
+        let on = selection == value
+        return Button {
+            withAnimation(Anim.quick) { selection = value }
+        } label: {
+            ZStack {
+                Circle().fill(p.blockColor()).frame(width: 28, height: 28)
+                Circle().stroke(p.inkColor().opacity(0.25), lineWidth: 0.5).frame(width: 28, height: 28)
+                if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(p.inkColor()) }
+                if value == nil && !on { Text("默").font(.system(size: 10, weight: .medium)).foregroundStyle(p.inkColor()) }
+            }
+            .frame(width: 36, height: 36)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name + (on ? "，已选" : ""))
+        .accessibilityIdentifier("color." + (value.map(String.init) ?? "default"))
+    }
+}

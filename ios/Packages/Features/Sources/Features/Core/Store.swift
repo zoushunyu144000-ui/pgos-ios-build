@@ -205,12 +205,35 @@ final class AppStore {
     var completedGoals: [Goal] { data.goals.filter { $0.status == .done }.sorted { $0.priority < $1.priority } }
 
     func palette(for o: Occ) -> Palette {
+        if let c = o.color { return Palette.choice(c) }
         switch o.kind {
         case .fixed: .fixed
         case .appt: .appt
         case .task: .task
-        case .life: .fixed
+        case .life: .life
         case .grow: Palette.goal(goal(o.goalID)?.color ?? 0)
+        }
+    }
+
+    /// 这段安排现在用的颜色序号（nil = 默认）
+    func colorChoice(for o: Occ) -> Int? {
+        if o.key.hasPrefix("b:") { return data.blocks.first { $0.id == o.sourceID }?.color }
+        if o.key.hasPrefix("a:") { return data.appointments.first { $0.id == o.sourceID }?.color }
+        if o.key.hasPrefix("t:") { return data.tasks.first { $0.id == o.sourceID }?.color }
+        return nil
+    }
+
+    /// 换颜色：每周固定的整条一起换，约定和事项只换这一件。可撤销。
+    func setColor(_ o: Occ, _ c: Int?) {
+        if o.key.hasPrefix("b:"), var b = data.blocks.first(where: { $0.id == o.sourceID }) {
+            b.color = c
+            commit("换颜色", upserts: [.block(b)])
+        } else if o.key.hasPrefix("a:"), var a = data.appointments.first(where: { $0.id == o.sourceID }) {
+            a.color = c
+            commit("换颜色", upserts: [.appointment(a)])
+        } else if o.key.hasPrefix("t:"), var t = data.tasks.first(where: { $0.id == o.sourceID }) {
+            t.color = c
+            commit("换颜色", upserts: [.task(t)])
         }
     }
 
@@ -580,9 +603,9 @@ final class AppStore {
 
     /// 把已有或新建清单条目放入真实空档。保留原清单 ID，不复制条目；整笔变更可撤销。
     @discardableResult
-    func scheduleTask(_ task: TaskItem, day: String, start: Int, minutes: Int) -> Bool {
-        guard task.doneAt == nil, minutes >= SlotMath.snap,
-              minutes <= freeMinutes(day: day, start: start, excluding: task.id) else { return false }
+    func scheduleTask(_ task: TaskItem, day: String, start: Int, minutes: Int, allowOverlap: Bool = false) -> Bool {
+        guard task.doneAt == nil, minutes >= SlotMath.snap, start + minutes <= 24 * 60,
+              allowOverlap || minutes <= freeMinutes(day: day, start: start, excluding: task.id) else { return false }
         var scheduled = task
         scheduled.day = day
         scheduled.start = start
@@ -596,10 +619,10 @@ final class AppStore {
 
     /// 空档里的一次约定或休息。与已有安排重叠时拒绝写入。
     @discardableResult
-    func scheduleAppointment(_ appointment: Appointment) -> Bool {
+    func scheduleAppointment(_ appointment: Appointment, allowOverlap: Bool = false) -> Bool {
         let minutes = appointment.end - appointment.start
-        guard minutes >= SlotMath.snap,
-              minutes <= freeMinutes(day: appointment.day, start: appointment.start, excluding: appointment.id) else { return false }
+        guard minutes >= SlotMath.snap, appointment.end <= 24 * 60,
+              allowOverlap || minutes <= freeMinutes(day: appointment.day, start: appointment.start, excluding: appointment.id) else { return false }
         commit("约定：\(appointment.title)", upserts: [.appointment(appointment)])
         return true
     }

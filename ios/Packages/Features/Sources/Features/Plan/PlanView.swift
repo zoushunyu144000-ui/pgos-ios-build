@@ -69,7 +69,7 @@ struct PlanView: View {
                                   router.say("已改到 \(Cal.md(day)) \(Cal.hm(start))–\(Cal.hm(end))", store: store)
                               }
                           })
-            Text("点日期看那一天 · 点空白加事 · 长按色块拖动").font(.system(size: 11)).foregroundStyle(V4.t3)
+            Text("点日期看那一天 · 点空白加事 · 长按色块拖动 · 点色块可换颜色").font(.system(size: 11)).foregroundStyle(V4.t3)
                 .frame(maxWidth: .infinity)
         }
     }
@@ -187,7 +187,6 @@ struct WeekBoard: View {
     var onMove: (Occ, Date, Int, Int) -> Void
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
-    @State private var sel: (col: Int, a: Int, b: Int)?
     @State private var drag: BlockDrag?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let gutter: CGFloat = 30
@@ -208,8 +207,8 @@ struct WeekBoard: View {
         let last = min(24 * 60, ((max(aw.1, items.map(\.end).max() ?? aw.1) + 59) / 60) * 60)
         let band = WeekAxis.commonBand(week.map { $0.1 })
         let base = WeekAxis(first: first, last: last, band: band, hourH: baseHourH, bandH: baseBandH)
-        // 屏幕还有空就按比例放大（最多 2.5 倍），格子撑到底部导航上面
-        let scale = gridHeight > base.height ? min(2.5, gridHeight / max(1, base.height)) : 1
+        // Build 26：按屏幕高度缩放，一屏放下整周（最小 0.6 倍，再小就看不清；放不下时整页可以上下滑）
+        let scale = gridHeight > 0 ? min(2.5, max(0.6, gridHeight / max(1, base.height))) : 1
         return WeekAxis(first: first, last: last, band: band, hourH: baseHourH * scale, bandH: baseBandH * scale)
     }
 
@@ -280,28 +279,8 @@ struct WeekBoard: View {
                             recordProbe(kind: "tap", x: p.x, y: p.y, column: i, minute: m, called: true)
                             onSlot(QuickSlot(day: Cal.key(week[i].0), start: m))
                         }
-                        .gesture(
-                            LongPressGesture(minimumDuration: 0.4)
-                                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-                                .onChanged { v in
-                                    guard case .second(true, let d?) = v else { return }
-                                    let a = ax.minute(forY: d.startLocation.y)
-                                    guard let i = SlotMath.column(forX: d.startLocation.x - gutter, columnWidth: colW, spacing: spacing), i < week.count else { return }
-                                    let b = ax.minute(forY: d.location.y)
-                                    sel = (i, min(a, b), max(a, b) + SlotMath.snap)
-                                }
-                                .onEnded { v in
-                                    defer { sel = nil }
-                                    guard case .second(true, let d?) = v, let s = sel else { return }
-                                    // 手指拖出当天这一列就算取消
-                                    let endCol = SlotMath.column(forX: d.location.x - gutter, columnWidth: colW, spacing: spacing)
-                                    guard endCol == s.col else { return }
-                                    recordProbe(kind: "press", x: d.location.x, y: d.location.y, column: s.col, minute: s.a, called: true)
-                                    onSlot(QuickSlot(day: Cal.key(week[s.col].0), start: s.a, end: min(s.b, 24 * 60)))
-                                }
-                        )
                         .accessibilityElement()
-                        .accessibilityLabel("本周空白时间，点一下新增，长按拖动框选一段")
+                        .accessibilityLabel("本周空白时间，点一下新增")
                         .accessibilityIdentifier("plan.weekBlank")
                         .accessibilityAction {
                             let preferred = week.firstIndex { Cal.key($0.0) == today } ?? 0
@@ -314,15 +293,6 @@ struct WeekBoard: View {
                         .accessibilityElement()
                         .accessibilityLabel(router.weekTapProbe)
                         .accessibilityIdentifier("plan.weekTapProbe")
-                    if let s = sel {
-                        RoundedRectangle(cornerRadius: 6).fill(V4.brand.opacity(0.22))
-                            .overlay(alignment: .topLeading) {
-                                Text("\(Cal.hm(s.a))–\(Cal.hm(s.b))").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(V4.brandInk).padding(2)
-                            }
-                            .frame(width: colW, height: max(8, ax.y(s.b) - ax.y(s.a)))
-                            .offset(x: gutter + CGFloat(s.col) * columnStride, y: ax.y(s.a))
-                            .allowsHitTesting(false)
-                    }
                     ForEach(Array(week.enumerated()), id: \.element.0) { i, day in
                         let x = gutter + CGFloat(i) * columnStride
                         if Cal.key(day.0) == today {
@@ -371,19 +341,19 @@ struct WeekBoard: View {
         let p = store.palette(for: o)
         let w = o.half ? colW / 2 : colW
         let life = o.kind == .life
-        // 生活块很淡、不加框；其他块至少 18pt 高，保证放得下一行字（上班时间里插进去的约定也看得到名字）
-        let h = max(life ? 4 : 18, ax.y(shown.1) - ax.y(shown.0) - 2)
+        // 块至少 14pt 高，保证放得下一行字（上班时间里插进去的约定也看得到名字）
+        let h = max(life ? 10 : 14, ax.y(shown.1) - ax.y(shown.0) - 2)
         let soft = life || o.kind == .fixed
         let movable = o.kind == .appt || o.kind == .task
         // 生活块的名字只在第一天写一次，后面几天同样的就不写，画面干净
         let sameAsYesterday = life && col > 0 && week[col - 1].1.contains { $0.kind == .life && $0.title == o.title && $0.start == o.start }
-        let fontSize: CGFloat = life ? 10.5 : (h >= 30 ? 12 : 11)
+        let fontSize: CGFloat = h >= 30 ? 12 : h >= 16 ? 11 : 9.5
         let lineH = fontSize * 1.25
         let lines = max(1, min(3, Int((h - 4) / lineH)))
         let perLine = max(1, Int((w - 5) / fontSize))
         let label = ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: min(8, h / 2), style: .continuous)
-                .fill(o.kind == .fixed ? Palette.fixed.blockColor() : life ? V4.lifeFill.opacity(0.45) : p.blockColor())
+                .fill(life ? p.blockColor().opacity(0.85) : p.blockColor())
             if w >= 16 && h >= 9 && !sameAsYesterday {
                 VStack(alignment: .leading, spacing: 0) {
                     // 放不下就换行，最多三行；按格子宽度截字，不出现省略号
@@ -396,7 +366,7 @@ struct WeekBoard: View {
                         Text("\(Cal.hm(shown.0))–\(Cal.hm(shown.1))").font(.system(size: 10.5))
                     }
                 }
-                .foregroundStyle(life ? V4.t3 : soft ? V4.t2 : p.inkColor())
+                .foregroundStyle(p.inkColor())
                 .padding(.horizontal, 2.5).padding(.top, h >= 24 ? 3 : 0)
                 .frame(maxWidth: .infinity, maxHeight: o.kind == .fixed || h < 24 ? .infinity : nil,
                        alignment: o.kind == .fixed ? .center : h < 24 ? .leading : .topLeading)
@@ -436,13 +406,19 @@ struct WeekBoard: View {
                             Capsule().fill(p.inkColor().opacity(0.42)).frame(width: min(22, w - 4), height: 4).padding(.bottom, 2)
                                 .frame(width: w, height: 18)
                                 .contentShape(Rectangle())
+                                // Build 26：拖下沿也要先按住一下，不然手指从块上往上滑会被当成改时长，整页滑不动
                                 .gesture(
-                                    DragGesture(minimumDistance: 4)
-                                        .onChanged { drag = BlockDrag(id: o.id, dx: 0, dy: $0.translation.height, resize: true) }
-                                        .onEnded { movement in
+                                    LongPressGesture(minimumDuration: 0.2)
+                                        .sequenced(before: DragGesture(minimumDistance: 0))
+                                        .onChanged { value in
+                                            guard case .second(true, let movement) = value else { return }
+                                            drag = BlockDrag(id: o.id, dx: 0, dy: movement?.translation.height ?? 0, resize: true)
+                                        }
+                                        .onEnded { value in
+                                            defer { drag = nil }
+                                            guard case .second(true, let movement?) = value else { return }
                                             let time = ax.resized(start: o.start, end: o.end, deltaY: movement.translation.height)
                                             onMove(o, week[col].0, time.0, time.1)
-                                            drag = nil
                                         }
                                 )
                         }
@@ -477,8 +453,8 @@ struct WeekBoard: View {
 struct Legend: View {
     var body: some View {
         HStack(spacing: 12) {
-            item(V4.weekFixed, "固定")
-            item(V4.lifeFill, "生活")
+            item(Palette.fixed.blockColor(), "固定")
+            item(Palette.life.blockColor(), "生活")
             item(Palette.goal(0).blockColor(), "目标")
             item(Palette.appt.blockColor(), "约定")
             item(Palette.task.blockColor(), "事项")

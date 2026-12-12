@@ -68,6 +68,12 @@ struct OccSheet: View {
                         HStack(spacing: 6) { actions(task: task) }
                     }
                 }
+                // Build 26：点开就能换颜色（每周固定的整条一起换）
+                if occ.key.hasPrefix("b:") || occ.key.hasPrefix("a:") || occ.key.hasPrefix("t:") {
+                    ColorDots(selection: Binding(get: { store.colorChoice(for: occ) },
+                                                 set: { store.setColor(occ, $0) }),
+                              fallback: defaultPalette)
+                }
                 HStack(spacing: 8) {
                     Button(editText, action: edit)
                         .font(.subheadline.weight(.medium))
@@ -112,6 +118,16 @@ struct OccSheet: View {
             router.say(status.title + "，可撤销", store: store,
                        reasonFor: status == .cancelled ? nil : ReasonTarget(key: occ.key, day: occ.day, start: occ.start))
             dismiss()
+        }
+    }
+
+    private var defaultPalette: Palette {
+        switch occ.kind {
+        case .fixed: .fixed
+        case .life: .life
+        case .appt: .appt
+        case .task: .task
+        case .grow: Palette.goal(store.goal(occ.goalID)?.color ?? 0)
         }
     }
 

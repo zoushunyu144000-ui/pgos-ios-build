@@ -58,7 +58,9 @@ struct QuickAddSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var title = ""
     @State private var start: Int
-    @State private var minutes = 30
+    @State private var minutes = 60
+    /// Build 26：日期也能改（之前只能用点的那天）
+    @State private var dayDate: Date
     @State private var asTask = false
     @State private var picked: TaskItem?
     @State private var goalPick: UUID?
@@ -69,24 +71,39 @@ struct QuickAddSheet: View {
     @State private var appeared = false
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let durations = [15, 30, 45, 60, 90, 120]
+    private let durations = [15, 30, 45, 60, 90, 120, 180, 240]
 
     init(slot: QuickSlot) {
         self.slot = slot
         _start = State(initialValue: slot.start)
-        if let e = slot.end, e > slot.start { _minutes = State(initialValue: max(15, min(e - slot.start, 480))) }
+        _dayDate = State(initialValue: Cal.date(slot.day))
+        // 从空闲里点进来时带的是整段空闲的结尾：默认只占 1 小时（空闲更短就用空闲长度），不再一下占满 8 小时
+        if let e = slot.end, e > slot.start { _minutes = State(initialValue: max(15, min(e - slot.start, 60))) }
     }
 
-    private var date: Date { Cal.date(slot.day) }
+    private var date: Date { dayDate }
+    private var dayKey: String { Cal.key(dayDate) }
     private var end: Int { min(24 * 60, start + minutes) }
-    private var clashes: [Occ] { SlotMath.overlaps(store.day(date).items, start: start, end: end) }
+    private var clashes: [Occ] {
+        SlotMath.overlaps(store.day(date).items, start: start, end: end)
+            .filter { $0.kind != .life && $0.sourceID != picked?.id }
+    }
     /// 这个空档能用多久：从开始点到后面第一个已有安排；后面没安排就到睡前
     private var freeMinutes: Int {
-        store.freeMinutes(day: slot.day, start: start, excluding: picked?.id)
+        store.freeMinutes(day: dayKey, start: start, excluding: picked?.id)
+    }
+    /// 结束时间：改它就改时长（最短 15 分钟，最晚 24:00）
+    private var endBinding: Binding<Date> {
+        Binding(get: {
+            Cal.cal.date(bySettingHour: min(23, end / 60), minute: end >= 24 * 60 ? 59 : end % 60, second: 0, of: Date()) ?? Date()
+        }, set: { d in
+            var m = Cal.minute(d)
+            if m <= start { m = min(24 * 60, start + 15) }
+            minutes = max(15, m - start)
+        })
     }
     /// 清单里还没排、没做完、自己能做的条目，放得下的排前面；不截断，列表能一直往下滑
-    private var candidates: [TaskItem] {
-        let free = freeMinutes
+    private func candidates(free: Int) -> [TaskItem] {
         var all = store.data.tasks.filter { $0.doneAt == nil && $0.day == nil && !($0.list == .someday && $0.personalListID == nil) }
         switch scope {
         case "all": break
@@ -107,15 +124,15 @@ struct QuickAddSheet: View {
             + store.personalLists.map { ($0.id.uuidString, $0.name) }
     }
     private var hasPickable: Bool { !store.data.tasks.filter { $0.doneAt == nil && $0.day == nil }.isEmpty }
+    /// Build 26：和别的安排重叠也能保存（只提示），时间由你说了算
     private var canSave: Bool {
-        if writing && weekly && goalPick == nil { return !title.trimmingCharacters(in: .whitespaces).isEmpty && end > start }
-        return !title.trimmingCharacters(in: .whitespaces).isEmpty
-            && end > start
-            && minutes <= freeMinutes
-            && clashes.filter { $0.sourceID != picked?.id }.isEmpty
+        !title.trimmingCharacters(in: .whitespaces).isEmpty && end > start
     }
 
     var body: some View {
+        let free = freeMinutes
+        let list = hasPickable ? candidates(free: free) : []
+        let overlap = clashes
         SheetFrame(title: "\(Cal.md(date)) 周\(Cal.dayNames[Cal.weekday(date)])", trailing: ("保存", save, canSave)) {
             Form {
                 if !store.activeGoals.isEmpty {
@@ -157,14 +174,14 @@ struct QuickAddSheet: View {
                                 }
                             }
                         }
-                        if candidates.isEmpty { Text("这里没有可排的条目").font(V4Font.meta).foregroundStyle(V4.t2) }
-                        ForEach(Array(candidates.enumerated()), id: \.element.id) { i, c in
-                            candidateRow(c)
+                        if list.isEmpty { Text("这里没有可排的条目").font(V4Font.meta).foregroundStyle(V4.t2) }
+                        ForEach(Array(list.enumerated()), id: \.element.id) { i, c in
+                            candidateRow(c, free: free)
                                 .opacity(appeared || reduceMotion ? 1 : 0)
                                 .offset(y: appeared || reduceMotion ? 0 : 8)
                                 .animation(reduceMotion ? nil : Anim.soft.delay(min(0.3, 0.05 + Double(i) * 0.03)), value: appeared)
                         }
-                    } header: { Text("这段空 \(Cal.dur(freeMinutes))，从清单里选") }.v4Row()
+                    } header: { Text("这段空 \(Cal.dur(free))，从清单里选") }.v4Row()
                 }
                 Section {
                     if writing {
@@ -210,18 +227,16 @@ struct QuickAddSheet: View {
                     }
                 }.v4Row()
                 Section {
-                    Stepper(value: $start, in: 0...(23 * 60 + 45), step: SlotMath.snap) {
-                        HStack {
-                            Text("开始")
-                            Spacer()
-                            Text(Cal.hm(start)).monospacedDigit().foregroundStyle(V4.ink).contentTransition(.numericText())
-                        }
-                    }
-                    .accessibilityIdentifier("quickadd.start")
+                    DatePicker("哪天", selection: $dayDate, displayedComponents: .date)
+                        .accessibilityIdentifier("quickadd.day")
+                    DatePicker("开始", selection: minuteBinding($start), displayedComponents: .hourAndMinute)
+                        .accessibilityIdentifier("quickadd.start")
+                    DatePicker("结束", selection: endBinding, displayedComponents: .hourAndMinute)
+                        .accessibilityIdentifier("quickadd.end")
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(durations, id: \.self) { d in
-                                Button { withAnimation(Anim.quick) { minutes = d } } label: {
+                                Button { minutes = d } label: {
                                     Text(Cal.dur(d)).font(.system(size: 14, weight: .semibold))
                                         .foregroundStyle(minutes == d ? Color.white : V4.ink)
                                         .padding(.horizontal, 12).frame(height: 34)
@@ -232,11 +247,8 @@ struct QuickAddSheet: View {
                             }
                         }
                     }
-                    HStack {
-                        Text("到")
-                        Spacer()
-                        Text(Cal.hm(end)).monospacedDigit().foregroundStyle(V4.t2).contentTransition(.numericText())
-                    }
+                } footer: {
+                    Text("\(Cal.hm(start))–\(Cal.hm(end)) · \(Cal.dur(end - start))").monospacedDigit()
                 }.v4Row()
                 Section {
                     Button {
@@ -245,15 +257,15 @@ struct QuickAddSheet: View {
                         Label("把这段留作休息", systemImage: "cup.and.saucer")
                             .frame(minHeight: V4.touchTarget)
                     }
-                    .disabled(minutes > freeMinutes || !clashes.isEmpty)
+                    .disabled(minutes > free || !overlap.isEmpty)
                     Button("保持空闲") { dismiss() }
                         .frame(minHeight: V4.touchTarget)
                 } footer: {
                     Text("保持空闲不会写入任何数据；休息会作为这一天的一次安排，可撤销。")
                 }.v4Row()
-                if !clashes.isEmpty {
+                if !overlap.isEmpty {
                     Section {
-                        ForEach(clashes) { o in
+                        ForEach(overlap) { o in
                             HStack(spacing: 8) {
                                 Circle().fill(V4.warnDot).frame(width: 7, height: 7)
                                 Text("和「\(o.title)」\(Cal.hm(o.start))–\(Cal.hm(o.end)) 重叠")
@@ -261,14 +273,9 @@ struct QuickAddSheet: View {
                             }
                         }
                     } footer: {
-                        Text("这段时间已有安排，请缩短时长或换一个起点；原安排不会被覆盖。")
+                        Text("也可以照样保存，两件会并排显示；原来的安排不会被改。")
                     }.v4Row()
                     .accessibilityIdentifier("quickadd.conflict")
-                } else if minutes > freeMinutes {
-                    Section {
-                        Text("需要 \(Cal.dur(minutes))，这段空闲只有 \(Cal.dur(freeMinutes))。请缩短时长或换一个起点。")
-                            .font(V4Font.meta).foregroundStyle(V4.warn)
-                    }.v4Row()
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -304,7 +311,7 @@ struct QuickAddSheet: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func candidateRow(_ c: TaskItem) -> some View {
+    private func candidateRow(_ c: TaskItem, free freeMinutes: Int) -> some View {
         Button { pick(c) } label: {
             HStack(spacing: 8) {
                 Text(c.emoji).font(.system(size: 15))
@@ -376,7 +383,7 @@ struct QuickAddSheet: View {
             t.list = .next
             t.goalID = g.id
             t.estimate = end - start
-            guard store.scheduleTask(t, day: slot.day, start: start, minutes: end - start) else { return }
+            guard store.scheduleTask(t, day: dayKey, start: start, minutes: end - start, allowOverlap: true) else { return }
         } else if writing && weekly {
             let b = TemplateBlock(kind: .fixed, title: name, days: [Cal.weekday(date)], start: start, end: end)
             store.saveBlock(b)
@@ -385,21 +392,21 @@ struct QuickAddSheet: View {
             return
         } else if let p = picked, p.title == name {
             // 把清单里原来的条目排进来，不新建一条
-            guard store.scheduleTask(p, day: slot.day, start: start, minutes: end - start) else { return }
+            guard store.scheduleTask(p, day: dayKey, start: start, minutes: end - start, allowOverlap: true) else { return }
         } else if asTask {
             var t = TaskItem(title: name)
             t.list = .next
             t.estimate = end - start
-            guard store.scheduleTask(t, day: slot.day, start: start, minutes: end - start) else { return }
+            guard store.scheduleTask(t, day: dayKey, start: start, minutes: end - start, allowOverlap: true) else { return }
         } else {
-            guard store.scheduleAppointment(Appointment(title: name, day: slot.day, start: start, end: end)) else { return }
+            guard store.scheduleAppointment(Appointment(title: name, day: dayKey, start: start, end: end), allowOverlap: true) else { return }
         }
         router.say("已加到 \(Cal.md(date)) \(Cal.hm(start))，可撤销", store: store)
         dismiss()
     }
 
     private func saveRest() {
-        let rest = Appointment(title: "休息", emoji: "☕️", day: slot.day, start: start, end: end)
+        let rest = Appointment(title: "休息", emoji: "☕️", day: dayKey, start: start, end: end)
         guard store.scheduleAppointment(rest) else { return }
         router.say("已留出 \(Cal.hm(start))–\(Cal.hm(end)) 休息，可撤销", store: store)
         dismiss()

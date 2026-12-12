@@ -98,6 +98,7 @@ struct TaskEditor: View {
                     }
                     TextField("为什么做（可不填）", text: $t.why)
                 }.v4Row()
+                Section("颜色") { ColorDots(selection: $t.color, fallback: weekly ? Palette.fixed : Palette.task) }.v4Row()
                 Section {
                     Toggle("每周重复", isOn: $weekly.animation(Anim.smooth))
                         .accessibilityIdentifier("task.weekly")
@@ -238,6 +239,7 @@ struct TaskEditor: View {
         if weekly {
             var b = TemplateBlock(kind: .fixed, title: x.title, days: weekDays.sorted(), start: start, end: end)
             if !x.emoji.isEmpty && x.emoji != "📝" { b.emoji = x.emoji }
+            b.color = x.color
             // 已有的事改成每周固定：换掉原来那件，不留两条
             let old = store.data.tasks.first { $0.id == x.id }
             store.commit("每周固定：" + b.title, upserts: [.block(b)], deletes: old.map { [.task($0)] } ?? [])
@@ -285,6 +287,7 @@ struct AppointmentEditor: View {
                         TextField("约了什么", text: $a.title).font(.system(size: 17))
                     }
                 } footer: { Text("约定只放在这一天，不改正常周。和目标时间重叠时只占掉重叠的那一段。") }.v4Row()
+                Section("颜色") { ColorDots(selection: $a.color, fallback: .appt) }.v4Row()
                 Section {
                     DatePicker("哪天", selection: $day, displayedComponents: .date)
                     DatePicker("开始", selection: minuteBinding($a.start), displayedComponents: .hourAndMinute)
@@ -357,6 +360,9 @@ struct BlockEditor: View {
                     }
                 } footer: {
                     Text(b.kind == .fixed ? "固定行程：不会被自动挪走。" : b.kind == .life ? "生活必需：吃饭、通勤、休息，被占用会提醒你，不会被删掉。" : "目标时间：每周固定给这个目标的时间。")
+                }.v4Row()
+                Section("颜色") {
+                    ColorDots(selection: $b.color, fallback: b.kind == .fixed ? Palette.fixed : b.kind == .life ? Palette.life : Palette.goal(store.goal(b.goalID)?.color ?? 0))
                 }.v4Row()
                 Section("每周哪几天") {
                     DayPicker(days: $b.days)

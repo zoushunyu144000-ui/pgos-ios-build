@@ -178,6 +178,41 @@ final class TakeoverFlows: XCTestCase {
         XCTAssertTrue(listed.waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    /// 老板 12-12 真机反馈：「今天要做」在今天页看不到。
+    /// 流程：快速收集一件带截止的事 → 今天页「快到截止」里点「放到今天」→ 今天页出现「今天要做」和这件事
+    func testPutTodayShowsInTodayList() {
+        let app = launch()
+        let name = "T1212 today"
+        let capture = app.buttons["快速收集"]
+        XCTAssertTrue(capture.waitForExistence(timeout: 10))
+        capture.tap()
+        let title = app.textFields["要做什么"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText(name)
+        let deadline = app.switches["有截止日期"]
+        if !deadline.isHittable { app.swipeUp() }
+        deadline.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        app.buttons["保存"].tap()
+
+        let card = app.descendants(matching: .any)
+            .matching(identifier: "today.unscheduledTask")
+            .matching(NSPredicate(format: "label == %@", name)).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
+        // 卡片旁边的「放到今天」：按位置找和这张卡同一行的那个
+        let buttons = app.buttons.matching(identifier: "today.putToday").allElementsBoundByIndex
+        let put = buttons.min { abs($0.frame.midY - card.frame.midY) < abs($1.frame.midY - card.frame.midY) }
+        XCTAssertNotNil(put, app.debugDescription)
+        put?.tap()
+
+        let listed = app.descendants(matching: .any).matching(identifier: "today.listTask")
+            .matching(NSPredicate(format: "label == %@", name)).firstMatch
+        var tries = 0
+        while !listed.exists && tries < 4 { app.swipeUp(); tries += 1 }
+        XCTAssertTrue(listed.waitForExistence(timeout: 5), "放到今天后，今天页没有出现这件事：\(app.debugDescription)")
+        attach(app, "精进 · 今天要做")
+    }
+
     /// 老板 12-09 真机反馈：周视图不能直接点空闲时间新增。
     /// 流程：计划页 → 点周视图空白 → 弹出轻量新增（日期时间已带好）→ 填名字、选 60 分钟 → 保存 → 周视图里出现这一条
     func testWeekBlankTapQuickAddAppears() {

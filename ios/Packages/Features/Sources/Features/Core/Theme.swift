@@ -125,7 +125,10 @@ struct Palette: Sendable {
     func tintColor() -> Color { dyn(tint, mixHex(tint, 0x1B1B20, 0.18)) }
     func dotColor() -> Color { dyn(dot, dot) }
 
-    static let fixed = Palette(block: 0xE8E6E1, ink: 0x66636D, tint: 0xF1EFEA, dot: 0x9A97A0)
+    /// 固定行程默认：灰蓝，比原来的灰底灰字看得清（Build 26）
+    static let fixed = Palette(block: 0xD9E0EA, ink: 0x3A475A, tint: 0xEDF1F6, dot: 0x7D8BA1)
+    /// 生活必需默认：暖沙色（午餐、睡觉这些），在周视图里也看得见
+    static let life = Palette(block: 0xF0E6D2, ink: 0x6B5427, tint: 0xF7F1E5, dot: 0xB89A5C)
     static let appt = Palette(block: 0xE8D3BF, ink: 0x74502F, tint: 0xF5EADF, dot: 0xC08A5A)
     static let task = Palette(block: 0x9ED6CF, ink: 0x155D59, tint: 0xDCF0EE, dot: 0x2F9C93)
     static let goals: [Palette] = [
@@ -137,6 +140,14 @@ struct Palette: Sendable {
         Palette(block: 0xDAD6E6, ink: 0x4E4860, tint: 0xECEAF3, dot: 0x8B82AE),
     ]
     static func goal(_ i: Int) -> Palette { goals[((i % goals.count) + goals.count) % goals.count] }
+
+    /// 每件事可以自己挑的颜色（存的是这里的序号）。顺序固定，只能往后加。
+    static let choices: [Palette] = [
+        Palette(block: 0xD9D2F6, ink: 0x4A3B9C, tint: 0xEFEBFD, dot: 0x8C7BF3),
+        goals[1], goals[3], task, goals[2], goals[4], goals[0], appt, fixed, life,
+    ]
+    static let choiceNames = ["紫", "蓝", "绿", "青", "黄", "橙", "粉", "棕", "灰蓝", "沙"]
+    static func choice(_ i: Int) -> Palette { choices[((i % choices.count) + choices.count) % choices.count] }
 }
 
 enum V4Font {
