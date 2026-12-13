@@ -119,7 +119,6 @@ struct TaskEditor: View {
                     if weekly { Text("每\(AIChatView.weeklyText(weekDays).dropFirst()) \(Cal.hm(start)) 都有。") }
                 }.v4Row()
                 if !weekly {
-                StepsEditorSection(steps: $t.steps).v4Row()
                 Section {
                     Toggle("有截止日期", isOn: $hasDeadline.animation(Anim.smooth))
                     if hasDeadline { DatePicker("截止", selection: $deadline) }
@@ -202,6 +201,7 @@ struct TaskEditor: View {
                         LabeledContent("完成信息", value: completion.minutes.map { "实际 " + Cal.dur($0) } ?? "实际未记录")
                     }
                 }.v4Row()
+                StepsEditorSection(steps: $t.steps).v4Row()
                 }
                 Section("类别") {
                     CategoryChips(selected: t.categoryID, fallback: store.goalCategoryID(store.goal(t.goalID)) ?? store.sameNameCategory(t.title)) { t.categoryID = $0 }
@@ -292,7 +292,6 @@ struct AppointmentEditor: View {
                         TextField("约了什么", text: $a.title).font(.system(size: 17))
                     }
                 } footer: { Text("只放在这一天。") }.v4Row()
-                StepsEditorSection(steps: $a.steps).v4Row()
                 Section {
                     DatePicker("哪天", selection: $day, displayedComponents: .date)
                     DatePicker("开始", selection: minuteBinding($a.start), displayedComponents: .hourAndMinute)
@@ -302,6 +301,7 @@ struct AppointmentEditor: View {
                 Section {
                     ReminderPicker(reminder: $a.reminder, before: $a.remindBefore)
                 }.v4Row()
+                StepsEditorSection(steps: $a.steps).v4Row()
                 Section("类别") {
                     CategoryChips(selected: a.categoryID, fallback: store.sameNameCategory(a.title)) { a.categoryID = $0 }
                 }.v4Row()
