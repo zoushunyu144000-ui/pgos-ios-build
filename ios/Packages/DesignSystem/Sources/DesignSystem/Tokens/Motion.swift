@@ -73,39 +73,3 @@ public enum PGMotion {
     }
 }
 
-/// 触觉开关（非主线程隔离版本，供 `.sensoryFeedback` 闭包使用）
-public func pgHapticsEnabled() -> Bool {
-    UserDefaults.standard.object(forKey: "pg.haptics.enabled") as? Bool ?? true
-}
-
-// 触觉（docs/05）：只在确认一个动作时给，用户可在设置里关掉。
-// 由状态触发的触觉优先用 `.sensoryFeedback`（swiftui-expert-skill latest-apis）；手势过程中的连续触觉才用这里。
-@MainActor
-public enum Haptics {
-    public static let settingKey = "pg.haptics.enabled"
-
-    public static var isEnabled: Bool {
-        get { UserDefaults.standard.object(forKey: settingKey) as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: settingKey) }
-    }
-
-    public static func selection() {
-        guard isEnabled else { return }
-        UISelectionFeedbackGenerator().selectionChanged()
-    }
-
-    public static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light, intensity: CGFloat = 1) {
-        guard isEnabled else { return }
-        UIImpactFeedbackGenerator(style: style).impactOccurred(intensity: intensity)
-    }
-
-    public static func success() {
-        guard isEnabled else { return }
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-    }
-
-    public static func warning() {
-        guard isEnabled else { return }
-        UINotificationFeedbackGenerator().notificationOccurred(.warning)
-    }
-}

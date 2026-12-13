@@ -1108,3 +1108,93 @@ final class AppStore {
         save()
     }
 }
+
+// MARK: - Build 32：步骤
+
+extension AppStore {
+    /// 这一段对应的那件事（单次事项或约定）有没有步骤
+    func steps(of o: Occ) -> [Step] {
+        switch o.kind {
+        case .task: data.tasks.first { $0.id == o.sourceID }?.steps ?? []
+        case .appt: data.appointments.first { $0.id == o.sourceID }?.steps ?? []
+        default: []
+        }
+    }
+
+    func steps(ofTask id: UUID) -> [Step] { data.tasks.first { $0.id == id }?.steps ?? [] }
+
+    /// 打勾 / 取消一步。打勾只是记一下，不进修改记录（像勾购物清单）。返回：这一下之后是不是全部打完了
+    @discardableResult
+    func toggleStep(_ stepID: UUID, of o: Occ) -> Bool {
+        var all = false
+        func flip(_ steps: inout [Step]?) {
+            guard var s = steps, let i = s.firstIndex(where: { $0.id == stepID }) else { return }
+            s[i].done.toggle()
+            all = s[i].done && s.allSatisfy(\.done)
+            steps = s
+        }
+        switch o.kind {
+        case .task:
+            guard let i = data.tasks.firstIndex(where: { $0.id == o.sourceID }) else { return false }
+            flip(&data.tasks[i].steps)
+        case .appt:
+            guard let i = data.appointments.firstIndex(where: { $0.id == o.sourceID }) else { return false }
+            flip(&data.appointments[i].steps)
+        default: return false
+        }
+        motionTick &+= 1
+        save()
+        return all
+    }
+
+    /// 把一步拉出来，单独排进时间线（从现在往后第一段 30 分钟的空），带闹钟。可撤销。返回排到的时间
+    func pullOutStep(_ stepID: UUID, of o: Occ) -> (day: String, start: Int)? {
+        let parentSteps = steps(of: o)
+        guard let step = parentSteps.first(where: { $0.id == stepID }) else { return nil }
+        let today = Cal.key(now)
+        let day = max(o.day, today)
+        let date = Cal.date(day)
+        let from = day == today ? ((Cal.minute(now) + 14) / 15) * 15 : awake.0
+        let gaps = Schedule.gaps(self.day(date).items, awake: awake, min: 30)
+        guard let gap = gaps.first(where: { $0.1 - max($0.0, from) >= 30 }) else { return nil }
+        let start = max(gap.0, from)
+        var t = TaskItem(title: step.title, list: .next)
+        t.day = day; t.start = start; t.end = start + 30; t.estimate = 30
+        t.reminder = ReminderKind.alarm.rawValue
+        t.partOf = o.title
+        var ups: [Entity] = [.task(t)]
+        let left = parentSteps.filter { $0.id != stepID }
+        switch o.kind {
+        case .task:
+            guard var p = data.tasks.first(where: { $0.id == o.sourceID }) else { return nil }
+            p.steps = left.isEmpty ? nil : left
+            ups.append(.task(p))
+        case .appt:
+            guard var p = data.appointments.first(where: { $0.id == o.sourceID }) else { return nil }
+            p.steps = left.isEmpty ? nil : left
+            ups.append(.appointment(p))
+        default: return nil
+        }
+        commit("单独排进时间线：" + step.title, upserts: ups)
+        return (day, start)
+    }
+}
+
+extension AppStore {
+    /// 在详情里直接加一步（和打勾一样，不进修改记录）
+    func addStep(_ title: String, to o: Occ) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        switch o.kind {
+        case .task:
+            guard let i = data.tasks.firstIndex(where: { $0.id == o.sourceID }) else { return }
+            data.tasks[i].steps = (data.tasks[i].steps ?? []) + [Step(title: String(name.prefix(40)))]
+        case .appt:
+            guard let i = data.appointments.firstIndex(where: { $0.id == o.sourceID }) else { return }
+            data.appointments[i].steps = (data.appointments[i].steps ?? []) + [Step(title: String(name.prefix(40)))]
+        default: return
+        }
+        motionTick &+= 1
+        save()
+    }
+}

@@ -407,6 +407,24 @@ final class TakeoverFlows: XCTestCase {
         return app
     }
 
+    /// Build 32：步骤默认折叠，卡片上显示 1/3；点开逐条打勾
+    func testStepsFoldOpenAndTick() {
+        let app = launchAt("2026-12-09T20:40")
+        let pill = app.buttons["steps.pill"].firstMatch
+        var tries = 0
+        while !(pill.exists && pill.isHittable) && tries < 8 { app.swipeUp(); tries += 1 }
+        XCTAssertTrue(pill.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(pill.label.hasPrefix("步骤 1/3"), pill.label)
+        XCTAssertFalse(app.buttons["做完：看场地照片"].exists)
+        pill.tap()
+        let step = app.buttons["做完：看场地照片"]
+        XCTAssertTrue(step.waitForExistence(timeout: 4), app.debugDescription)
+        attach(app, "精进 · 步骤展开")
+        step.tap()
+        let after = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "steps.pill", "步骤 2/3")).firstMatch
+        XCTAssertTrue(after.waitForExistence(timeout: 4), app.debugDescription)
+    }
+
     /// 「现在在做…」：点一个类别就开始记，今天页上出现正在做的条，点「停下」结束
     func testDoingStartsWithOneTapAndStops() {
         let app = launch()

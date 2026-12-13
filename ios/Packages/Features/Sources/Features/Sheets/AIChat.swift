@@ -40,9 +40,11 @@ struct ChatTask: Codable, Hashable, Identifiable {
     var emoji: String? = nil
     var color: Int? = nil
     var rename: String? = nil
+    /// Build 32：AI 拆好的步骤（按顺序）
+    var steps: [String]? = nil
 
-    /// 这一处顺带改了提醒、图标、颜色、类别或名字
-    var hasExtras: Bool { reminder != nil || emoji != nil || color != nil || rename != nil || (kind == .set && category != nil) }
+    /// 这一处顺带改了提醒、图标、颜色、类别、名字或步骤
+    var hasExtras: Bool { reminder != nil || emoji != nil || color != nil || rename != nil || steps != nil || (kind == .set && category != nil) }
 
     var isBlock: Bool { target == "block" }
     var isWeekly: Bool { kind == .weekly || kind == .edit || ((kind == .delete || kind == .set) && isBlock) }
@@ -164,11 +166,10 @@ struct AIChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            Divider().opacity(log.messages.isEmpty ? 0 : 1)
             ScrollViewReader { proxy in
                 ScrollView {
                     // 不用 LazyVStack：回复一边出字一边变高时，懒加载会算错高度，屏幕一片白，要上下翻才出来
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 22) {
                         if log.messages.isEmpty { greeting }
                         ForEach(log.messages) { m in bubble(m).id(m.id) }
                         if busy { thinking.id("busy") }
@@ -220,21 +221,20 @@ struct AIChatView: View {
                 Image(systemName: "square.and.pencil").font(.system(size: 17, weight: .medium))
                     .frame(width: V4.touchTarget, height: V4.touchTarget)
             }
-            .foregroundStyle(log.messages.isEmpty ? V4.t3 : V4.ink)
+            .foregroundStyle(log.messages.isEmpty ? V4.t3 : V4.t2)
             .accessibilityLabel("新对话")
             .accessibilityIdentifier("ai.new")
             Spacer(minLength: 4)
             Button { showConnect = true } label: {
-                HStack(spacing: 5) {
-                    Circle().fill(ai.isConnected ? V4.brand : V4.t3).frame(width: 6, height: 6)
+                // Build 32：顶上只是一行字，不再套胶囊框
+                HStack(spacing: 4) {
                     Text(modelLabel).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(V4.t2)
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(V4.t3)
                 }
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(V4.ink)
-                .padding(.horizontal, 12).frame(height: 32)
-                .background(V4.card, in: Capsule())
-                .overlay(Capsule().strokeBorder(V4.line))
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(ai.isConnected ? V4.ink : V4.t2)
+                .padding(.horizontal, 8)
                 .frame(minHeight: V4.touchTarget)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("ai.model")
@@ -279,51 +279,39 @@ struct AIChatView: View {
                 .padding(V4.cardInset).v4Card(V4.panelRadius)
             }
             if ai.isConnected {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(starters) { s in
-                    Button { starter(s.id) } label: {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Image(systemName: s.symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(Palette.choice(s.tint).inkColor())
-                                .frame(width: 38, height: 38).background(Palette.choice(s.tint).blockColor(), in: Circle())
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink).lineLimit(1).minimumScaleFactor(0.85)
-                                Text(s.detail).font(.system(size: 12)).foregroundStyle(V4.t2).lineLimit(2)
-                            }
-                        }
-                        .padding(14).frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
-                        .background(V4.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(V4.line))
+                // Build 32：开头的几个入口收成一张白卡里的几行，不再是四张彩色方块
+                VStack(spacing: 0) {
+                    ForEach(starters) { s in
+                        starterRow(title: s.title, detail: s.detail, symbol: s.symbol) { starter(s.id) }
+                            .accessibilityIdentifier("ai.starter." + s.id)
+                        Divider().padding(.leading, 52)
                     }
-                    .buttonStyle(PressStyle())
-                    .disabled(!ai.isConnected)
-                    .opacity(ai.isConnected ? 1 : 0.45)
-                    .accessibilityIdentifier("ai.starter." + s.id)
+                    starterRow(title: "发一张课表或行程截图", detail: "照着图里的时间排进日程", symbol: "photo") { showPhotos = true }
+                        .accessibilityIdentifier("ai.starter.photo")
                 }
-            }
-            Button { showPhotos = true } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "photo.on.rectangle.angled").font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Palette.choice(0).inkColor())
-                        .frame(width: 38, height: 38).background(Palette.choice(0).blockColor(), in: Circle())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("发一张课表或行程截图").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
-                        Text("我照着图里的时间排进日程").font(.system(size: 12)).foregroundStyle(V4.t2)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.t3)
-                }
-                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(V4.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(V4.line))
-            }
-            .buttonStyle(PressStyle())
-            .disabled(!ai.isConnected)
-            .opacity(ai.isConnected ? 1 : 0.45)
-            .accessibilityIdentifier("ai.starter.photo")
+                .background(V4.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             Text("AI 给的方案要你确认才会写进日程，改过的都能撤销。").font(V4Font.meta).foregroundStyle(V4.t3)
         }
         .padding(.top, 8)
+    }
+
+    private func starterRow(title: String, detail: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).font(.system(size: 16, weight: .regular)).foregroundStyle(V4.t2)
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.system(size: 15.5, weight: .medium)).foregroundStyle(V4.ink).lineLimit(1)
+                    Text(detail).font(.system(size: 12.5)).foregroundStyle(V4.t3).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.up.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(V4.t3)
+            }
+            .padding(.horizontal, 16).frame(minHeight: 58)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
     }
 
     private var hello: String {
@@ -360,14 +348,13 @@ struct AIChatView: View {
                     }
                     Text(m.text).font(.system(size: 16)).foregroundStyle(V4.ink)
                         .padding(.horizontal, 15).padding(.vertical, 10)
-                        .background(V4.brandSoft, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .background(V4.soft, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .textSelection(.enabled)
                 }
             }
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         } else {
-            HStack(alignment: .top, spacing: 10) {
-                avatar(error: m.isError == true)
+            HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 12) {
                     if !m.text.isEmpty {
                         Text(m.text).font(.system(size: 16)).lineSpacing(3)
@@ -379,7 +366,7 @@ struct AIChatView: View {
                         VStack(alignment: .leading, spacing: 7) {
                             ForEach(Array(points.enumerated()), id: \.offset) { _, p in
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Circle().fill(V4.brand).frame(width: 5, height: 5).offset(y: -2)
+                                    Circle().fill(V4.t3).frame(width: 4, height: 4).offset(y: -3)
                                     Text(p).font(.system(size: 15)).foregroundStyle(V4.ink).fixedSize(horizontal: false, vertical: true)
                                 }
                             }
@@ -414,26 +401,14 @@ struct AIChatView: View {
         }
     }
 
-    private func avatar(error: Bool) -> some View {
-        Image(systemName: error ? "exclamationmark" : "sparkle")
-            .font(.system(size: 12, weight: .bold)).foregroundStyle(error ? V4.warn : V4.brandInk)
-            .frame(width: 26, height: 26)
-            .background(error ? V4.warn.opacity(0.12) : V4.brandSoft, in: Circle())
-            .padding(.top, 1)
-            .accessibilityHidden(true)
-    }
-
     /// 正在想：AI 的头像 + 已经收到的那段话（一个字一个字出来），还没出字时显示在做什么
     private var thinking: some View {
-        HStack(alignment: .top, spacing: 10) {
-            avatar(error: false)
-                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+        HStack(alignment: .top, spacing: 0) {
             if stream.text.isEmpty {
                 HStack(spacing: 8) {
                     TypingDots()
                     Text(stream.phase).font(V4Font.meta).foregroundStyle(V4.t2)
                 }
-                .padding(.top, 5)
             } else {
                 Text(stream.text).font(.system(size: 16)).lineSpacing(3).foregroundStyle(V4.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -445,36 +420,61 @@ struct AIChatView: View {
 
     // MARK: 方案卡：按天分组，每天一条小时间条，每一处都能单独取消勾选
 
-    private func proposal(_ m: ChatMessage, _ tasks: [ChatTask]) -> some View {
+    @ViewBuilder private func proposal(_ m: ChatMessage, _ tasks: [ChatTask]) -> some View {
         let state = m.state ?? .open
+        if state == .open {
+            openProposal(m, tasks)
+        } else {
+            settledProposal(m, tasks, state)
+        }
+    }
+
+    /// Build 32：改好了、撤销了、不要了的方案只剩一行，对话里不再堆一张张大卡
+    private func settledProposal(_ m: ChatMessage, _ tasks: [ChatTask], _ state: ChatMessage.CardState) -> some View {
+        let on = tasks.filter(\.isOn)
+        let names = on.prefix(2).map(\.title).joined(separator: "、") + (on.count > 2 ? " 等 \(on.count) 处" : "")
+        return HStack(spacing: 8) {
+            switch state {
+            case .added:
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(V4.brand)
+                Text("已经改好 · " + names).foregroundStyle(V4.ink).lineLimit(1)
+                Spacer(minLength: 6)
+                Button("撤销") { undo(m, force: false) }
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(V4.t2)
+                    .frame(minHeight: V4.touchTarget)
+                    .accessibilityIdentifier("ai.undo")
+            case .undone:
+                Image(systemName: "arrow.uturn.backward").foregroundStyle(V4.t3)
+                Text("已撤销，日程回到原样").foregroundStyle(V4.t2).lineLimit(1)
+                Spacer(minLength: 0)
+            default:
+                Text("没用这个方案").foregroundStyle(V4.t3)
+                Spacer(minLength: 0)
+            }
+        }
+        .font(.system(size: 14, weight: .medium))
+        .padding(.leading, 14).padding(.trailing, 8)
+        .frame(minHeight: 46)
+        .background(V4.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ai.proposal")
+    }
+
+    /// 等确认的方案：白底一张，不描边；一天一组，每一处一行，点一下取消勾选
+    private func openProposal(_ m: ChatMessage, _ tasks: [ChatTask]) -> some View {
         let on = tasks.filter(\.isOn)
         let groups = proposalGroups(tasks)
         return VStack(alignment: .leading, spacing: 0) {
-            // Build 31：只留一行要点：改几处；分类数目用小灰字，不再一排彩色小标签
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(tasks.count) 处改动").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
-                Spacer(minLength: 4)
-                Text([ChatTask.Action.add, .move, .weekly, .edit, .set, .skip, .delete].compactMap { a -> String? in
-                    let n = tasks.filter { $0.kind == a }.count
-                    return n > 0 ? "\(Self.chip(a)) \(n)" : nil
-                }.joined(separator: " · "))
-                .font(.system(size: 12)).monospacedDigit().foregroundStyle(V4.t3)
-            }
-            .padding(.horizontal, 14).padding(.top, 13).padding(.bottom, 2)
-            .accessibilityElement(children: .combine)
-
             ForEach(groups, id: \.key) { g in
                 let key = m.id.uuidString + g.key
                 let folded = g.tasks.count > 4 && !expanded.contains(key)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(g.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(V4.t2)
-                        Spacer()
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(g.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(V4.t3)
+                        .padding(.bottom, 2)
+                    if let day = g.day, g.tasks.filter({ $0.start != nil || $0.fromStart != nil }).count >= 2 {
+                        MiniDayBar(store: store, day: day, tasks: g.tasks).padding(.bottom, 4)
                     }
-                    if let day = g.day, g.tasks.contains(where: { $0.start != nil || $0.fromStart != nil }) {
-                        MiniDayBar(store: store, day: day, tasks: g.tasks)
-                    }
-                    ForEach(folded ? Array(g.tasks.prefix(3)) : g.tasks) { t in row(m, t, editable: state == .open) }
+                    ForEach(folded ? Array(g.tasks.prefix(3)) : g.tasks) { t in row(m, t, editable: true) }
                     if folded {
                         Button {
                             Feel.haptic(.select)
@@ -488,36 +488,18 @@ struct AIChatView: View {
                         .accessibilityIdentifier("ai.more")
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 10)
-                if g.key != groups.last?.key { Divider().padding(.leading, 14) }
+                .padding(.horizontal, 16).padding(.top, 14)
             }
-
-            Divider()
             HStack(spacing: 10) {
-                switch state {
-                case .open:
-                    PillButton(title: on.isEmpty ? "没有勾选" : "确认 \(on.count) 处") { confirm(m) }
-                        .disabled(on.isEmpty)
-                        .accessibilityIdentifier("ai.confirm")
-                    PillButton(title: "不要了", kind: .secondary) { withAnimation(Anim.smooth) { log.update(m.id) { $0.state = .dropped } } }
-                case .added:
-                    Label("已经改好", systemImage: "checkmark.circle.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(V4.brandInk)
-                    Spacer()
-                    Button("撤销") { undo(m, force: false) }
-                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(V4.ink)
-                        .frame(minHeight: V4.touchTarget)
-                        .accessibilityIdentifier("ai.undo")
-                case .dropped:
-                    Text("没用这个方案").font(V4Font.meta).foregroundStyle(V4.t3)
-                case .undone:
-                    Label("已撤销，日程回到原样", systemImage: "arrow.uturn.backward").font(V4Font.meta).foregroundStyle(V4.t2)
-                }
-                if state != .added { Spacer(minLength: 0) }
+                PillButton(title: on.isEmpty ? "没有勾选" : (tasks.count == 1 ? "确认" : "确认 \(on.count) 处")) { confirm(m) }
+                    .disabled(on.isEmpty)
+                    .accessibilityIdentifier("ai.confirm")
+                PillButton(title: "不要了", kind: .secondary) { withAnimation(Anim.smooth) { log.update(m.id) { $0.state = .dropped } } }
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
+            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 14)
         }
-        .background(V4.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(V4.line))
+        .background(V4.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .animation(Anim.quick, value: tasks)
         .accessibilityIdentifier("ai.proposal")
     }
@@ -580,18 +562,6 @@ struct AIChatView: View {
         }
     }
 
-    private func icon(_ a: ChatTask.Action) -> String {
-        switch a {
-        case .add: "plus"
-        case .move: "arrow.right"
-        case .delete: "trash"
-        case .weekly: "repeat"
-        case .edit: "pencil"
-        case .skip: "calendar.badge.minus"
-        case .set: "slider.horizontal.3"
-        }
-    }
-
     private func row(_ m: ChatMessage, _ t: ChatTask, editable: Bool) -> some View {
         Button {
             guard editable else { return }
@@ -605,24 +575,20 @@ struct AIChatView: View {
             HStack(alignment: .center, spacing: 10) {
                 if editable {
                     Image(systemName: t.isOn ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 20)).foregroundStyle(t.isOn ? V4.brand : V4.t3)
+                        .font(.system(size: 19)).foregroundStyle(t.isOn ? V4.brand : V4.t3)
                         .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 22)
                 }
-                Glyph(emoji: rowEmoji(t), tint: V4.soft, size: 32)
+                Glyph(emoji: rowEmoji(t), tint: V4.soft, size: 30)
                     .opacity(t.isOn ? 1 : 0.5)
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: icon(t.kind))
-                            .font(.system(size: 8, weight: .heavy)).foregroundStyle(.white)
-                            .frame(width: 15, height: 15).background(actionColor(t.kind), in: Circle())
-                            .overlay(Circle().strokeBorder(V4.card, lineWidth: 1.5))
-                            .offset(x: 3, y: 3)
-                    }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.title).font(.system(size: 15, weight: .medium))
                         .foregroundStyle(t.isOn ? V4.ink : V4.t3)
                         .strikethrough(t.kind == .delete || !t.isOn, color: V4.t3)
                         .lineLimit(2)
-                    Text(detail(t)).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(V4.t2)
+                    (Text(Self.chip(t.kind) + "  ").foregroundStyle(actionColor(t.kind)).fontWeight(.semibold)
+                     + Text(detail(t)).foregroundStyle(V4.t2))
+                        .font(.system(size: 12.5)).monospacedDigit()
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -666,6 +632,7 @@ struct AIChatView: View {
         if let e = t.emoji { parts.append("图标 " + e) }
         if let c = t.color { parts.append(Palette.choiceNames[((c % Palette.choiceNames.count) + Palette.choiceNames.count) % Palette.choiceNames.count] + "色") }
         if t.kind == .set, let c = t.category { parts.append("类别「\(c)」") }
+        if let st = t.steps, !st.isEmpty { parts.append("\(st.count) 个步骤") }
         return parts.joined(separator: " · ")
     }
 
@@ -732,8 +699,7 @@ struct AIChatView: View {
                         Button { showPhotos = true } label: { Label("照片", systemImage: "photo.on.rectangle") }
                         Button { showFiles = true } label: { Label("文件（PDF、文字）", systemImage: "doc") }
                     } label: {
-                        Image(systemName: "plus").font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
-                            .frame(width: 34, height: 34).background(V4.soft, in: Circle())
+                        Image(systemName: "plus").font(.system(size: 18, weight: .regular)).foregroundStyle(V4.t2)
                             .frame(width: V4.touchTarget, height: V4.touchTarget)
                     }
                     .disabled(!ai.isConnected || busy || attachments.count >= 6)
@@ -746,9 +712,9 @@ struct AIChatView: View {
                         .disabled(!ai.isConnected)
                         .accessibilityIdentifier("ai.input")
                     Button { send() } label: {
-                        Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .background(canSend ? V4.brand : V4.t3.opacity(0.6), in: Circle())
+                        Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(canSend ? V4.ink : V4.t3.opacity(0.45), in: Circle())
                             .frame(width: V4.touchTarget, height: V4.touchTarget)
                     }
                     .buttonStyle(.plain)
@@ -758,9 +724,8 @@ struct AIChatView: View {
                 }
                 .padding(.leading, 2).padding(.trailing, 2)
             }
-            .background(V4.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(V4.line))
-            .shadow(color: .black.opacity(0.05), radius: 10, y: 2)
+            .background(V4.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(V4.line.opacity(0.7)))
             .padding(.horizontal, 12)
         }
         .padding(.top, 6).padding(.bottom, 8)
@@ -783,10 +748,9 @@ struct AIChatView: View {
 
     private func quickChip(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol).font(.system(size: 13.5, weight: .medium)).foregroundStyle(V4.ink)
-                .padding(.horizontal, 12).frame(height: 34)
+            Text(title).font(.system(size: 13.5, weight: .medium)).foregroundStyle(V4.t2)
+                .padding(.horizontal, 13).frame(height: 32)
                 .background(V4.card, in: Capsule())
-                .overlay(Capsule().strokeBorder(V4.line))
         }
         .buttonStyle(PressStyle())
     }
@@ -1029,6 +993,8 @@ struct AIChatView: View {
             let text = items.isEmpty ? "没有" : items.map { o -> String in
                 var s = "\(Cal.hm(o.start))–\(Cal.hm(o.end)) \(o.title)（\(kindName(o))"
                 s += remindTag(o)
+                let st = store.steps(of: o)
+                if !st.isEmpty { s += "，步骤 \(st.filter(\.done).count)/\(st.count)：" + st.map { ($0.done ? "✓" : "") + $0.title }.joined(separator: "、") }
                 if store.isDone(o.key) { s += "，已完成" }
                 else if skippedDay(o) { s += "，这天不上" }
                 else if i == 0 && o.end <= m && o.kind == .task { s += "，已错过" }
@@ -1063,6 +1029,7 @@ struct AIChatView: View {
             if let day = t.day { tags.append(day == Cal.key(now) ? "在今天要做里" : "\(day) 要做") } else { tags.append("收集箱") }
             if let e = t.estimate { tags.append(Cal.dur(e)) }
             if let dl = t.deadline { tags.append("截止 \(Cal.key(dl))") }
+            if let st = t.steps, !st.isEmpty { tags.append("步骤 \(st.filter(\.done).count)/\(st.count)：" + st.map { ($0.done ? "✓" : "") + $0.title }.joined(separator: "、")) }
             s += "（" + tags.joined(separator: "，") + "）"
             return s
         }.joined(separator: "；")))
@@ -1108,7 +1075,7 @@ struct AIChatView: View {
         只是聊天或提问就直接回答，字段都给 []。
         reply：给用户看的话，不超过 80 个字，说清改了什么。
         points：需要分条时才给，最多 5 条，每条不超过 25 个字；不需要给 []。
-        tasks：新加的单次事，最多 8 件。{"title":"","minutes":30,"day":"YYYY-MM-DD"或null,"start":"HH:MM"或null,"deadline":"YYYY-MM-DD"或null,"category":"类别名"或null,"icon":"一个emoji","alarm":"alarm"或"notify"或null,"before":提前几分钟或null,"color":"颜色名"或null}
+        tasks：新加的单次事，最多 8 件。{"title":"","minutes":30,"day":"YYYY-MM-DD"或null,"start":"HH:MM"或null,"deadline":"YYYY-MM-DD"或null,"category":"类别名"或null,"icon":"一个emoji","alarm":"alarm"或"notify"或null,"before":提前几分钟或null,"color":"颜色名"或null,"steps":["第一步","第二步"]或null}
           title 不超过 15 个字；minutes 是 5 的倍数（5–240）。
           用户说了几点就照填 start。只说了哪天、没说几点（比如「今晚要做这几件」），day 填那天、start 给 null，会按你给的顺序放进那天的「要做」清单。哪天都没说，day 给 null，放进收集箱。
         weekly：新的每周固定行程（每周重复、时间固定，比如上课、礼拜、上班），最多 8 个。{"title":"","days":[1,2,3,4,5],"start":"HH:MM","end":"HH:MM","category":"类别名"或null,"icon":"一个emoji","alarm":"alarm"或"notify"或null,"before":提前几分钟或null,"color":"颜色名"或null}，1=周一 … 7=周日。
@@ -1121,8 +1088,9 @@ struct AIChatView: View {
           #编号（单次的事项或约定）：move 挪到 day/start；delete 删掉；weekly 变成每周固定（给 days、start、end）。
           F编号（每周固定行程）：edit 改时间（给新的 days/start/end，不变的给 null）；skip 只有某一天不上（给 day）；delete 以后都不要了。
           T编号（还没定几点的事）：move 排到 day/start（start 给 null 就放进那天的要做清单）；delete 删掉；weekly 变成每周固定（给 days、start、end）。
-          三种编号都能用 set：不挪时间，只改提醒、图标、颜色、类别或名字。{"id":"#2","action":"set","alarm":"alarm"/"notify"/"off"或null,"before":10或null,"icon":"emoji"或null,"color":"颜色名"或null,"category":"类别名"或null,"title":"新名字"或null}，不改的给 null。
+          三种编号都能用 set：不挪时间，只改提醒、图标、颜色、类别或名字。{"id":"#2","action":"set","alarm":"alarm"/"notify"/"off"或null,"before":10或null,"icon":"emoji"或null,"color":"颜色名"或null,"category":"类别名"或null,"title":"新名字"或null,"steps":["第一步",...]或null}，不改的给 null。
           move、weekly、edit 也可以同时带 alarm、before、icon、color。
+        steps：一件事里要按顺序做好几样、或用户要你「拆一下」「分几步」时，写进这件事的 steps（每步不超过 15 字，最多 10 步，按先后顺序）。已有的事用 changes 的 set 给它写 steps（会整体换掉原来的步骤，原来的要保留就一起写上）。不要把步骤拆成好几件单独的事；只有每一步要单独占一段时间时，才拆成多条 tasks。
         规则：
           用户说某件事是固定的，而它已经在 T 或 # 里，用 changes 的 weekly 把它变过去，不要再新建一个；同一件事有好几条的，留一条，其余 delete。
           用户说「今天/今晚/这次不上了」，对 F 用 skip，不要用 delete。用户说以后都不要了，才 delete。
@@ -1287,6 +1255,10 @@ struct AIChatView: View {
             if let b = AIAssistView.number(item["before"]), (0...24 * 60).contains(b) { t.before = b }
             if let e = item["icon"] as? String, let picked = Icons.pick(e, title: "") { t.emoji = picked }
             if let c = Self.colorValue(item["color"]) { t.color = c }
+            if let arr = item["steps"] as? [Any] {
+                let names = arr.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                if !names.isEmpty { t.steps = Array(names.prefix(12)).map { String($0.prefix(40)) } }
+            }
             if set {
                 if let n = (item["title"] as? String)?.trimmingCharacters(in: .whitespaces), !n.isEmpty, n != t.title { t.rename = String(n.prefix(30)) }
                 if let c = (item["category"] as? String)?.trimmingCharacters(in: .whitespaces), !c.isEmpty { t.category = c }
@@ -1494,6 +1466,12 @@ struct AIChatView: View {
             if let c = d.color { color = c }
             if let n = d.rename { title = n }
         }
+        // Build 32：AI 拆的步骤：已经有的同名步骤保留打勾状态
+        func applySteps(_ steps: inout [Step]?, _ d: ChatTask) {
+            guard let names = d.steps, !names.isEmpty else { return }
+            let old = steps ?? []
+            steps = names.map { n in old.first { $0.title == n } ?? Step(title: n) }
+        }
         var wantsAlarm = false
         for d in tasks {
             let isAppt = d.target == "appt" || d.isAppt == true
@@ -1508,6 +1486,7 @@ struct AIChatView: View {
                 // Build 28：有截止日期、排了时间的事（AI 拆开排的那几段）默认到点响闹钟
                 if d.deadline != nil && d.start != nil { t.reminder = ReminderKind.alarm.rawValue }
                 deco(&t.reminder, &t.remindBefore, &t.emoji, &t.color, &t.title, d)
+                applySteps(&t.steps, d)
                 if d.emoji == nil, let g = Icons.guess(t.title) { t.emoji = g }
                 ups.append(.task(t))
                 if d.start == nil && d.day != nil { addOrder.append(t.id) }
@@ -1516,6 +1495,7 @@ struct AIChatView: View {
                     guard var a = appt(d.moveID), let s = d.slot else { continue }
                     a.day = s.day; a.start = s.start; a.end = s.end
                     deco(&a.reminder, &a.remindBefore, &a.emoji, &a.color, &a.title, d)
+                    applySteps(&a.steps, d)
                     ups.append(.appointment(a))
                 } else {
                     guard var t = task(d.moveID) else { continue }
@@ -1529,6 +1509,7 @@ struct AIChatView: View {
                     }
                     if t.personalListID == nil { t.list = t.day == nil ? .inbox : .next }
                     deco(&t.reminder, &t.remindBefore, &t.emoji, &t.color, &t.title, d)
+                    applySteps(&t.steps, d)
                     ups.append(.task(t))
                 }
             case .delete:
@@ -1572,11 +1553,13 @@ struct AIChatView: View {
                 } else if isAppt {
                     guard var a = appt(d.moveID) else { continue }
                     deco(&a.reminder, &a.remindBefore, &a.emoji, &a.color, &a.title, d)
+                    applySteps(&a.steps, d)
                     if let catID { a.categoryID = catID }
                     ups.append(.appointment(a))
                 } else {
                     guard var t = task(d.moveID) else { continue }
                     deco(&t.reminder, &t.remindBefore, &t.emoji, &t.color, &t.title, d)
+                    applySteps(&t.steps, d)
                     if let catID { t.categoryID = catID }
                     ups.append(.task(t))
                 }
@@ -1627,7 +1610,7 @@ private struct MiniDayBar: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(V4.soft)
                 ForEach(items.filter { !movedAway.contains($0.sourceID) }) { o in
-                    RoundedRectangle(cornerRadius: 3).fill(V4.t3.opacity(0.55))
+                    RoundedRectangle(cornerRadius: 3).fill(V4.t3.opacity(0.35))
                         .frame(width: max(3, x(o.end) - x(o.start) - 1)).offset(x: x(o.start))
                 }
                 ForEach(tasks.filter { ($0.kind == .delete || $0.kind == .skip) && $0.fromDay == day && $0.fromStart != nil && $0.isOn }) { t in
@@ -1640,15 +1623,7 @@ private struct MiniDayBar: View {
                 }
             }
         }
-        .frame(height: 10)
-        .overlay(alignment: .bottom) {
-            HStack {
-                Text(Cal.hm(lo)); Spacer(); Text("12:00"); Spacer(); Text(Cal.hm(hi))
-            }
-            .font(.system(size: 9)).monospacedDigit().foregroundStyle(V4.t3)
-            .offset(y: 12)
-        }
-        .padding(.bottom, 12)
+        .frame(height: 8)
         .accessibilityHidden(true)
     }
 }

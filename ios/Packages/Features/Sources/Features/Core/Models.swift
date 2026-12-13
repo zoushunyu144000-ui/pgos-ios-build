@@ -52,6 +52,15 @@ struct Appointment: Codable, Sendable, Identifiable, Hashable {
     var color: Int? = nil
     /// Build 29 时间类别；nil = 同名的上一次，没有就是未分类
     var categoryID: UUID? = nil
+    /// Build 32：步骤（按顺序）；nil = 没拆
+    var steps: [Step]? = nil
+}
+
+/// Build 32：一件事里的一步。复杂的事拆开，按顺序一步步打勾；全部打完，这件就算完成。
+struct Step: Codable, Sendable, Identifiable, Hashable {
+    var id = UUID()
+    var title: String
+    var done = false
 }
 
 enum StageStatus: String, Codable, Sendable { case planned, active, accepted }
@@ -178,6 +187,8 @@ struct TaskItem: Codable, Sendable, Identifiable, Hashable {
     var color: Int? = nil
     /// Build 29 时间类别；nil = 跟目标走，没有目标就用同名的上一次
     var categoryID: UUID? = nil
+    /// Build 32：步骤（按顺序）；nil = 没拆。没做完的步骤跟着这件事走，第二天还在
+    var steps: [Step]? = nil
 }
 
 /// 自己建的清单：名字、图标随便取，条目可选填预计时长、截止日期。

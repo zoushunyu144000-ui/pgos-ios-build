@@ -194,14 +194,51 @@ struct CheckCircle: View {
                 }
             }
             .frame(width: 22, height: 22)
-            // Build 27：勾上时轻轻弹一下
-            .phaseAnimator([1.0, 1.2, 1.0], trigger: on) { v, s in v.scaleEffect(on ? s : 1) } animation: { _ in .spring(duration: 0.2, bounce: 0.35) }
+            // Build 32：勾上时弹得更明显，再从圈里炸开一圈小点
+            .phaseAnimator([1.0, 1.32, 0.94, 1.0], trigger: on) { v, s in v.scaleEffect(on ? s : 1) } animation: { _ in .spring(duration: 0.18, bounce: 0.4) }
+            .background(CheckBurst(on: on))
             .animation(Anim.quick, value: on)
             .frame(width: V4.touchTarget, height: V4.touchTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(on ? "已完成" : "标记完成")
+    }
+}
+
+/// Build 32：打勾那一下的「炸开」：一圈淡紫色的环往外扩，8 个小点向四周飞出去再消失
+struct CheckBurst: View {
+    var on: Bool
+    @State private var fire = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if !reduceMotion {
+                Color.clear
+                    .keyframeAnimator(initialValue: 1.0, trigger: fire) { content, p in
+                        ZStack {
+                            Circle().stroke(V4.brand.opacity(0.55 * (1 - p)), lineWidth: 2.5 * (1 - p) + 0.5)
+                                .frame(width: 22 + 26 * p, height: 22 + 26 * p)
+                            ForEach(0..<8, id: \.self) { i in
+                                let a = Double(i) / 8 * 2 * .pi
+                                Circle().fill(i % 2 == 0 ? V4.brand : Palette.choice(4).blockColor())
+                                    .frame(width: 5 * (1 - p) + 1, height: 5 * (1 - p) + 1)
+                                    .offset(x: cos(a) * (10 + 20 * p), y: sin(a) * (10 + 20 * p))
+                                    .opacity(p < 1 ? 1 - p * p : 0)
+                            }
+                        }
+                        .opacity(p < 1 ? 1 : 0)
+                    } keyframes: { _ in
+                        MoveKeyframe(0.0)
+                        CubicKeyframe(1.0, duration: 0.5)
+                    }
+            }
+        }
+        .frame(width: 22, height: 22)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: on) { _, now in if now { fire += 1 } }
     }
 }
 
@@ -233,12 +270,47 @@ struct TaskCard: View {
     var selection: Bool? = nil
     var onMore: (() -> Void)? = nil
     var onCheck: (() -> Void)?
+    /// Build 32：这件事拆了几步：(打完几步, 一共几步)；展开时在卡片里显示 stepsContent
+    var steps: (done: Int, total: Int)? = nil
+    var stepsOpen = false
+    var onSteps: (() -> Void)? = nil
+    var stepsContent: AnyView? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.swipeAllowsControlActivation) private var allowsControlActivation
     @ScaledMetric(relativeTo: .subheadline) private var titleSize = 14.0
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            mainRow
+                .frame(minHeight: V4.cardH)
+            if stepsOpen, let stepsContent {
+                stepsContent
+                    .padding(.leading, V4.taskGlyph + 8)
+                    .padding(.bottom, 6)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.horizontal, V4.cardInset)
+        .padding(.vertical, 1)
+        .background(progress == nil ? Color.clear : V4.brandSoft.opacity(0.32), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(alignment: .bottomLeading) {
+            if let progress {
+                GeometryReader { proxy in
+                    Capsule().fill(V4.brand)
+                        .frame(width: max(0, proxy.size.width - 20) * min(1, max(0, progress)))
+                        .padding(.leading, V4.cardInset)
+                }
+                .frame(height: 2).padding(.bottom, 1)
+                .accessibilityHidden(true).allowsHitTesting(false)
+            }
+        }
+        .modifier(V8CardMod(radius: 14))
+        .animation(reduceMotion ? nil : Anim.quick, value: done)
+        .animation(reduceMotion ? nil : Anim.smooth, value: stepsOpen)
+    }
+
+    private var mainRow: some View {
         HStack(spacing: 8) {
             Glyph(emoji: emoji, tint: tint, size: V4.taskGlyph).opacity(done ? 0.55 : 1)
             VStack(alignment: .leading, spacing: 2) {
@@ -249,6 +321,9 @@ struct TaskCard: View {
                 if let detail = accent ?? (subtitle.isEmpty ? nil : subtitle) {
                     Text(detail).font(.caption).foregroundStyle(accent == nil ? V4.t2 : V4.deadline)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                if let steps, steps.total > 0, let onSteps {
+                    StepsPill(done: steps.done, total: steps.total, open: stepsOpen, action: onSteps)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -293,23 +368,6 @@ struct TaskCard: View {
                 .padding(.trailing, -7)
             }
         }
-        .padding(.horizontal, V4.cardInset)
-        .padding(.vertical, 1)
-        .frame(minHeight: V4.cardH)
-        .background(progress == nil ? Color.clear : V4.brandSoft.opacity(0.32), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(alignment: .bottomLeading) {
-            if let progress {
-                GeometryReader { proxy in
-                    Capsule().fill(V4.brand)
-                        .frame(width: max(0, proxy.size.width - 20) * min(1, max(0, progress)))
-                        .padding(.leading, V4.cardInset)
-                }
-                .frame(height: 2).padding(.bottom, 1)
-                .accessibilityHidden(true).allowsHitTesting(false)
-            }
-        }
-        .modifier(V8CardMod(radius: 14))
-        .animation(reduceMotion ? nil : Anim.quick, value: done)
     }
 }
 
@@ -561,7 +619,6 @@ struct BottomBar: View {
         }
         .padding(.horizontal, V4.navigationInset)
         .frame(height: V4.navigationHeight)
-        .sensoryFeedback(.selection, trigger: tab)
     }
 
     private var ai: some View {

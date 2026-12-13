@@ -1,5 +1,5 @@
 import SwiftUI
-import func DesignSystem.pgHapticsEnabled
+import enum DesignSystem.Haptics
 import enum DesignSystem.Sounds
 
 /// 全局界面状态：当前页、弹出的面板、提示条
@@ -248,8 +248,8 @@ public struct AppRootView: View {
         }
         // Build 31：换标签页轻轻一下、一声很轻的「嗒」
         .onChange(of: router.tab) { Feel.play(.page) }
-        .sensoryFeedback(.success, trigger: store.data.completions.count) { before, after in
-            after > before && pgHapticsEnabled()
+        .onChange(of: store.data.completions.count) { before, after in
+            if after > before { Haptics.success() }
         }
         .overlay(alignment: .topLeading) {
             SheetAccessibilityProbe(label: router.sheet?.id ?? "none")

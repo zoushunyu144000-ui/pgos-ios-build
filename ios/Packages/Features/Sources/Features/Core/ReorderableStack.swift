@@ -1,5 +1,5 @@
 import SwiftUI
-import func DesignSystem.pgHapticsEnabled
+import enum DesignSystem.Haptics
 
 /// The underlying order stays stable during a drag. Only the dragged row and its
 /// intervening neighbours move until the owner saves the final placement.
@@ -42,8 +42,8 @@ struct ReorderableStack<Item: Identifiable, Row: View>: View where Item.ID == UU
             }
         }
         .coordinateSpace(name: space)
-        .sensoryFeedback(.impact(flexibility: .soft), trigger: source) { _, next in
-            next != nil && pgHapticsEnabled()
+        .onChange(of: source) { _, next in
+            if next != nil { Haptics.impact(.medium, intensity: 0.8) }
         }
     }
 

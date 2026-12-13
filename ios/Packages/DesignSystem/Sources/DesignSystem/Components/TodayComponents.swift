@@ -196,8 +196,8 @@ public struct TaskCard: View {
         .frame(minHeight: PGLayout.rowHeight)
         // 先给进度条留出位置再叠进度条（M1.3 首次构建：进度条压在副标题上）
         .padding(.bottom, isActive ? 16 : 0)
-        .sensoryFeedback(trigger: completeCount) { _, _ in pgHapticsEnabled() ? .success : nil }
-        .sensoryFeedback(trigger: undoCount) { _, _ in pgHapticsEnabled() ? .impact(weight: .light, intensity: 0.6) : nil }
+        .onChange(of: completeCount) { Haptics.success() }
+        .onChange(of: undoCount) { Haptics.impact(.rigid, intensity: 0.6) }
         .overlay(alignment: .bottom) {
             if let p = model.activeProgress, isActive {
                 GeometryReader { geo in

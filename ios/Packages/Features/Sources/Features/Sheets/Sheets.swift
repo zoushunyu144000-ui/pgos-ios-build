@@ -48,6 +48,24 @@ struct OccSheet: View {
                     Label(occ.trimmedBy != nil ? "受「\(title)」占用" : "与「\(title)」重叠", systemImage: "exclamationmark.circle")
                         .font(.footnote).foregroundStyle(V4.warn)
                 }
+                // Build 32：步骤。没拆过的只有一行「拆成几步」，拆了的逐条打勾
+                if occ.kind == .task || occ.kind == .appt {
+                    let steps = store.steps(of: occ)
+                    if !steps.isEmpty || done == nil {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if !steps.isEmpty {
+                                HStack(spacing: 6) {
+                                    Text("步骤").font(.footnote.weight(.semibold)).foregroundStyle(V4.t2)
+                                    Text("\(steps.filter(\.done).count)/\(steps.count)").font(.footnote).monospacedDigit().foregroundStyle(V4.t3)
+                                }
+                            }
+                            StepsChecklist(occ: occ, allowAdd: done == nil)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(V4.soft.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .accessibilityIdentifier("occ.steps")
+                    }
+                }
 
                 if let done {
                     // Build 30：显示实际几点到几点，点「改实际时间」就能改

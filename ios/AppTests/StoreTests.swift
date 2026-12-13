@@ -811,5 +811,33 @@ struct StoreTests {
         let week = store.book(from: Cal.add(night, days: -6), days: 7)
         #expect(week.unlogged <= 7 * 60)
     }
-}
 
+    @Test func 步骤全打完这件事就算完成的条件和拉出来单独排() throws {
+        let store = AppStore(ephemeral: true, fixedNow: now)
+        var t = TaskItem(title: "办签证", list: .next)
+        t.day = Cal.key(now); t.start = 9 * 60; t.end = 10 * 60
+        t.steps = [Step(title: "拍照"), Step(title: "填表"), Step(title: "交材料")]
+        store.saveTask(t)
+        let o = try #require(store.day(now).items.first { $0.sourceID == t.id })
+        let ids = store.steps(of: o).map(\.id)
+        #expect(ids.count == 3)
+        #expect(!store.toggleStep(ids[0], of: o))
+        #expect(!store.toggleStep(ids[1], of: o))
+        // 拉出来一步：原来这件只剩两步，多出一件带闹钟的事
+        let r = try #require(store.pullOutStep(ids[2], of: o))
+        #expect(store.steps(of: o).count == 2)
+        let pulled = try #require(store.data.tasks.first { $0.title == "交材料" })
+        #expect(pulled.reminder == ReminderKind.alarm.rawValue)
+        #expect(pulled.day == r.day && pulled.start == r.start)
+        // 撤销：步骤回来，单独那件没了
+        store.undo(try #require(store.data.changes.first?.id))
+        #expect(store.steps(of: o).count == 3)
+        #expect(!store.data.tasks.contains { $0.title == "交材料" })
+        // 打完最后一步：返回 true（界面据此自动完成这件事）
+        #expect(store.toggleStep(ids[2], of: o))
+        // 没做完的步骤跟着这件事走
+        store.addStep("复印护照", to: o)
+        #expect(store.steps(of: o).last?.title == "复印护照")
+        #expect(store.steps(of: o).last?.done == false)
+    }
+}

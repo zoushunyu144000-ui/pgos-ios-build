@@ -76,7 +76,8 @@ enum SampleData {
         var deadline = Cal.add(mon, days: 4)
         deadline = Cal.cal.date(bySettingHour: 23, minute: 59, second: 0, of: deadline) ?? deadline
         d.tasks = [
-            TaskItem(title: "确认分享会场地", why: "认识更多爱读书的朋友", emoji: "📍", list: .next, deadline: deadline, day: day(2), start: t(21), end: t(21, 15), estimate: 15),
+            TaskItem(title: "确认分享会场地", why: "认识更多爱读书的朋友", emoji: "📍", list: .next, deadline: deadline, day: day(2), start: t(21), end: t(21, 15), estimate: 15,
+                     steps: [Step(title: "问图书馆有没有空", done: true), Step(title: "看场地照片"), Step(title: "回复大家")]),
             TaskItem(title: "交电费", emoji: "⚡️", list: .next, deadline: deadline, estimate: 5),
             TaskItem(title: "取快递", emoji: "📦", list: .next, estimate: 5),
             TaskItem(title: "周末去看展", emoji: "🖼️", list: .inbox),

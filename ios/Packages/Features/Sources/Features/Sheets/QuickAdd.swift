@@ -1,4 +1,5 @@
 import SwiftUI
+import enum DesignSystem.Haptics
 
 /// 在周视图/单日视图的空白处点一下，得到的「日期 + 起点分钟」
 struct QuickSlot: Hashable, Sendable {
@@ -289,7 +290,7 @@ struct QuickAddSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .sensoryFeedback(.selection, trigger: (picked?.id.uuidString ?? "") + (goalPick?.uuidString ?? ""))
+        .onChange(of: (picked?.id.uuidString ?? "") + (goalPick?.uuidString ?? "")) { Haptics.selection() }
         .onAppear { appeared = true }
     }
 

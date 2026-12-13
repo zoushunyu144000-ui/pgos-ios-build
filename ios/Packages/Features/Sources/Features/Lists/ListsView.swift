@@ -83,7 +83,7 @@ struct ListsView: View {
             Spacer()
             RoundButton(symbol: "plus", label: "新事项") { addTask(nil) }
         }
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
             ForEach(fixedLists, id: \.self) { fixedCard($0) }
         }
         .accessibilityIdentifier("lists.fixedGrid")
@@ -98,7 +98,7 @@ struct ListsView: View {
                 .accessibilityIdentifier("lists.new")
         }
 
-        ReorderableStack(items: store.personalLists, handleHeight: V4.listHeaderHeight,
+        ReorderableStack(items: store.personalLists, handleHeight: 72,
                          move: { id, target, after in store.placePersonalList(id, relativeTo: target, after: after) }) { list, allowsActivation in
             personalCard(list, allowsActivation: allowsActivation)
         }
@@ -114,18 +114,18 @@ struct ListsView: View {
         let fixed = store.data.blocks.filter { $0.kind == .fixed }
             .sorted { ($0.days.min() ?? 0, $0.start) < ($1.days.min() ?? 0, $1.start) }
         return Button { router.sheet = .template } label: {
-            HStack(spacing: 10) {
-                Glyph(emoji: "🗓", tint: V4.soft, size: V4.taskGlyph + 4)
+            HStack(spacing: 14) {
+                Glyph(emoji: "🗓", tint: V4.soft, size: 46)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("每周固定").font(.body.weight(.medium)).foregroundStyle(V4.ink)
+                    Text("每周固定").font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
                     Text(fixed.isEmpty ? "上课、上班这类每周都有的" : fixed.prefix(3).map(\.title).joined(separator: "、") + (fixed.count > 3 ? " 等 \(fixed.count) 个" : ""))
                         .font(.footnote).foregroundStyle(V4.t2).lineLimit(1)
                 }
                 Spacer(minLength: 2)
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(V4.t2)
             }
-            .padding(V4.cardInset).frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-            .v4Card(16).contentShape(Rectangle())
+            .padding(16).frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
+            .v4Card(20).contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
         .accessibilityIdentifier("lists.weekly")
@@ -135,18 +135,22 @@ struct ListsView: View {
         let count = tasks(in: .fixed(list), done: false).count
         let icons: [TaskList: String] = [.inbox: "📥", .next: "💼", .automate: "🤖", .waiting: "🙏"]
         return Button { enter(.fixed(list)) } label: {
-            HStack(spacing: 10) {
-                Glyph(emoji: icons[list] ?? "📌", tint: list == .automate ? V4.brandSoft : V4.soft, size: V4.taskGlyph + 4)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title(for: list)).font(.body.weight(.medium)).foregroundStyle(V4.ink)
-                    // Build 31：空的清单写「空」，淡一点，有事的数字才显眼
-                    Text(count == 0 ? "空" : "\(count) 件").font(.footnote).foregroundStyle(count == 0 ? V4.t3 : V4.t2).monospacedDigit()
+            // Build 32：四个入口做成大方块：图标在上，名字和件数在下
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    Glyph(emoji: icons[list] ?? "📌", tint: list == .automate ? V4.brandSoft : V4.soft, size: 46)
+                    Spacer(minLength: 2)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(V4.t3)
+                        .padding(.top, 4)
                 }
-                Spacer(minLength: 2)
-                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(V4.t2)
+                Spacer(minLength: 14)
+                Text(title(for: list)).font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
+                // Build 31：空的清单写「空」，淡一点
+                Text(count == 0 ? "空" : "\(count) 件").font(.footnote).foregroundStyle(count == 0 ? V4.t3 : V4.t2).monospacedDigit()
+                    .padding(.top, 2)
             }
-            .padding(V4.cardInset).frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-            .v4Card(16).contentShape(Rectangle())
+            .padding(16).frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+            .v4Card(20).contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
         .accessibilityIdentifier("list.fixed.\(list.rawValue)")
@@ -163,15 +167,15 @@ struct ListsView: View {
                     if open { expanded.remove(list.id) } else { expanded.insert(list.id) }
                     revealed = nil
                 } label: {
-                    HStack(spacing: 8) {
-                        Glyph(emoji: Icons.shown(list.emoji, list.name), tint: V4.brandSoft, size: V4.taskGlyph)
-                        Text(list.name).font(.subheadline.weight(.medium)).foregroundStyle(V4.ink)
+                    HStack(spacing: 12) {
+                        Glyph(emoji: Icons.shown(list.emoji, list.name), tint: V4.brandSoft, size: 40)
+                        Text(list.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if !tasks.isEmpty { Text("\(tasks.count) 件").font(.caption).foregroundStyle(V4.t2) }
                         Image(systemName: open ? "chevron.up" : "chevron.down")
                             .font(.caption2).foregroundStyle(V4.t2)
                     }
-                    .padding(.leading, V4.cardInset).frame(minHeight: V4.listHeaderHeight)
+                    .padding(.leading, 16).frame(minHeight: 72)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -204,7 +208,12 @@ struct ListsView: View {
                 .padding(.horizontal, 8).padding(.bottom, 4)
             }
         }
-        .v4Card(16)
+        .v4Card(20)
+    }
+
+    private func stepsInfo(_ t: TaskItem) -> (done: Int, total: Int)? {
+        let s = t.steps ?? []
+        return s.isEmpty ? nil : (s.filter(\.done).count, s.count)
     }
 
     @ViewBuilder private func detail(_ scope: Scope) -> some View {
@@ -271,7 +280,10 @@ struct ListsView: View {
                             subtitle: disposition?.status.title ?? metadata(task), done: completed, accent: accent,
                             selection: selecting ? picked : nil,
                             onMore: selecting ? nil : { more = task },
-                            onCheck: selecting || disposition != nil ? nil : { complete(task) })
+                            onCheck: selecting || disposition != nil ? nil : { complete(task) },
+                            steps: selecting ? nil : stepsInfo(task), stepsOpen: StepsUI.shared.open.contains("list" + task.id.uuidString),
+                            onSteps: { withAnimation(Anim.smooth) { StepsUI.shared.toggle("list" + task.id.uuidString) } },
+                            stepsContent: AnyView(StepsChecklist(occ: store.occ(for: task))))
         if selecting {
             Button {
                 if picked { selection.remove(task.id) } else { selection.insert(task.id) }

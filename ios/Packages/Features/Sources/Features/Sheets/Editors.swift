@@ -119,6 +119,7 @@ struct TaskEditor: View {
                     if weekly { Text("每\(AIChatView.weeklyText(weekDays).dropFirst()) \(Cal.hm(start)) 都有。") }
                 }.v4Row()
                 if !weekly {
+                StepsEditorSection(steps: $t.steps).v4Row()
                 Section {
                     Toggle("有截止日期", isOn: $hasDeadline.animation(Anim.smooth))
                     if hasDeadline { DatePicker("截止", selection: $deadline) }
@@ -291,6 +292,7 @@ struct AppointmentEditor: View {
                         TextField("约了什么", text: $a.title).font(.system(size: 17))
                     }
                 } footer: { Text("只放在这一天。") }.v4Row()
+                StepsEditorSection(steps: $a.steps).v4Row()
                 Section {
                     DatePicker("哪天", selection: $day, displayedComponents: .date)
                     DatePicker("开始", selection: minuteBinding($a.start), displayedComponents: .hourAndMinute)

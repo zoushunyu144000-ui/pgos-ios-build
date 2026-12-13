@@ -1,0 +1,214 @@
+import SwiftUI
+
+// Build 32：步骤。卡片上只多一个小进度「2/5」，点一下在卡片里展开，逐条打勾；全部打完这件就算完成。
+
+/// 哪几张卡片的步骤是展开的（今天页、清单页共用）
+@MainActor
+@Observable
+final class StepsUI {
+    static let shared = StepsUI()
+    var open: Set<String> = []
+
+    func toggle(_ key: String) {
+        Feel.haptic(.select)
+        if open.contains(key) { open.remove(key) } else { open.insert(key) }
+    }
+}
+
+/// 卡片标题下面那颗「☑ 2/5」
+struct StepsPill: View {
+    let done: Int
+    let total: Int
+    let open: Bool
+    let action: () -> Void
+    @Environment(\.swipeAllowsControlActivation) private var allowsControlActivation
+
+    var body: some View {
+        Button {
+            if allowsControlActivation() { action() }
+        } label: {
+            HStack(spacing: 4) {
+                StepsRing(value: total == 0 ? 0 : Double(done) / Double(total))
+                Text("\(done)/\(total)").monospacedDigit().contentTransition(.numericText())
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(done == total ? V4.brandInk : V4.t2)
+            .padding(.horizontal, 7).frame(height: 22)
+            .background(done == total ? V4.brandSoft : V4.soft, in: Capsule())
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .animation(Anim.quick, value: done)
+        .accessibilityLabel("步骤 \(done)/\(total)，" + (open ? "已展开" : "已收起"))
+        .accessibilityIdentifier("steps.pill")
+    }
+}
+
+/// 一个小圆环，跟着打勾一点点走满
+struct StepsRing: View {
+    let value: Double
+    var body: some View {
+        ZStack {
+            Circle().stroke(V4.t3.opacity(0.35), lineWidth: 2)
+            Circle().trim(from: 0, to: value).stroke(V4.brand, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: 11, height: 11)
+        .animation(Anim.smooth, value: value)
+    }
+}
+
+/// 步骤清单：卡片里展开的、详情面板里的都是它
+struct StepsChecklist: View {
+    let occ: Occ
+    /// 详情里可以直接加一步
+    var allowAdd = false
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @State private var newStep = ""
+    @FocusState private var adding: Bool
+
+    var body: some View {
+        let steps = store.steps(of: occ)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(steps.enumerated()), id: \.element.id) { n, s in
+                row(s, n: n + 1)
+            }
+            if allowAdd {
+                HStack(spacing: 10) {
+                    Image(systemName: "plus").font(.system(size: 14, weight: .semibold)).foregroundStyle(V4.t3)
+                        .frame(width: 24)
+                    TextField(steps.isEmpty ? "拆成几步：先做什么" : "再加一步", text: $newStep)
+                        .font(.system(size: 15)).focused($adding).submitLabel(.next)
+                        .onSubmit {
+                            guard !newStep.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+                            withAnimation(Anim.smooth) { store.addStep(newStep, to: occ) }
+                            Feel.play(.add)
+                            newStep = ""
+                            adding = true
+                        }
+                        .accessibilityIdentifier("steps.add")
+                }
+                .frame(minHeight: 40)
+            }
+        }
+        .animation(Anim.smooth, value: steps)
+    }
+
+    private func row(_ s: Step, n: Int) -> some View {
+        HStack(spacing: 10) {
+            Button { toggle(s) } label: {
+                Image(systemName: s.done ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 20)).foregroundStyle(s.done ? V4.brand : V4.t3)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: s.done)
+                    .frame(width: 24, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel((s.done ? "取消：" : "做完：") + s.title)
+            .accessibilityIdentifier("step.check")
+            Text(s.title).font(.system(size: 14.5))
+                .foregroundStyle(s.done ? V4.t3 : V4.ink)
+                .strikethrough(s.done, color: V4.t3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { toggle(s) }
+            if !s.done && !store.isDone(occ.key) {
+                Menu {
+                    Button { pullOut(s) } label: { Label("单独排进时间线，带闹钟", systemImage: "alarm") }
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).foregroundStyle(V4.t3)
+                        .frame(width: 32, height: 32).contentShape(Rectangle())
+                }
+                .accessibilityLabel("这一步的操作")
+            }
+        }
+        .frame(minHeight: 38)
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    private func toggle(_ s: Step) {
+        var all = false
+        withAnimation(Anim.quick) { all = store.toggleStep(s.id, of: occ) }
+        if s.done {
+            Feel.haptic(.undo)
+        } else {
+            Feel.Player.shared.play("step")
+            Feel.haptic(.add)
+        }
+        // 最后一步打完：这件事自动算完成
+        if all && !store.isDone(occ.key) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                router.complete(occ, store: store)
+            }
+        }
+    }
+
+    private func pullOut(_ s: Step) {
+        if let r = store.pullOutStep(s.id, of: occ) {
+            let when = (r.day == Cal.key(store.now) ? "今天 " : Cal.md(Cal.date(r.day)) + " ") + Cal.hm(r.start)
+            router.say("「\(s.title)」排到 \(when)，到点响闹钟，可撤销", store: store)
+            Task { @MainActor in _ = await Reminders.shared.enableAlarms() }
+        } else {
+            router.say("这天剩下的时间没有 30 分钟的空，打开这件事手动排", store: store, undoable: false)
+        }
+    }
+}
+
+/// 编辑面板里的「步骤」一节：改名字、左滑删、长按拖动换顺序、最后一行接着加
+struct StepsEditorSection: View {
+    @Binding var steps: [Step]?
+    @State private var newStep = ""
+    @FocusState private var adding: Bool
+
+    private var list: Binding<[Step]> {
+        Binding(get: { steps ?? [] }, set: { steps = $0.isEmpty ? nil : $0 })
+    }
+
+    var body: some View {
+        Section {
+            ForEach(list) { $s in
+                HStack(spacing: 10) {
+                    Button {
+                        s.done.toggle()
+                        Feel.haptic(s.done ? .add : .undo)
+                    } label: {
+                        Image(systemName: s.done ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 19)).foregroundStyle(s.done ? V4.brand : V4.t3)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .buttonStyle(.borderless)
+                    TextField("这一步", text: $s.title)
+                        .foregroundStyle(s.done ? V4.t3 : V4.ink)
+                }
+            }
+            .onDelete { list.wrappedValue.remove(atOffsets: $0); Feel.haptic(.remove) }
+            .onMove { list.wrappedValue.move(fromOffsets: $0, toOffset: $1); Feel.haptic(.drop) }
+            HStack(spacing: 10) {
+                Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.brand)
+                    .frame(width: 19)
+                TextField((steps ?? []).isEmpty ? "拆成几步：先做什么" : "再加一步", text: $newStep)
+                    .focused($adding).submitLabel(.next)
+                    .onSubmit(add)
+                    .accessibilityIdentifier("editor.step.add")
+            }
+        } header: {
+            Text("步骤")
+        } footer: {
+            Text((steps ?? []).isEmpty ? "复杂的事拆开写，按顺序一步步打勾，全部打完就算完成。" : "长按拖动换顺序，左滑删除。")
+        }
+    }
+
+    private func add() {
+        let name = newStep.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        withAnimation(Anim.smooth) { list.wrappedValue.append(Step(title: String(name.prefix(40)))) }
+        Feel.play(.add)
+        newStep = ""
+        adding = true
+    }
+}

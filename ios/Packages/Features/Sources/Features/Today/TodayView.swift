@@ -72,24 +72,29 @@ struct TodayView: View {
                 RoundButton(symbol: "gearshape", label: "设置") { router.sheet = .settings }
                     .accessibilityIdentifier("today.settings")
             }
-            HStack(spacing: 6) {
+            // Build 32：「现在在做」靠左跟在日期下面，不再孤零零挂在右边
+            HStack(spacing: 10) {
+                // Build 29：临时做什么，点一下开始记时间
+                if isToday && store.data.focus == nil && store.data.doing == nil && !store.data.isEmpty {
+                    Button { router.sheet = .doing } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "record.circle").font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.brand)
+                            Text("现在在做什么？").foregroundStyle(V4.t2)
+                        }
+                        .font(.system(size: 14, weight: .medium))
+                        .padding(.leading, 10).padding(.trailing, 12).frame(height: 30)
+                        .background(V4.card, in: Capsule())
+                        .frame(minHeight: V4.touchTarget).contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel("现在在做…")
+                    .accessibilityIdentifier("today.doing")
+                }
                 // Build 31：「空闲还剩」只在下面的概览条上写一次；这里不再重复现在几点（手机顶上就有）
                 if store.data.isEmpty || store.day(date).items.isEmpty {
                     Text(freeText).foregroundStyle(V4.t2)
                 }
-                Spacer(minLength: 4)
-                // Build 29：临时做什么，点一下开始记时间
-                if isToday && store.data.focus == nil && store.data.doing == nil && !store.data.isEmpty {
-                    Button { router.sheet = .doing } label: {
-                        Label("现在在做…", systemImage: "record.circle")
-                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(V4.brandInk)
-                            .padding(.horizontal, 10).frame(height: 28)
-                            .background(V4.brandSoft, in: Capsule())
-                            .frame(minHeight: V4.touchTarget).contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressStyle())
-                    .accessibilityIdentifier("today.doing")
-                }
+                Spacer(minLength: 0)
             }
             .font(.subheadline).monospacedDigit().lineLimit(1)
         }

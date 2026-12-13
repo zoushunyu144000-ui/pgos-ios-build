@@ -57,18 +57,19 @@ enum Feel {
         case .select, .step: Haptics.selection()
         case .tap: Haptics.impact(.soft, intensity: 0.7)
         case .add: Haptics.impact(.medium, intensity: 0.8)
-        case .done, .finish: Haptics.success()
+        case .done: Haptics.success()
+        case .finish: Haptics.celebrate()
         case .undo: Haptics.impact(.rigid, intensity: 0.6)
         case .remove: Haptics.impact(.heavy, intensity: 0.7)
-        case .send: Haptics.impact(.light)
+        case .send: Haptics.impact(.rigid, intensity: 0.8)
         case .warn: Haptics.warning()
         case .pick: Haptics.impact(.medium)
         case .drop: Haptics.impact(.rigid, intensity: 0.85)
-        case .page: Haptics.impact(.soft, intensity: 0.5)
+        case .page: Haptics.impact(.light, intensity: 0.6)
         case .open: Haptics.impact(.soft, intensity: 0.75)
         case .close: Haptics.impact(.soft, intensity: 0.5)
         case .swipe: Haptics.impact(.light, intensity: 0.8)
-        case .alarm: Haptics.success()
+        case .alarm: Haptics.celebrate()
         }
     }
 

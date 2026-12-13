@@ -1,5 +1,6 @@
 import AlarmKit
 import enum DesignSystem.Haptics
+import enum DesignSystem.HapticLevel
 import enum DesignSystem.Sounds
 import SwiftUI
 import UniformTypeIdentifiers
@@ -56,7 +57,7 @@ struct SettingsSheet: View {
                     .accessibilityIdentifier("settings.ai")
                     NavigationLink { FeelSettings() } label: {
                         SettingsLabel(title: "声音与震动", symbol: "speaker.wave.2", tint: 4,
-                                      value: Haptics.isEnabled || Sounds.isEnabled ? "开" : "关")
+                                      value: Haptics.level == .off ? (Sounds.isEnabled ? "只有声音" : "关") : "震动" + Haptics.level.title)
                     }
                     .accessibilityIdentifier("settings.feel")
                 } header: { Text("偏好") }.v4Row()
@@ -333,15 +334,28 @@ struct GoalSettings: View {
 // MARK: 声音与震动
 
 struct FeelSettings: View {
-    @State private var haptics = Haptics.isEnabled
+    @State private var level = Haptics.level
     @State private var sounds = Sounds.isEnabled
     var body: some View {
         Form {
             Section {
-                Toggle("触觉反馈", isOn: Binding(get: { haptics }, set: { haptics = $0; Haptics.isEnabled = $0; if $0 { Feel.haptic(.tap) } }))
+                Picker("震动强度", selection: Binding(get: { level }, set: { level = $0; Haptics.level = $0; Haptics.preview() })) {
+                    ForEach(HapticLevel.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("feel.level")
+                if level != .off {
+                    Button("试一下") { Haptics.preview() }
+                }
+            } header: {
+                Text("震动")
+            } footer: {
+                Text("按下、勾完成、拖动、撤销时都会震一下，完成时震得更明显。「超强」每一下都很重。")
+            }.v4Row()
+            Section {
                 Toggle("操作音效", isOn: Binding(get: { sounds }, set: { sounds = $0; Sounds.isEnabled = $0; if $0 { Feel.play(.add) } }))
             } footer: {
-                Text("按下、滑动、翻页、完成、撤销时会轻震一下，配一声很短的提示音。声音跟着静音键，不打断你在听的音乐。")
+                Text("声音跟着静音键，不打断你在听的音乐。")
             }.v4Row()
         }
         .settingsPage("声音与震动")

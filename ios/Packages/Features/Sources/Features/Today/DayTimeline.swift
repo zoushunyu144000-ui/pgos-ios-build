@@ -199,7 +199,10 @@ struct DayTimeline: View {
                 let card = TaskCard(emoji: Icons.shown(task.emoji, task.title), tint: Palette.task.tintColor(), title: task.title,
                                     subtitle: done ? "做完了" : (n == 1 ? "先做这件" : "第 \(n) 件") + (task.estimate.map { " · 约 \(Cal.dur($0))" } ?? ""),
                                     done: done, accent: done ? nil : task.deadline.map { store.deadlineText($0).text },
-                                    onCheck: { check(occurrence) })
+                                    onCheck: { check(occurrence) },
+                                    steps: stepsInfo(occurrence), stepsOpen: stepsUI.open.contains(occurrence.key),
+                                    onSteps: { withAnimation(Anim.smooth) { stepsUI.toggle(occurrence.key) } },
+                                    stepsContent: AnyView(StepsChecklist(occ: occurrence)))
                     .onTapGesture { if allowsActivation() { router.sheet = .occ(occurrence) } }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(task.title)
@@ -264,7 +267,10 @@ struct DayTimeline: View {
                                     router.showFocus = true
                                 } : nil,
                                 timing: store.data.focus?.key == o.key,
-                                onCheck: disposition == nil ? { check(o) } : nil)
+                                onCheck: disposition == nil ? { check(o) } : nil,
+                                steps: stepsInfo(o), stepsOpen: stepsUI.open.contains(o.key),
+                                onSteps: { withAnimation(Anim.smooth) { stepsUI.toggle(o.key) } },
+                                stepsContent: AnyView(StepsChecklist(occ: o)))
                 .contentShape(Rectangle())
                 .onTapGesture { router.sheet = .occ(o) }
                 .accessibilityElement(children: .contain)
@@ -364,6 +370,13 @@ struct DayTimeline: View {
 
     private func doneSubtitle(_ o: Occ) -> String {
         store.completion(o.key)?.minutes.map { "实际 " + Cal.dur($0) } ?? "实际未记录"
+    }
+
+    private var stepsUI: StepsUI { .shared }
+
+    private func stepsInfo(_ o: Occ) -> (done: Int, total: Int)? {
+        let s = store.steps(of: o)
+        return s.isEmpty ? nil : (s.filter(\.done).count, s.count)
     }
 
     private func check(_ o: Occ) {
