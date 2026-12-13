@@ -160,6 +160,14 @@ jobs:
           APP=$(find build/dd-device/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
           mkdir -p build/ipa/Payload
           cp -R "$APP" build/ipa/Payload/
+          # 免签名的包里不带「共享空间」权限，侧载工具重签时就不知道要加；先用临时签名把权限写进去（小组件先，App 后）
+          PAPP="build/ipa/Payload/$(basename "$APP")"
+          for X in "$PAPP"/PlugIns/*.appex; do
+            [ -d "$X" ] && codesign -f -s - --entitlements ios/Widgets/Widgets.entitlements "$X"
+          done
+          codesign -f -s - --entitlements ios/Support/App.entitlements "$PAPP"
+          codesign -d --entitlements - "$PAPP" 2>/dev/null | grep -c application-groups || true
+          ls "$PAPP/PlugIns" || true
           (cd build/ipa && zip -qry PersonalGrowthOS-unsigned.ipa Payload)
           ls -lh build/ipa/*.ipa
 
