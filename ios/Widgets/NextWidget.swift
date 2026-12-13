@@ -24,7 +24,7 @@ struct NextView: View {
         let s = entry.stale ? nil : entry.snap
         switch family {
         case .accessoryCircular:
-            let p = s?.progress ?? (0, 0)
+            let p: (done: Int, total: Int) = s?.progress ?? (done: 0, total: 0)
             Gauge(value: Double(p.done), in: 0...Double(max(p.total, 1))) {
                 Text("精进")
             } currentValueLabel: {
