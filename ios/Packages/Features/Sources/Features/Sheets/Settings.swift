@@ -60,6 +60,10 @@ struct SettingsSheet: View {
                                       value: Haptics.level == .off ? (Sounds.isEnabled ? "只有声音" : "关") : "震动" + Haptics.level.title)
                     }
                     .accessibilityIdentifier("settings.feel")
+                    NavigationLink { WidgetSettings() } label: {
+                        SettingsLabel(title: "桌面小组件", symbol: "square.grid.2x2", tint: 1, value: "")
+                    }
+                    .accessibilityIdentifier("settings.widgets")
                 } header: { Text("偏好") }.v4Row()
 
                 Section {
@@ -441,5 +445,62 @@ struct DataSettings: View {
         } catch {
             store.lastError = "这个文件读不出来，不是精进导出的备份：\(error.localizedDescription)"
         }
+    }
+}
+
+
+// MARK: 桌面小组件（Build 33）
+
+/// 看小组件能不能拿到数据：共享文件夹能不能用、小组件上次什么时候读到
+struct WidgetSettings: View {
+    @Environment(AppStore.self) private var store
+    @State private var health = WidgetBridge.Health(shared: false, lastRead: nil)
+    @State private var checked = false
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("数据共享") {
+                    Label(health.shared ? "正常" : "不可用", systemImage: health.shared ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .foregroundStyle(health.shared ? V4.brandInk : V4.warn)
+                }
+                .accessibilityIdentifier("widgets.shared")
+                LabeledContent("小组件上次读到", value: lastReadText)
+                    .accessibilityIdentifier("widgets.lastRead")
+                Button("重新检查并刷新小组件") { check() }
+                    .accessibilityIdentifier("widgets.check")
+            } footer: {
+                Text(footer)
+            }
+            Section {
+                Text("长按桌面空白处，点左上角「编辑」→「添加小组件」，搜「精进」。有小、中、大三种，锁屏上也能放。计时开始后，锁屏和灵动岛会显示正在做的事和时间。")
+                    .font(.system(size: 14)).foregroundStyle(V4.t2)
+            } header: { Text("怎么加") }
+        }
+        .scrollContentBackground(.hidden).background(V4.bg)
+        .navigationTitle("桌面小组件").navigationBarTitleDisplayMode(.inline)
+        .onAppear { if !checked { check() } }
+    }
+
+    private var lastReadText: String {
+        guard let d = health.lastRead else { return "还没读到" }
+        return d.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private var footer: String {
+        if !health.shared {
+            return "这次安装拿不到 App 和小组件之间的共享空间，小组件会一直显示「打开精进」。用免费 Apple ID 侧载时可能这样，换成付费开发者账号签名就能用。"
+        }
+        if health.lastRead == nil {
+            return "共享正常。把小组件加到桌面后回来点一下「重新检查」，这里会显示它读到数据的时间。"
+        }
+        return "小组件能读到你的安排，一切正常。"
+    }
+
+    private func check() {
+        checked = true
+        WidgetBridge.publish(store)
+        health = WidgetBridge.health()
+        Feel.haptic(health.shared ? .add : .undo)
     }
 }

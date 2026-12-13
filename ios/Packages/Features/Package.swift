@@ -8,9 +8,10 @@ let package = Package(
         .library(name: "Features", targets: ["Features"])
     ],
     dependencies: [
-        .package(path: "../DesignSystem")
+        .package(path: "../DesignSystem"),
+        .package(path: "../WidgetShared")
     ],
     targets: [
-        .target(name: "Features", dependencies: ["DesignSystem"], resources: [.copy("Resources/Emoji3D"), .copy("Resources/EMOJI-LICENSE.txt"), .copy("Resources/Sounds")])
+        .target(name: "Features", dependencies: ["DesignSystem", "WidgetShared"], resources: [.copy("Resources/Emoji3D"), .copy("Resources/EMOJI-LICENSE.txt"), .copy("Resources/Sounds")])
     ]
 )

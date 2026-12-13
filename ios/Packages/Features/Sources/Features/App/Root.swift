@@ -286,8 +286,26 @@ public struct AppRootView: View {
             await Reminders.shared.sync(store)
             CalendarSync.shared.sync(store)
         }
+        // Build 33：存盘、换天、回到 App 时更新桌面小组件和锁屏计时卡片
+        .task(id: "\(store.saveTick)|\(Cal.key(store.now))|\(syncNonce)") {
+            do { try await Task.sleep(for: .seconds(0.4)) } catch { return }
+            WidgetBridge.publish(store)
+        }
+        // 点小组件：今天的卡片回今天，本周的卡片去周视图
+        .onOpenURL { url in
+            guard url.scheme == "pgos" else { return }
+            router.sheet = nil
+            switch url.host {
+            case "week":
+                router.planGoals = false
+                withAnimation(Anim.smooth) { router.tab = .plan }
+            default:
+                withAnimation(Anim.smooth) { router.tab = .today }
+            }
+        }
         .onChange(of: scenePhase) { _, p in
             if p == .active {
+                if !store.ephemeral { WidgetBridge.applyPending(store, router: router) }
                 if !store.ephemeral { store.rollOverDayLists() }
                 syncNonce += 1
             }

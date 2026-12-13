@@ -61,7 +61,11 @@ final class AppStore {
 
     // MARK: 存盘
 
+    /// Build 33：每存一次加一，桌面小组件跟着刷新
+    private(set) var saveTick = 0
+
     private func save() {
+        saveTick &+= 1
         guard !ephemeral else { return }
         do {
             data.version = DataMigrator.currentVersion

@@ -8,23 +8,32 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.5.8"
-    CURRENT_PROJECT_VERSION: "32"
+    MARKETING_VERSION: "0.5.9"
+    CURRENT_PROJECT_VERSION: "33"
 packages:
   DesignSystem:
     path: Packages/DesignSystem
   Features:
     path: Packages/Features
+  WidgetShared:
+    path: Packages/WidgetShared
 targets:
   PersonalGrowthOS:
     type: application
     platform: iOS
-    sources: [App]
+    sources: [App, Shared]
     dependencies:
       - package: DesignSystem
       - package: Features
+      - package: WidgetShared
+      - target: PersonalGrowthOSWidgets
+        embed: true
     settings:
       base:
+        # App 目标只有入口文件和小组件按钮，用 Swift 5 模式避开系统框架的并发告警
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_ENTITLEMENTS: Support/App.entitlements
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.logos.pgos.app
         PRODUCT_NAME: PersonalGrowthOS
         GENERATE_INFOPLIST_FILE: YES
@@ -41,6 +50,28 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
+  # Build 33：桌面、负一屏、锁屏小组件和计时实时卡片
+  PersonalGrowthOSWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared]
+    dependencies:
+      - package: WidgetShared
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.logos.pgos.app.widgets
+        PRODUCT_NAME: PersonalGrowthOSWidgets
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Widgets/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: 精进
+        CODE_SIGN_ENTITLEMENTS: Widgets/Widgets.entitlements
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
   PersonalGrowthOSTests:
     type: bundle.unit-test
     platform: iOS

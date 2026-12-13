@@ -309,16 +309,23 @@ final class TakeoverFlows: XCTestCase {
         let app = launch(tab: "plan", weekGrid: true)
         let blank = app.descendants(matching: .any).matching(identifier: "plan.weekBlank").firstMatch
         XCTAssertTrue(blank.waitForExistence(timeout: 10), app.debugDescription)
-        // 第三版周视图：7:00–9:00 每小时 44pt，上班的 9:00–18:00 压成 96pt，18:00–23:00 每小时 44pt，共 404pt。
-        // 周六 14:00 在压缩段里：88 + 96 × 5/9 ≈ 141pt（周六 13:00–16:00 为空）。
-        let saturday1400 = blank.coordinate(withNormalizedOffset: CGVector(dx: 5.5 / 7.0, dy: 141.5 / 404.0))
+        // Build 33：周日历是整天一条可以滑的时间轴。按周六那一列的位置点空白；点到色块会打开详情，关掉往下挪一点再点。
+        let saturday = app.descendants(matching: .any).matching(identifier: "plan.day.5").firstMatch
+        XCTAssertTrue(saturday.waitForExistence(timeout: 5), app.debugDescription)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let save = app.buttons["保存"]
         Self.dump(app, "1-before-tap")
-        saturday1400.tap()
+        for i in 0..<5 {
+            let point = origin.withOffset(CGVector(dx: saturday.frame.midX, dy: saturday.frame.maxY + 90 + CGFloat(i) * 70))
+            point.tap()
+            if save.waitForExistence(timeout: 3) { break }
+            let close = app.buttons["关闭"]
+            if close.exists { close.tap(); Thread.sleep(forTimeInterval: 0.8) }
+        }
         Self.dump(app, "2-after-tap")
 
         let title = app.textFields["quickadd.title"]
-        let save = app.buttons["保存"]
-        XCTAssertTrue(save.waitForExistence(timeout: 5), "点周六 14:00 空白后没有弹出新增面板：\(app.debugDescription)")
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "点周六空白后没有弹出新增面板：\(app.debugDescription)")
         // Build 26：时间放在面板最上面，一打开就先点「1小时」，不用来回滑
         let hour = app.buttons["quickadd.dur.60"]
         XCTAssertTrue(hour.waitForExistence(timeout: 3), "面板最上面没有时长按钮：\(app.debugDescription)")
