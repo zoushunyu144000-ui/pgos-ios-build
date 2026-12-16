@@ -247,6 +247,12 @@ struct TaskEditor: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .onAppear {
+            // 默认截止按 App 里的「今天」往后 3 天算（不是系统时钟）
+            if t.deadline == nil {
+                deadline = Cal.cal.date(bySettingHour: 23, minute: 59, second: 0, of: Cal.add(store.now, days: 3)) ?? deadline
+            }
+        }
         .onChange(of: hasDeadline) { suggestion = nil }
         .onChange(of: deadline) { suggestion = nil }
         .onChange(of: t.estimate) { suggestion = nil }
