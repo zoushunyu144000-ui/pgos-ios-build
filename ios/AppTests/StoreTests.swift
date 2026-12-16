@@ -456,12 +456,48 @@ struct StoreTests {
         #expect(s.data.appointments.first { $0.id == original.id } == original)
     }
 
-    @Test func 固定和目标时间不能被网格手势误改() throws {
+    /// Build 34：每周固定、吃饭这类能在当天改时间，只改这一天；换到别的天不行；可撤销
+    @Test func 固定行程只改这一天的时间() throws {
         let s = sample()
         let fixed = try #require(s.day(now).items.first { $0.kind == .fixed })
-        let grow = try #require(s.day(now).items.first { $0.kind == .grow })
-        #expect(s.reschedule(fixed, day: fixed.day, start: fixed.start + 15, end: fixed.end + 15) == nil)
-        #expect(s.reschedule(grow, day: grow.day, start: grow.start + 15, end: grow.end + 15) == nil)
+        let blockID = fixed.sourceID
+        let before = try #require(s.data.blocks.first { $0.id == blockID })
+        let otherDay = Cal.key(Cal.add(now, days: 7))
+        #expect(s.reschedule(fixed, day: otherDay, start: fixed.start, end: fixed.end) == nil)
+        #expect(s.reschedule(fixed, day: fixed.day, start: fixed.start + 30, end: fixed.end + 30) != nil)
+        let moved = try #require(s.day(now).items.first { $0.key == fixed.key })
+        #expect(moved.start == fixed.start + 30 && moved.end == fixed.end + 30)
+        let block = try #require(s.data.blocks.first { $0.id == blockID })
+        #expect(block.start == before.start && block.end == before.end)
+        let nextWeek = s.day(Cal.add(now, days: 7)).items.first { $0.sourceID == blockID }
+        #expect(nextWeek?.start == before.start)
+        s.undo(try #require(s.data.changes.first?.id))
+        #expect(s.day(now).items.first { $0.key == fixed.key }?.start == fixed.start)
+    }
+
+    @Test func 吃饭能改这次时间也能跳过() throws {
+        let s = sample()
+        let life = try #require(s.day(now).items.first { $0.kind == .life })
+        #expect(s.reschedule(life, day: life.day, start: life.start + 60, end: life.end + 60) != nil)
+        #expect(s.day(now).items.first { $0.key == life.key }?.start == life.start + 60)
+        let fixed = try #require(s.day(now).items.first { $0.kind == .fixed })
+        #expect(s.resolve(fixed, as: .cancelled))
+        #expect(s.disposition(fixed.key, day: fixed.day, start: fixed.start)?.status == .cancelled)
+    }
+
+    /// Build 34：续费、缴费这类每月重复，做完自动出下一期，截止日往后推一个月
+    @Test func 每月重复的事做完出下一期() throws {
+        let s = sample()
+        let due = Cal.cal.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 23, minute: 59))!
+        var t = TaskItem(title: "续费 iCloud", list: .someday)
+        t.deadline = due; t.repeats = "month"
+        s.saveTask(t)
+        s.quickComplete(s.occ(for: t))
+        let next = try #require(s.data.tasks.first { $0.title == "续费 iCloud" && $0.doneAt == nil })
+        #expect(next.id != t.id && next.repeats == "month")
+        #expect(Cal.key(try #require(next.deadline)) == "2027-01-20")
+        s.undo(try #require(s.data.changes.first?.id))
+        #expect(!s.data.tasks.contains { $0.title == "续费 iCloud" && $0.id != t.id })
     }
 
     @Test func 点击横向位置换算成星期列并排除空隙() {

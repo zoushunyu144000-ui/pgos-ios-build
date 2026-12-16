@@ -142,6 +142,6 @@ extension AppStore {
         if days == 0 { return ("今天截止", true) }
         if days == 1 { return ("明天截止", true) }
         if days < 7 { return ("\(wd)截止 · 还剩 \(days) 天", days <= 2) }
-        return ("\(Cal.md(d))截止", false)
+        return (days <= 45 ? "\(Cal.md(d))截止 · 还剩 \(days) 天" : "\(Cal.md(d))截止", false)
     }
 }

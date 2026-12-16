@@ -34,6 +34,14 @@ struct TemplateBlock: Codable, Sendable, Identifiable, Hashable {
     var remindBefore: Int? = nil
     /// Build 29 时间类别；nil = 按种类默认（固定行程→工作、生活必需→生活必需、目标时间→目标的类别）
     var categoryID: UUID? = nil
+    /// Build 34：只改某一天的时间（午餐今天晚点吃）。键是 yyyy-MM-dd，值是 [开始, 结束]；不改模板
+    var moves: [String: [Int]]? = nil
+
+    /// 这一天实际的时间（改过就用改过的）
+    func span(on day: String) -> (start: Int, end: Int) {
+        if let m = moves?[day], m.count == 2, m[1] > m[0] { return (m[0], m[1]) }
+        return (start, end)
+    }
 }
 
 /// 本周（或某一天）的外部约定，只放进那一天，不改模板
@@ -187,6 +195,8 @@ struct TaskItem: Codable, Sendable, Identifiable, Hashable {
     var color: Int? = nil
     /// Build 29 时间类别；nil = 跟目标走，没有目标就用同名的上一次
     var categoryID: UUID? = nil
+    /// Build 34：有截止的事按周/月/年重复（续费、缴费）。做完自动出下一期。值：week / month / year
+    var repeats: String? = nil
     /// Build 32：步骤（按顺序）；nil = 没拆。没做完的步骤跟着这件事走，第二天还在
     var steps: [Step]? = nil
 }

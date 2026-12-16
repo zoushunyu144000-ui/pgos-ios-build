@@ -17,6 +17,8 @@ struct WeekCalendar: View {
     @State private var drag: BlockDrag?
     @State private var ghost: Ghost?
     @State private var scrolled = false
+    /// Build 34：凌晨（第一件事之前）默认收起，点顶上那一条或往下拉就展开
+    @State private var nightOpen = false
 
     private let gutter: CGFloat = 40
     private let colGap: CGFloat = 2
@@ -206,12 +208,22 @@ struct WeekCalendar: View {
 
     private var hh: CGFloat { CGFloat(hourH) }
 
-    private func y(_ minute: Int) -> CGFloat { topInset + CGFloat(minute) / 60 * hh }
+    private func y(_ minute: Int) -> CGFloat { topInset + foldBarH + CGFloat(minute - baseMinute) / 60 * hh }
 
-    /// 打开时停在哪个整点：有今天就停在现在前一小时，否则停在起床时间
+    /// 收起到几点：起床时间和这几天第一件事（早课）里更早的那个整点
+    private var foldHour: Int {
+        let earliest = days.flatMap(\.items).filter { $0.kind != .life }.map(\.start).min() ?? 24 * 60
+        let h = min(store.data.awakeStart, earliest) / 60
+        return h >= 2 ? min(h, 12) : 0
+    }
+    private var baseMinute: Int { nightOpen ? 0 : foldHour * 60 }
+    private var foldBarH: CGFloat { foldHour > 0 ? 30 : 0 }
+
+    /// 打开时停在哪个整点：有今天就停在现在前一小时，否则停在第一件事
     private var startHour: Int {
-        if showsToday { return max(0, min(Cal.minute(store.now) / 60 - 1, 18)) }
-        return max(0, store.data.awakeStart / 60)
+        let first = baseMinute / 60
+        if showsToday { return max(first, min(Cal.minute(store.now) / 60 - 1, 18)) }
+        return max(first, foldHour)
     }
 
     private func grid(_ list: [(date: Date, items: [Occ])]) -> some View {
@@ -222,6 +234,7 @@ struct WeekCalendar: View {
                     ZStack(alignment: .topLeading) {
                         anchors
                         lines(width: geo.size.width - 8)
+                        foldBar(width: geo.size.width - 8, proxy: proxy)
                         blankLayer(list, colW: colW)
                         columns(list, colW: colW)
                         ghostBlock(colW: colW)
@@ -233,6 +246,13 @@ struct WeekCalendar: View {
                 }
                 .scrollIndicators(.hidden)
                 .scrollDisabled(drag != nil)
+                // 在最上面再往下拉，就把凌晨展开
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, v in
+                    if v < -64 && !nightOpen && foldHour > 0 {
+                        Feel.haptic(.pick)
+                        withAnimation(reduceMotion ? Anim.fade : Anim.smooth) { nightOpen = true }
+                    }
+                }
                 .onAppear {
                     guard !scrolled else { return }
                     scrolled = true
@@ -260,11 +280,38 @@ struct WeekCalendar: View {
         }
     }
 
+    /// Build 34：最上面一条：凌晨收起了就写「0:00–6:00 已收起」，点开；展开了就能收回去
+    @ViewBuilder private func foldBar(width: CGFloat, proxy: ScrollViewProxy) -> some View {
+        if foldHour > 0 {
+            Button {
+                Feel.haptic(.select)
+                withAnimation(reduceMotion ? Anim.fade : Anim.smooth) { nightOpen.toggle() }
+                if !nightOpen { proxy.scrollTo(foldHour, anchor: .top) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: nightOpen ? "chevron.up" : "moon.zzz").font(.system(size: 11, weight: .semibold))
+                    Text(nightOpen ? "收起凌晨" : "0:00–\(foldHour):00 已收起，点开或往下拉")
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer(minLength: 0)
+                    if !nightOpen { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)) }
+                }
+                .foregroundStyle(V4.t2)
+                .padding(.horizontal, 12)
+                .frame(width: width - gutter, height: foldBarH - 6)
+                .background(V4.soft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .offset(x: gutter, y: topInset - 4)
+            .accessibilityIdentifier("plan.nightFold")
+        }
+    }
+
     /// 每个整点放一个看不见的锚点，用来滚到某个时间
     private var anchors: some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: topInset)
-            ForEach(0..<24, id: \.self) { h in
+            Color.clear.frame(height: topInset + foldBarH)
+            ForEach(baseMinute / 60..<24, id: \.self) { h in
                 Color.clear.frame(height: hh).id(h)
             }
         }
@@ -274,7 +321,7 @@ struct WeekCalendar: View {
 
     private func lines(width: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
-            ForEach(0...24, id: \.self) { h in
+            ForEach(baseMinute / 60...24, id: \.self) { h in
                 Text(h == 24 ? "" : String(format: "%d:00", h))
                     .font(.system(size: 10.5, weight: .medium)).monospacedDigit()
                     .foregroundStyle(V4.t3)
@@ -305,11 +352,11 @@ struct WeekCalendar: View {
     private func blankLayer(_ list: [(date: Date, items: [Occ])], colW: CGFloat) -> some View {
         let width = CGFloat(span) * colW + CGFloat(span - 1) * colGap
         return Color.clear
-            .frame(width: width, height: y(24 * 60))
+            .frame(width: width, height: y(24 * 60) - topInset - foldBarH)
             .contentShape(Rectangle())
-            .offset(x: gutter)
+            .offset(x: gutter, y: topInset + foldBarH)
             .onTapGesture(count: 1, coordinateSpace: .local) { p in
-                let m = SlotMath.minute(forY: p.y - topInset, hourHeight: hh, firstHour: 0)
+                let m = SlotMath.minute(forY: p.y, hourHeight: hh, firstHour: baseMinute / 60)
                 guard let i = SlotMath.column(forX: p.x, columnWidth: colW, spacing: colGap), i < list.count else {
                     recordProbe(x: p.x, y: p.y, column: nil, minute: m, called: false)
                     return
@@ -353,7 +400,7 @@ struct WeekCalendar: View {
                         .allowsHitTesting(false)
                 }
                 let lane = lanes(day.items)
-                ForEach(day.items) { o in
+                ForEach(day.items.filter { $0.end > baseMinute }) { o in
                     placed(o, col: i, list: list, colW: colW, lane: lane[o.id] ?? (0, 1))
                 }
             }
@@ -364,7 +411,7 @@ struct WeekCalendar: View {
     private func placed(_ o: Occ, col: Int, list: [(date: Date, items: [Occ])], colW: CGFloat, lane: (Int, Int)) -> some View {
         let live = drag?.id == o.id ? drag : nil
         let target = live.map { targetColumn(col: col, dx: $0.resize ? 0 : $0.dx, colW: colW) } ?? col
-        let shown = live.map { shownTime(o, $0) } ?? (o.start, o.end)
+        let shown = live.map { shownTime(o, $0) } ?? (max(o.start, baseMinute), o.end)
         let laneW = (colW - 1) / CGFloat(lane.1)
         let w = live == nil ? laneW - (lane.1 > 1 ? 1 : 0) : colW
         let x = columnX(target, colW: colW) + (live == nil ? CGFloat(lane.0) * laneW : 0)
@@ -379,7 +426,7 @@ struct WeekCalendar: View {
 
     private func shownTime(_ o: Occ, _ d: BlockDrag) -> (Int, Int) {
         d.resize ? SlotMath.resized(start: o.start, end: o.end, deltaY: d.dy, hourHeight: hh)
-                 : SlotMath.moved(start: o.start, end: o.end, deltaY: d.dy, hourHeight: hh, firstHour: 0)
+                 : SlotMath.moved(start: o.start, end: o.end, deltaY: d.dy, hourHeight: hh, firstHour: baseMinute / 60)
     }
 
     private func minBlockH(_ o: Occ) -> CGFloat { o.kind == .life ? 12 : 20 }
@@ -420,7 +467,8 @@ struct WeekCalendar: View {
     private func blockFace(_ o: Occ, w: CGFloat, h: CGFloat, shown: (Int, Int), lifted: Bool) -> some View {
         let p = store.palette(for: o)
         let life = o.kind == .life
-        let done = store.isDone(o.key)
+        // Build 34：跳过、取消的这次：划掉、变淡
+        let done = store.isDone(o.key) || store.disposition(o.key, day: o.day, start: o.start) != nil
         let fontSize: CGFloat = span == 3 ? 13 : (w >= 40 ? 11.5 : 10.5)
         let showTime = h >= (span == 3 ? 36 : 40) && w >= 36
         let showIcon = !life && w >= 24 && (span == 3 ? h >= 20 : h >= 46)
@@ -481,7 +529,8 @@ struct WeekCalendar: View {
     @ViewBuilder private func block(_ o: Occ, col: Int, list: [(date: Date, items: [Occ])], colW: CGFloat, w: CGFloat, shown: (Int, Int), targetCol: Int) -> some View {
         let h = max(minBlockH(o), y(shown.1) - y(shown.0) - 2)
         let lifted = drag?.id == o.id
-        let movable = o.kind == .appt || o.kind == .task
+        // Build 34：固定行程、吃饭也能拖（只改这一天）
+        let movable = store.disposition(o.key, day: o.day, start: o.start) == nil
         let face = blockFace(o, w: w, h: h, shown: shown, lifted: lifted)
             .contentShape(Rectangle())
             .overlay(alignment: .top) {
@@ -534,7 +583,7 @@ struct WeekCalendar: View {
                 defer { drag = nil }
                 guard case .second(true, let movement?) = value else { return }
                 let target = targetColumn(col: col, dx: movement.translation.width, colW: colW)
-                let t = SlotMath.moved(start: o.start, end: o.end, deltaY: movement.translation.height, hourHeight: hh, firstHour: 0)
+                let t = SlotMath.moved(start: o.start, end: o.end, deltaY: movement.translation.height, hourHeight: hh, firstHour: baseMinute / 60)
                 guard target != col || t.0 != o.start else { return }
                 commitMove(o, day: list[target].date, t)
             }
@@ -565,21 +614,21 @@ struct WeekCalendar: View {
 
     private func commitMove(_ o: Occ, day: Date, _ t: (Int, Int)) {
         guard let conflicts = store.reschedule(o, day: Cal.key(day), start: t.0, end: t.1) else {
-            router.say("固定安排请到正常周里修改", store: store, undoable: false)
+            router.say(o.key.hasPrefix("b:") ? "每周固定的只能在当天改时间，换到别的天请改每周模板" : "这个时间放不下", store: store, undoable: false)
             return
         }
         Feel.haptic(.drop)
         if let conflict = conflicts.first {
             router.say("已改到 \(Cal.md(day)) \(Cal.hm(t.0))–\(Cal.hm(t.1))，和「\(conflict.title)」重叠", store: store)
         } else {
-            router.say("已改到 \(Cal.md(day)) \(Cal.hm(t.0))–\(Cal.hm(t.1))", store: store)
+            router.say("已改到 \(Cal.md(day)) \(Cal.hm(t.0))–\(Cal.hm(t.1))" + (o.key.hasPrefix("b:") ? "，只改这一天" : ""), store: store)
         }
     }
 
     // MARK: 现在
 
     @ViewBuilder private func nowLine(_ list: [(date: Date, items: [Occ])], colW: CGFloat) -> some View {
-        if let i = list.firstIndex(where: { Cal.cal.isDate($0.date, inSameDayAs: store.now) }) {
+        if let i = list.firstIndex(where: { Cal.cal.isDate($0.date, inSameDayAs: store.now) }), Cal.minute(store.now) >= baseMinute {
             let m = Cal.minute(store.now)
             let yy = y(m)
             ZStack(alignment: .topLeading) {

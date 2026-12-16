@@ -73,8 +73,14 @@ struct StepsChecklist: View {
     var body: some View {
         let steps = store.steps(of: occ)
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(steps.enumerated()), id: \.element.id) { n, s in
-                row(s, n: n + 1)
+            // Build 34：长按一步上下拖，换顺序
+            ReorderableStack(items: steps, spacing: 0,
+                             move: { id, target, after in
+                                 withAnimation(Anim.smooth) { store.moveStep(id, relativeTo: target, after: after, of: occ) }
+                                 Feel.haptic(.drop)
+                             }) { s, _ in
+                row(s, n: 0)
+                    .background(V4.bg.opacity(0.001))
             }
             if allowAdd {
                 HStack(spacing: 10) {
@@ -159,39 +165,33 @@ struct StepsChecklist: View {
     }
 }
 
-/// 编辑面板里的「步骤」一节：改名字、左滑删、长按拖动换顺序、最后一行接着加
+/// 编辑面板里的「步骤」一节：点一步改名字，长按上下拖换顺序，最后一行接着加
 struct StepsEditorSection: View {
     @Binding var steps: [Step]?
     @State private var newStep = ""
+    @State private var editing: UUID?
     @FocusState private var adding: Bool
+    @FocusState private var renaming: UUID?
 
-    private var list: Binding<[Step]> {
-        Binding(get: { steps ?? [] }, set: { steps = $0.isEmpty ? nil : $0 })
-    }
+    private var list: [Step] { steps ?? [] }
 
     var body: some View {
         Section {
-            ForEach(list) { $s in
-                HStack(spacing: 10) {
-                    Button {
-                        s.done.toggle()
-                        Feel.haptic(s.done ? .add : .undo)
-                    } label: {
-                        Image(systemName: s.done ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 19)).foregroundStyle(s.done ? V4.brand : V4.t3)
-                            .contentTransition(.symbolEffect(.replace))
-                    }
-                    .buttonStyle(.borderless)
-                    TextField("这一步", text: $s.title)
-                        .foregroundStyle(s.done ? V4.t3 : V4.ink)
+            if !list.isEmpty {
+                ReorderableStack(items: list, spacing: 0,
+                                 canMove: { editing != $0.id },
+                                 move: { id, target, after in
+                                     withAnimation(Anim.smooth) { reorder(id, target, after) }
+                                     Feel.haptic(.drop)
+                                 }) { s, _ in
+                    row(s)
                 }
+                .accessibilityIdentifier("editor.steps")
             }
-            .onDelete { list.wrappedValue.remove(atOffsets: $0); Feel.haptic(.remove) }
-            .onMove { list.wrappedValue.move(fromOffsets: $0, toOffset: $1); Feel.haptic(.drop) }
             HStack(spacing: 10) {
                 Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.brand)
                     .frame(width: 19)
-                TextField((steps ?? []).isEmpty ? "拆成几步：先做什么" : "再加一步", text: $newStep)
+                TextField(list.isEmpty ? "拆成几步：先做什么" : "再加一步", text: $newStep)
                     .focused($adding).submitLabel(.next)
                     .onSubmit(add)
                     .accessibilityIdentifier("editor.step.add")
@@ -199,16 +199,87 @@ struct StepsEditorSection: View {
         } header: {
             Text("步骤")
         } footer: {
-            Text((steps ?? []).isEmpty ? "复杂的事拆开写，按顺序一步步打勾，全部打完就算完成。" : "长按拖动换顺序，左滑删除。")
+            Text(list.isEmpty ? "复杂的事拆开写，按顺序一步步打勾，全部打完就算完成。" : "长按一步上下拖换顺序，点文字改名字。")
         }
+    }
+
+    private func binding(_ id: UUID) -> Binding<String> {
+        Binding(get: { list.first { $0.id == id }?.title ?? "" },
+                set: { v in
+                    var a = list
+                    if let i = a.firstIndex(where: { $0.id == id }) { a[i].title = String(v.prefix(40)) }
+                    steps = a
+                })
+    }
+
+    private func row(_ s: Step) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                var a = list
+                if let i = a.firstIndex(where: { $0.id == s.id }) { a[i].done.toggle() }
+                steps = a
+                Feel.haptic(s.done ? .undo : .add)
+            } label: {
+                Image(systemName: s.done ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 19)).foregroundStyle(s.done ? V4.brand : V4.t3)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 24, height: 40).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if editing == s.id {
+                TextField("这一步", text: binding(s.id))
+                    .focused($renaming, equals: s.id)
+                    .submitLabel(.done)
+                    .onSubmit { editing = nil }
+                Button {
+                    withAnimation(Anim.smooth) {
+                        steps = list.filter { $0.id != s.id }.nilIfEmpty
+                        editing = nil
+                    }
+                    Feel.haptic(.remove)
+                } label: {
+                    Image(systemName: "trash").font(.system(size: 14)).foregroundStyle(V4.warn)
+                        .frame(width: 34, height: 34).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删掉这一步")
+            } else {
+                Text(s.title)
+                    .foregroundStyle(s.done ? V4.t3 : V4.ink)
+                    .strikethrough(s.done, color: V4.t3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        editing = s.id
+                        renaming = s.id
+                    }
+                Image(systemName: "line.3.horizontal").font(.system(size: 13)).foregroundStyle(V4.t3)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(minHeight: 40)
+        .background(V4.card.opacity(0.001))
+    }
+
+    private func reorder(_ id: UUID, _ target: UUID, _ after: Bool) {
+        var a = list
+        guard let from = a.firstIndex(where: { $0.id == id }) else { return }
+        let item = a.remove(at: from)
+        guard let t = a.firstIndex(where: { $0.id == target }) else { return }
+        a.insert(item, at: after ? t + 1 : t)
+        steps = a
     }
 
     private func add() {
         let name = newStep.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        withAnimation(Anim.smooth) { list.wrappedValue.append(Step(title: String(name.prefix(40)))) }
+        withAnimation(Anim.smooth) { steps = list + [Step(title: String(name.prefix(40)))] }
         Feel.play(.add)
         newStep = ""
         adding = true
     }
+}
+
+private extension Array {
+    var nilIfEmpty: [Element]? { isEmpty ? nil : self }
 }

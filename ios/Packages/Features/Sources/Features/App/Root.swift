@@ -94,6 +94,8 @@ enum SheetRoute: Identifiable, Hashable {
     case gap(String, Int, Int)
     case log(TimeLog)
     case actual(Occ, Int, Int)
+    /// Build 34：固定行程、吃饭只改这一天的时间
+    case onceTime(Occ)
 
     var id: String {
         switch self {
@@ -121,6 +123,7 @@ enum SheetRoute: Identifiable, Hashable {
         case .fillDay(let k): "fill" + k
         case .gap(let k, let a, let b): "gap\(k)#\(a)-\(b)"
         case .actual(let o, _, _): "actual" + o.id
+        case .onceTime(let o): "once" + o.id
         case .log(let l): "log" + l.id.uuidString
         }
     }
@@ -370,6 +373,7 @@ struct SheetHost: View {
         case .fillDay(let k): FillDaySheet(day: k)
         case .gap(let k, let a, let b): GapFillSheet(day: k, start: a, end: b)
         case .actual(let o, let a, let b): ActualTimeSheet(occ: o, start: a, end: b)
+        case .onceTime(let o): OnceTimeSheet(occ: o)
         case .log(let l): LogSheet(log: l)
         }
     }

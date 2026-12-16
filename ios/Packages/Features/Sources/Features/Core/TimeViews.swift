@@ -736,6 +736,10 @@ struct TimeSpentSection: View {
         let rows = rowsFor(b)
         let maxM = max(1, rows.map { max($0.actual, $0.planned) }.max() ?? 1)
         let waste = b.actual.filter { store.category($0.key)?.isWaste == true }.values.reduce(0, +)
+        // Build 34：占比。有实际记录按实际算，还没有就按计划算
+        let useActual = rows.contains { $0.actual > 0 }
+        let total = max(1, rows.map { useActual ? $0.actual : $0.planned }.reduce(0, +))
+        let share: (RowData) -> Int = { Int((Double(useActual ? $0.actual : $0.planned) * 100 / Double(total)).rounded()) }
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 CapTitle(text: "时间花在哪")
@@ -745,12 +749,32 @@ struct TimeSpentSection: View {
             if rows.isEmpty {
                 Text("还没有记录。")
                     .font(V4Font.meta).foregroundStyle(V4.t2)
+            } else {
+                // 一条整的占比条：一眼看出各类时间各占多少
+                GeometryReader { geo in
+                    HStack(spacing: 2) {
+                        ForEach(rows, id: \.name) { row in
+                            let v = useActual ? row.actual : row.planned
+                            if v > 0 {
+                                Rectangle().fill(row.palette.blockColor())
+                                    .frame(width: max(3, (geo.size.width - CGFloat(rows.count) * 2) * CGFloat(v) / CGFloat(total)))
+                            }
+                        }
+                    }
+                    .clipShape(Capsule())
+                }
+                .frame(height: 14)
+                .accessibilityHidden(true)
+                Text(useActual ? "按实际记录的时间算占比" : "还没有实际记录，先按计划算占比")
+                    .font(V4Font.meta).foregroundStyle(V4.t3)
             }
             ForEach(rows, id: \.name) { row in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Circle().fill(row.palette.dotColor()).frame(width: 8, height: 8)
                         Text(row.name).font(.system(size: 14, weight: .medium)).foregroundStyle(row.waste ? V4.warn : V4.ink)
+                        Text("\(share(row))%").font(.system(size: 14, weight: .bold)).foregroundStyle(V4.ink).monospacedDigit()
+                            .accessibilityIdentifier("review.share.\(row.name)")
                         Spacer()
                         Text(hours(row.actual)).font(.system(size: 14, weight: .semibold)).foregroundStyle(V4.ink).monospacedDigit()
                         Text("/ " + hours(row.planned)).font(V4Font.meta).foregroundStyle(V4.t3).monospacedDigit()
@@ -768,7 +792,7 @@ struct TimeSpentSection: View {
                     .frame(height: 8)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(row.name) 实际 \(hours(row.actual))，计划 \(hours(row.planned))")
+                .accessibilityLabel("\(row.name) 占 \(share(row))%，实际 \(hours(row.actual))，计划 \(hours(row.planned))")
             }
             let facts = factLine(b, waste: waste, unlogged: r.unlogged, unconfirmed: r.unconfirmed)
             if !facts.isEmpty {
@@ -818,5 +842,72 @@ struct TimeSpentSection: View {
         if m < 60 { return "\(m) 分" }
         let h = Double(m) / 60
         return h == h.rounded() ? "\(Int(h)) 小时" : String(format: "%.1f 小时", h)
+    }
+}
+
+/// Build 34：固定行程、吃饭这类只改这一天的时间（不动每周模板）
+struct OnceTimeSheet: View {
+    var occ: Occ
+    @Environment(AppStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.dismiss) private var dismiss
+    @State private var from: Int
+    @State private var to: Int
+
+    init(occ: Occ) {
+        self.occ = occ
+        _from = State(initialValue: (occ.start / 5) * 5)
+        _to = State(initialValue: min(24 * 60, ((occ.end + 4) / 5) * 5))
+    }
+
+    private var block: TemplateBlock? { store.data.blocks.first { $0.id == occ.sourceID } }
+
+    var body: some View {
+        CompactSheet(initialHeight: 400) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("\(Cal.md(Cal.date(occ.day))) 的\(occ.title)改到几点？").font(V4Font.sheetTitle).foregroundStyle(V4.ink).lineLimit(2)
+                if let b = block {
+                    Text("平时 \(Cal.hm(b.start))–\(Cal.hm(b.end))，只改这一天").font(V4Font.meta).foregroundStyle(V4.t2).monospacedDigit()
+                }
+                HStack(spacing: 4) {
+                    wheel("开始", $from, Array(stride(from: 0, to: 24 * 60, by: 5)), id: "once.start")
+                    Text("到").foregroundStyle(V4.t2)
+                    wheel("结束", $to, Array(stride(from: 5, through: 24 * 60, by: 5)), id: "once.end")
+                    Spacer(minLength: 0)
+                    Text(to > from ? Cal.dur(to - from) : "结束要晚于开始")
+                        .font(V4Font.meta).foregroundStyle(to > from ? V4.t2 : V4.warn)
+                }
+                Button { save(from, to) } label: {
+                    Text("只改这一天").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 48)
+                        .background(to > from ? V4.brand : V4.t3, in: Capsule())
+                }
+                .buttonStyle(PressStyle())
+                .disabled(to <= from)
+                .accessibilityIdentifier("once.save")
+                if let b = block, b.moves?[occ.day] != nil {
+                    Button("恢复平时的时间") { save(b.start, b.end) }
+                        .font(.subheadline.weight(.medium)).foregroundStyle(V4.brandInk)
+                        .frame(maxWidth: .infinity, minHeight: V4.touchTarget)
+                        .accessibilityIdentifier("once.reset")
+                }
+            }
+        }
+    }
+
+    private func wheel(_ label: String, _ value: Binding<Int>, _ marks: [Int], id: String) -> some View {
+        Picker(label, selection: value) {
+            ForEach(marks, id: \.self) { m in Text(Cal.hm(m)).monospacedDigit().tag(m) }
+        }
+        .pickerStyle(.wheel)
+        .frame(width: 96, height: 120).clipped()
+        .accessibilityIdentifier(id)
+    }
+
+    private func save(_ s: Int, _ e: Int) {
+        guard store.reschedule(occ, day: occ.day, start: s, end: e) != nil else { return }
+        Feel.haptic(.drop)
+        router.say("\(occ.title) 这天改成 \(Cal.hm(s))–\(Cal.hm(e))，可撤销", store: store)
+        dismiss()
     }
 }

@@ -351,10 +351,12 @@ final class AppStore {
 
     @discardableResult
     func resolve(_ occurrence: Occ, as status: OccurrenceDisposition) -> Bool {
-        guard !isDone(occurrence.key), occurrence.kind != .life,
+        guard !isDone(occurrence.key),
               disposition(occurrence.key, day: occurrence.day, start: occurrence.start) == nil else { return false }
         var updates: [Entity] = []
-        if status != .skipped {
+        // Build 34：固定行程、生活必需、目标时间也能标「跳过」「取消」这一次（不动模板）
+        if occurrence.kind != .task && status == .deferred { return false }
+        if status != .skipped && occurrence.kind == .task {
             guard occurrence.kind == .task,
                   var task = data.tasks.first(where: { $0.id == occurrence.sourceID && $0.day == occurrence.day })
             else { return false }
@@ -403,8 +405,34 @@ final class AppStore {
         if o.kind == .task, var task = data.tasks.first(where: { $0.id == o.sourceID }) {
             task.doneAt = now
             updates.append(.task(task))
+            if let next = nextRepeat(of: task) { updates.append(.task(next)) }
         }
         return updates
+    }
+
+    /// Build 34：每周/月/年重复的事（续费、缴费）做完，出下一期：截止日往后推，留在同一个清单
+    func nextRepeat(of task: TaskItem) -> TaskItem? {
+        guard let rule = task.repeats, let dl = task.deadline else { return nil }
+        let comp: Calendar.Component = rule == "week" ? .weekOfYear : rule == "year" ? .year : .month
+        var due = Cal.cal.date(byAdding: comp, value: 1, to: dl) ?? dl
+        // 拖了好几期才做：直接跳到今天以后的那一期
+        var guardCount = 0
+        while due < Cal.cal.startOfDay(for: now), guardCount < 60 {
+            due = Cal.cal.date(byAdding: comp, value: 1, to: due) ?? due; guardCount += 1
+        }
+        // 已经有下一期了（取消完成又完成），不再出一条
+        if data.tasks.contains(where: { $0.id != task.id && $0.doneAt == nil && $0.title == task.title
+            && $0.personalListID == task.personalListID && $0.repeats == task.repeats }) { return nil }
+        var next = task
+        next.id = UUID(); next.doneAt = nil; next.deadline = due
+        next.day = nil; next.start = nil; next.end = nil; next.deferCount = nil
+        next.partOf = nil; next.partNo = nil; next.partCount = nil
+        next.steps = task.steps.map { $0.map { var s = $0; s.done = false; return s } }
+        return next
+    }
+
+    static func repeatText(_ rule: String?) -> String? {
+        switch rule { case "week": "每周"; case "month": "每月"; case "year": "每年"; default: nil }
     }
 
     @discardableResult
@@ -636,7 +664,16 @@ final class AppStore {
             task.end = end
             commit("调整事项：\(task.title)", upserts: [.task(task)])
         case .fixed, .life, .grow:
-            return nil
+            // Build 34：固定行程、吃饭这类只改这一天，不动每周模板；不能挪到别的天
+            guard day == occurrence.day,
+                  var block = data.blocks.first(where: { $0.id == occurrence.sourceID }) else { return nil }
+            var moves = block.moves ?? [:]
+            if start == block.start && end == block.end { moves[day] = nil } else { moves[day] = [start, end] }
+            // 只留最近两个月的，免得越存越多
+            let oldest = Cal.key(Cal.add(now, days: -60))
+            moves = moves.filter { $0.key >= oldest }
+            block.moves = moves.isEmpty ? nil : moves
+            commit("\(Cal.md(Cal.date(day))) \(block.title) 改到 \(Cal.hm(start))", upserts: [.block(block)])
         }
         return SlotMath.overlaps(
             self.day(Cal.date(day)).items.filter { $0.sourceID != occurrence.sourceID },
@@ -1186,6 +1223,28 @@ extension AppStore {
 
 extension AppStore {
     /// 在详情里直接加一步（和打勾一样，不进修改记录）
+    /// Build 34：长按拖动换步骤的顺序（像打勾一样，不进修改记录）
+    func moveStep(_ id: UUID, relativeTo target: UUID, after: Bool, of o: Occ) {
+        func shift(_ steps: inout [Step]?) {
+            guard var s = steps, let from = s.firstIndex(where: { $0.id == id }) else { return }
+            let item = s.remove(at: from)
+            guard let t = s.firstIndex(where: { $0.id == target }) else { return }
+            s.insert(item, at: after ? t + 1 : t)
+            steps = s
+        }
+        switch o.kind {
+        case .task:
+            guard let i = data.tasks.firstIndex(where: { $0.id == o.sourceID }) else { return }
+            shift(&data.tasks[i].steps)
+        case .appt:
+            guard let i = data.appointments.firstIndex(where: { $0.id == o.sourceID }) else { return }
+            shift(&data.appointments[i].steps)
+        default: return
+        }
+        motionTick &+= 1
+        save()
+    }
+
     func addStep(_ title: String, to o: Occ) {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }

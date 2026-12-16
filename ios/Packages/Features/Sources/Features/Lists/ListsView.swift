@@ -255,13 +255,17 @@ struct ListsView: View {
     }
 
     @ViewBuilder private func taskGroups(_ tasks: [TaskItem], selecting: Bool) -> some View {
-        let flexible = tasks.filter { $0.day == nil }
+        // Build 34：有截止的（缴费、续费、验收）排最前，按日子近远；其余照自己排的顺序
+        let dated = tasks.filter { $0.day == nil && $0.deadline != nil && $0.doneAt == nil }
+            .sorted { ($0.deadline ?? .distantFuture) < ($1.deadline ?? .distantFuture) }
+        let flexible = tasks.filter { $0.day == nil && !($0.deadline != nil && $0.doneAt == nil) }
         let scheduled = tasks.filter { $0.day != nil }.sorted {
             ($0.day ?? "", $0.start ?? 0) < ($1.day ?? "", $1.start ?? 0)
         }
         if selecting {
-            ForEach(flexible + scheduled) { task in taskRow(task, selecting: true) }
+            ForEach(dated + flexible + scheduled) { task in taskRow(task, selecting: true) }
         } else {
+            ForEach(dated) { task in taskRow(task) }
             ReorderableStack(items: flexible, move: { id, target, after in
                 store.placeTask(id, relativeTo: target, after: after)
             }) { task, allowsActivation in taskRow(task, allowsActivation: allowsActivation) }
@@ -275,7 +279,11 @@ struct ListsView: View {
         let occurrence = store.occ(for: task)
         let disposition = task.day == nil ? nil : store.disposition(occurrence.key, day: occurrence.day, start: occurrence.start)
         let picked = selection.contains(task.id)
-        let accent = completed ? nil : task.deadline.map { store.deadlineText($0).text }
+        let accent = completed ? nil : task.deadline.map {
+            // Build 34：交给别人的写「验收」，其余写截止；重复的标每月/每年
+            let d = store.deadlineText($0).text
+            return task.list == .waiting && task.personalListID == nil ? d.replacingOccurrences(of: "截止", with: "验收") : d
+        }
         let card = TaskCard(emoji: Icons.shown(task.emoji, task.title), tint: Palette.task.tintColor(), title: task.title,
                             subtitle: disposition?.status.title ?? metadata(task), done: completed, accent: accent,
                             selection: selecting ? picked : nil,
@@ -321,8 +329,11 @@ struct ListsView: View {
         if let doneAt = task.doneAt { return "完成于 " + Cal.md(doneAt) }
         var parts: [String] = []
         if let day = task.day, let start = task.start { parts.append(Cal.md(Cal.date(day)) + " " + Cal.hm(start)) }
+        // Build 34：交给别人的，接单人放最前；有截止的写清哪天
+        if let owner = task.owner, !owner.isEmpty { parts.append("接单：" + owner) }
+        else if task.list == .waiting && task.personalListID == nil { parts.append("还没写接单人") }
+        if let r = AppStore.repeatText(task.repeats) { parts.append(r) }
         if let estimate = task.estimate { parts.append(Cal.dur(estimate)) }
-        if let owner = task.owner, !owner.isEmpty { parts.append("交给 " + owner) }
         if let part = task.partNo, let total = task.partCount { parts.append("第 \(part)/\(total) 段") }
         return parts.isEmpty ? task.why : parts.joined(separator: " · ")
     }

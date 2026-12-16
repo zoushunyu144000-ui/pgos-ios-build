@@ -86,14 +86,14 @@ struct OccSheet: View {
                     }
                 } else if let state, !unscheduled {
                     Text(state.status.title).font(.footnote).foregroundStyle(V4.t2)
-                } else if occ.kind != .life {
+                } else {
                     if typeSize.isAccessibilitySize {
                         VStack(spacing: 6) { actions(task: task) }
                     } else {
                         HStack(spacing: 6) { actions(task: task) }
                     }
                     // Build 30：已经过去、还没打勾的，可以直接记实际几点到几点（同时算完成）
-                    if !unscheduled && isOver {
+                    if !unscheduled && isOver && occ.kind != .life {
                         Button { router.sheet = store.actualRoute(occ) } label: {
                             Label("做了，记一下实际时间", systemImage: "clock.arrow.circlepath")
                                 .font(.system(size: 14, weight: .medium)).foregroundStyle(V4.brandInk)
@@ -145,11 +145,20 @@ struct OccSheet: View {
                         .font(.subheadline.weight(.medium))
                         .frame(maxWidth: .infinity, minHeight: V4.touchTarget)
                         .accessibilityIdentifier("task.quick.edit")
-                    if task != nil && !unscheduled && done == nil && state == nil {
+                    if (task != nil || occ.key.hasPrefix("b:")) && !unscheduled && done == nil && state == nil {
                         Menu {
                             Button("跳过这次") { resolve(.skipped) }
                             Button("取消这次安排") { resolve(.cancelled) }
-                            Button("延期，稍后安排") { resolve(.deferred) }
+                            if task != nil { Button("延期，稍后安排") { resolve(.deferred) } }
+                            if occ.key.hasPrefix("b:"), store.data.blocks.first(where: { $0.id == occ.sourceID })?.moves?[occ.day] != nil {
+                                Button("恢复平时的时间") {
+                                    if let b = store.data.blocks.first(where: { $0.id == occ.sourceID }),
+                                       store.reschedule(occ, day: occ.day, start: b.start, end: b.end) != nil {
+                                        router.say("恢复成 \(Cal.hm(b.start))–\(Cal.hm(b.end))，可撤销", store: store)
+                                        dismiss()
+                                    }
+                                }
+                            }
                         } label: {
                             Image(systemName: "ellipsis").frame(width: V4.touchTarget, height: V4.touchTarget)
                         }
@@ -179,6 +188,11 @@ struct OccSheet: View {
     }
 
     @ViewBuilder private func actions(task: TaskItem?) -> some View {
+        if occ.kind == .life {
+            // Build 34：吃饭、睡觉这类：今天可以换个时间，或者这次不做
+            shortcut("改这次时间", "clock") { router.sheet = .onceTime(occ) }
+            shortcut("这次跳过", "forward.end") { resolve(.skipped) }
+        } else {
         shortcut("开始", "play.fill") {
             if store.data.focus?.key != occ.key { store.startFocus(occ) }
             dismiss()
@@ -191,8 +205,14 @@ struct OccSheet: View {
         if let task {
             shortcut("安排", "calendar") { router.sheet = .scheduleTask(task) }
             shortcut("移动", "folder") { router.sheet = .moveTasks([task.id]) }
-        } else if occ.kind != .fixed {
-            shortcut("跳过", "forward.end") { resolve(.skipped) }
+        } else {
+            if occ.key.hasPrefix("b:") { shortcut("改这次时间", "clock") { router.sheet = .onceTime(occ) } }
+            if occ.kind == .fixed {
+                shortcut("取消这次", "xmark.circle") { resolve(.cancelled) }
+            } else {
+                shortcut("跳过", "forward.end") { resolve(.skipped) }
+            }
+        }
         }
     }
 

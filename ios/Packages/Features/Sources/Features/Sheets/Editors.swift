@@ -120,8 +120,23 @@ struct TaskEditor: View {
                 }.v4Row()
                 if !weekly {
                 Section {
-                    Toggle("有截止日期", isOn: $hasDeadline.animation(Anim.smooth))
-                    if hasDeadline { DatePicker("截止", selection: $deadline) }
+                    // Build 34：交给别人的事，截止就是验收时间
+                    Toggle(t.list == .waiting ? "要验收的时间" : "有截止日期", isOn: $hasDeadline.animation(Anim.smooth))
+                    if hasDeadline {
+                        DatePicker(t.list == .waiting ? "验收" : "截止", selection: $deadline)
+                        // Build 34：续费、缴费这类按周/月/年重复，做完自动出下一期
+                        Picker("重复", selection: $t.repeats) {
+                            Text("不重复").tag(nil as String?)
+                            Text("每周").tag("week" as String?)
+                            Text("每月").tag("month" as String?)
+                            Text("每年").tag("year" as String?)
+                        }
+                        .accessibilityIdentifier("task.repeats")
+                    }
+                } footer: {
+                    if hasDeadline, let r = AppStore.repeatText(t.repeats) {
+                        Text("\(r)一期。做完这期，下一期自动出现在同一个清单里。")
+                    }
                 }.v4Row()
                 Section {
                     Menu {
@@ -146,7 +161,7 @@ struct TaskEditor: View {
                         }
                     }
                     if t.list == .waiting {
-                        TextField("交给谁（人名；交给 AI 就写 AI）", text: Binding(get: { t.owner ?? "" }, set: { t.owner = $0.isEmpty ? nil : $0 }))
+                        TextField("接单的人（人名；交给 AI 就写 AI）", text: Binding(get: { t.owner ?? "" }, set: { t.owner = $0.isEmpty ? nil : $0 }))
                         Button("复制交办单（发给对方或 AI）") {
                             var s = "请帮我完成：\(t.title)"
                             if !t.why.isEmpty { s += "\n为什么做：\(t.why)" }
@@ -254,6 +269,7 @@ struct TaskEditor: View {
         }
         if x.emoji.isEmpty { x.emoji = "📝" }
         x.deadline = hasDeadline ? deadline : nil
+        if !hasDeadline { x.repeats = nil }
         if scheduled {
             x.day = Cal.key(day); x.start = start; x.end = end
             if x.personalListID == nil && (x.list == .inbox || x.list == .someday) { x.list = .next }

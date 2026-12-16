@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.5.9"
-    CURRENT_PROJECT_VERSION: "33"
+    MARKETING_VERSION: "0.5.10"
+    CURRENT_PROJECT_VERSION: "34"
 packages:
   DesignSystem:
     path: Packages/DesignSystem

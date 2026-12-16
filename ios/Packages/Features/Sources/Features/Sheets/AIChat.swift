@@ -42,9 +42,16 @@ struct ChatTask: Codable, Hashable, Identifiable {
     var rename: String? = nil
     /// Build 32：AI 拆好的步骤（按顺序）
     var steps: [String]? = nil
+    /// Build 34：放进哪个清单（名字）、交给谁
+    var list: String? = nil
+    var owner: String? = nil
+    /// Build 34：F 的 skip 是「取消这次」（不是跳过）；edit 只改某一天（fromDay）的时间
+    var cancel: Bool? = nil
+    var once: Bool? = nil
+    var repeats: String? = nil
 
-    /// 这一处顺带改了提醒、图标、颜色、类别、名字或步骤
-    var hasExtras: Bool { reminder != nil || emoji != nil || color != nil || rename != nil || steps != nil || (kind == .set && category != nil) }
+    /// 这一处顺带改了提醒、图标、颜色、类别、名字、步骤或清单
+    var hasExtras: Bool { reminder != nil || emoji != nil || color != nil || rename != nil || steps != nil || list != nil || owner != nil || repeats != nil || (kind == .set && category != nil) }
 
     var isBlock: Bool { target == "block" }
     var isWeekly: Bool { kind == .weekly || kind == .edit || ((kind == .delete || kind == .set) && isBlock) }
@@ -633,6 +640,9 @@ struct AIChatView: View {
         if let c = t.color { parts.append(Palette.choiceNames[((c % Palette.choiceNames.count) + Palette.choiceNames.count) % Palette.choiceNames.count] + "色") }
         if t.kind == .set, let c = t.category { parts.append("类别「\(c)」") }
         if let st = t.steps, !st.isEmpty { parts.append("\(st.count) 个步骤") }
+        if let l = t.list { parts.append("放进「\(l)」") }
+        if let o = t.owner { parts.append("交给 \(o)") }
+        if let r = AppStore.repeatText(t.repeats) { parts.append(r + "重复") }
         return parts.joined(separator: " · ")
     }
 
@@ -670,9 +680,13 @@ struct AIChatView: View {
         case .weekly:
             return weekly(t.days, t.start, t.end) + (t.moveID != nil ? " · 换掉原来那条" : "")
         case .edit:
+            if t.once == true, let d = t.fromDay, let s = t.start, let e = t.end {
+                return "只改 \(Cal.md(Cal.date(d))) · " + span(t.fromStart ?? 0, t.fromEnd ?? 0) + " → " + span(s, e)
+            }
             return weekly(t.fromDays, t.fromStart, t.fromEnd) + " → " + weekly(t.days, t.start, t.end)
         case .skip:
-            return "这天不上 · " + span(t.fromStart ?? 0, t.fromEnd ?? 0)
+            let when = t.fromDay.map { Cal.md(Cal.date($0)) + " " } ?? ""
+            return when + (t.cancel == true ? "取消这次 · " : "这天不上 · ") + span(t.fromStart ?? 0, t.fromEnd ?? 0)
         case .set:
             return ""
         }
@@ -907,7 +921,8 @@ struct AIChatView: View {
 
     /// 每周固定行程（F0、F1…）
     private var fixedBlocks: [TemplateBlock] {
-        store.data.blocks.filter { $0.kind == .fixed }
+        // Build 34：吃饭这类生活必需也给 AI，能改某一天的时间、标取消
+        store.data.blocks.filter { $0.kind != .grow }
             .sorted { ($0.days.min() ?? 0, $0.start) < ($1.days.min() ?? 0, $1.start) }
     }
 
@@ -984,7 +999,7 @@ struct AIChatView: View {
             lines.append("现在是凌晨：用户说的「今天」就是 \(Cal.key(now))，「昨天」是 \(Cal.key(Cal.add(now, days: -1)))。")
         }
         lines.append("每周固定行程（F编号）：" + (fixed.isEmpty ? "没有" : fixed.enumerated().map { i, b in
-            "F\(i) \(b.title) \(Self.weeklyText(b.days)) \(Cal.hm(b.start))–\(Cal.hm(b.end))" + (b.reminder == "alarm" ? "（闹钟）" : b.reminder == "notify" ? "（通知）" : "")
+            "F\(i) \(b.title)" + (b.kind == .life ? "（生活必需）" : "") + " \(Self.weeklyText(b.days)) \(Cal.hm(b.start))–\(Cal.hm(b.end))" + (b.reminder == "alarm" ? "（闹钟）" : b.reminder == "notify" ? "（通知）" : "")
         }.joined(separator: "；")))
         lines.append("接下来 7 天的安排（#编号 是单次的事项或约定）：")
         for i in 0..<7 {
@@ -1075,25 +1090,26 @@ struct AIChatView: View {
         只是聊天或提问就直接回答，字段都给 []。
         reply：给用户看的话，不超过 80 个字，说清改了什么。
         points：需要分条时才给，最多 5 条，每条不超过 25 个字；不需要给 []。
-        tasks：新加的单次事，最多 8 件。{"title":"","minutes":30,"day":"YYYY-MM-DD"或null,"start":"HH:MM"或null,"deadline":"YYYY-MM-DD"或null,"category":"类别名"或null,"icon":"一个emoji","alarm":"alarm"或"notify"或null,"before":提前几分钟或null,"color":"颜色名"或null,"steps":["第一步","第二步"]或null}
+        tasks：新加的单次事，最多 8 件。{"title":"","minutes":30,"day":"YYYY-MM-DD"或null,"start":"HH:MM"或null,"deadline":"YYYY-MM-DD"或null,"category":"类别名"或null,"icon":"一个emoji","alarm":"alarm"或"notify"或null,"before":提前几分钟或null,"color":"颜色名"或null,"steps":["第一步","第二步"]或null,"list":"清单名"或null,"owner":"人名"或null,"repeat":"week"或"month"或"year"或null}
           title 不超过 15 个字；minutes 是 5 的倍数（5–240）。
           用户说了几点就照填 start。只说了哪天、没说几点（比如「今晚要做这几件」），day 填那天、start 给 null，会按你给的顺序放进那天的「要做」清单。哪天都没说，day 给 null，放进收集箱。
         weekly：新的每周固定行程（每周重复、时间固定，比如上课、礼拜、上班），最多 8 个。{"title":"","days":[1,2,3,4,5],"start":"HH:MM","end":"HH:MM","category":"类别名"或null,"icon":"一个emoji","alarm":"alarm"或"notify"或null,"before":提前几分钟或null,"color":"颜色名"或null}，1=周一 … 7=周日。
         category：从背景里的「时间类别」挑一个名字填，拿不准就给 null。
+        list：放进哪个清单。固定的有：收集箱、自己做、交给别人、自动化、以后想做\(store.personalLists.isEmpty ? "" : "；用户自己建的：" + store.personalLists.map(\.name).joined(separator: "、"))。用户说是自动化的事就放「自动化」，交给别人做的放「交给别人」，并给 owner（接单的人）和 deadline（验收日期）；缴费、续费、订阅这类放进名字对得上的自建清单，带 deadline（截止/扣款日），按月/按年续的给 repeat。不属于哪个清单、排了时间的给 null。已有的事要换清单，用 changes 的 set 给 list。
         icon：每件新事都给一个最贴切的 emoji，优先从这些里挑：\(Icons.aiList)
         alarm：到点怎么提醒。"alarm" 是闹钟（锁屏、静音也会响），"notify" 是普通通知，"off" 不提醒。before 是提前几分钟（0 是准点）。
         color：颜色名，只能是 \(Palette.choiceNames.joined(separator: "、")) 之一；用户没说就给 null。
           同一件事不同天时间不一样，拆成几条。固定行程不要放进 tasks。
         changes：改已有的，只能用背景里的编号，最多 12 处。每处 {"id":"编号","action":"",...}：
           #编号（单次的事项或约定）：move 挪到 day/start；delete 删掉；weekly 变成每周固定（给 days、start、end）。
-          F编号（每周固定行程）：edit 改时间（给新的 days/start/end，不变的给 null）；skip 只有某一天不上（给 day）；delete 以后都不要了。
+          F编号（每周固定行程，也包括吃饭这类生活必需）：edit 改以后每周的时间（给新的 days/start/end，不变的给 null）；once 只改某一天的时间（给 day、start、end，比如「今天午饭改到 1 点」）；skip 某一天不做（给 day）；cancel 某一天这次取消了（给 day，比如课取消了、礼拜取消了）；delete 以后都不要了。
           T编号（还没定几点的事）：move 排到 day/start（start 给 null 就放进那天的要做清单）；delete 删掉；weekly 变成每周固定（给 days、start、end）。
-          三种编号都能用 set：不挪时间，只改提醒、图标、颜色、类别或名字。{"id":"#2","action":"set","alarm":"alarm"/"notify"/"off"或null,"before":10或null,"icon":"emoji"或null,"color":"颜色名"或null,"category":"类别名"或null,"title":"新名字"或null,"steps":["第一步",...]或null}，不改的给 null。
+          三种编号都能用 set：不挪时间，只改提醒、图标、颜色、类别或名字。{"id":"#2","action":"set","alarm":"alarm"/"notify"/"off"或null,"before":10或null,"icon":"emoji"或null,"color":"颜色名"或null,"category":"类别名"或null,"title":"新名字"或null,"steps":["第一步",...]或null,"list":"清单名"或null,"owner":"人名"或null}，不改的给 null。
           move、weekly、edit 也可以同时带 alarm、before、icon、color。
         steps：一件事里要按顺序做好几样、或用户要你「拆一下」「分几步」时，写进这件事的 steps（每步不超过 15 字，最多 10 步，按先后顺序）。已有的事用 changes 的 set 给它写 steps（会整体换掉原来的步骤，原来的要保留就一起写上）。不要把步骤拆成好几件单独的事；只有每一步要单独占一段时间时，才拆成多条 tasks。
         规则：
           用户说某件事是固定的，而它已经在 T 或 # 里，用 changes 的 weekly 把它变过去，不要再新建一个；同一件事有好几条的，留一条，其余 delete。
-          用户说「今天/今晚/这次不上了」，对 F 用 skip，不要用 delete。用户说以后都不要了，才 delete。
+          用户说「今天/今晚/这次不上了」，对 F 用 skip；说「取消了」用 cancel；只说今天换个时间用 once。都不要用 delete。用户说以后都不要了，才 delete。
           只有用户说了才删除；你自己挑的时间不要和别的安排重叠。
           用户要你设闹钟、设提醒、取消闹钟，一定写进 alarm 字段（新的事写在 tasks/weekly 里，已有的事用 changes 的 set），不能只在 reply 里说。背景里每件事后面写了现在是闹钟还是通知。
           新加的重要的事（航班、打车、出发、约见、看病、面试、考试、截止、交材料）有具体时间的，alarm 给 "alarm"；出门、赶车赶飞机的，before 给 30 左右。
@@ -1259,6 +1275,11 @@ struct AIChatView: View {
                 let names = arr.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                 if !names.isEmpty { t.steps = Array(names.prefix(12)).map { String($0.prefix(40)) } }
             }
+            if let l = (item["list"] as? String)?.trimmingCharacters(in: .whitespaces), !l.isEmpty, t.target != "block", t.target != "appt" {
+                t.list = String(l.prefix(20))
+            }
+            if let r = (item["repeat"] as? String)?.lowercased(), ["week", "month", "year"].contains(r), t.target != "block", t.target != "appt" { t.repeats = r }
+            if let o = (item["owner"] as? String)?.trimmingCharacters(in: .whitespaces), !o.isEmpty, t.target != "block" { t.owner = String(o.prefix(20)) }
             if set {
                 if let n = (item["title"] as? String)?.trimmingCharacters(in: .whitespaces), !n.isEmpty, n != t.title { t.rename = String(n.prefix(30)) }
                 if let c = (item["category"] as? String)?.trimmingCharacters(in: .whitespaces), !c.isEmpty { t.category = c }
@@ -1290,6 +1311,18 @@ struct AIChatView: View {
                     let day = AIAssistView.day(item["day"]) ?? todayKey
                     guard b.days.contains(Cal.weekday(Cal.date(day))) else { notes.append("「\(b.title)」\(Cal.md(Cal.date(day))) 本来就没有，不用取消"); continue }
                     t.action = .skip; t.fromDay = day
+                    if action == "cancel" { t.cancel = true }
+                    let sp = b.span(on: day); t.fromStart = sp.start; t.fromEnd = sp.end
+                case "once":
+                    // Build 34：只改某一天的时间（比如今天午饭晚点吃）
+                    let day = AIAssistView.day(item["day"]) ?? todayKey
+                    guard b.days.contains(Cal.weekday(Cal.date(day))) else { notes.append("「\(b.title)」\(Cal.md(Cal.date(day))) 本来就没有"); continue }
+                    let sp = b.span(on: day)
+                    let st = AIAssistView.minute(item["start"]) ?? sp.start
+                    let en = endMinute(item["end"]) ?? st + (sp.end - sp.start)
+                    guard en > st, en <= 24 * 60 else { notes.append("「\(b.title)」的新时间不对，没改"); continue }
+                    t.action = .edit; t.once = true; t.fromDay = day; t.fromStart = sp.start; t.fromEnd = sp.end
+                    t.start = st; t.end = en; t.days = b.days
                 case "delete":
                     t.action = .delete
                 case "set":
@@ -1472,6 +1505,23 @@ struct AIChatView: View {
             let old = steps ?? []
             steps = names.map { n in old.first { $0.title == n } ?? Step(title: n) }
         }
+        // Build 34：AI 说的清单名 → 放进对应清单（固定的四个、以后想做、自建清单）
+        func place(_ t: inout TaskItem, _ d: ChatTask) {
+            if let o = d.owner { t.owner = o; if d.list == nil { t.list = .waiting; t.personalListID = nil } }
+            if let r = d.repeats, t.deadline != nil { t.repeats = r }
+            guard let raw = d.list else { return }
+            let name = raw.replacingOccurrences(of: "清单", with: "").trimmingCharacters(in: .whitespaces)
+            if let p = store.personalLists.first(where: { $0.name == raw || $0.name == name })
+                ?? store.personalLists.first(where: { !name.isEmpty && ($0.name.contains(name) || name.contains($0.name)) }) {
+                t.list = .someday; t.personalListID = p.id
+                return
+            }
+            let fixed: [(String, TaskList)] = [("收集箱", .inbox), ("自己做", .next), ("交给别人", .waiting), ("交给", .waiting),
+                                               ("自动化", .automate), ("以后", .someday)]
+            if let hit = fixed.first(where: { name.contains($0.0) }) {
+                t.list = hit.1; t.personalListID = nil
+            }
+        }
         var wantsAlarm = false
         for d in tasks {
             let isAppt = d.target == "appt" || d.isAppt == true
@@ -1487,6 +1537,7 @@ struct AIChatView: View {
                 if d.deadline != nil && d.start != nil { t.reminder = ReminderKind.alarm.rawValue }
                 deco(&t.reminder, &t.remindBefore, &t.emoji, &t.color, &t.title, d)
                 applySteps(&t.steps, d)
+                place(&t, d)
                 if d.emoji == nil, let g = Icons.guess(t.title) { t.emoji = g }
                 ups.append(.task(t))
                 if d.start == nil && d.day != nil { addOrder.append(t.id) }
@@ -1510,6 +1561,7 @@ struct AIChatView: View {
                     if t.personalListID == nil { t.list = t.day == nil ? .inbox : .next }
                     deco(&t.reminder, &t.remindBefore, &t.emoji, &t.color, &t.title, d)
                     applySteps(&t.steps, d)
+                    place(&t, d)
                     ups.append(.task(t))
                 }
             case .delete:
@@ -1536,13 +1588,20 @@ struct AIChatView: View {
                 ups.append(.block(b))
             case .edit:
                 guard var b = block(d.moveID), let ds = d.days, let st = d.start, let en = d.end else { continue }
+                if d.once == true, let day = d.fromDay {
+                    var mv = b.moves ?? [:]
+                    mv[day] = (st == b.start && en == b.end) ? nil : [st, en]
+                    b.moves = mv.isEmpty ? nil : mv
+                    ups.append(.block(b))
+                    continue
+                }
                 b.days = ds; b.start = st; b.end = en
                 deco(&b.reminder, &b.remindBefore, &b.emoji, &b.color, &b.title, d)
                 ups.append(.block(b))
             case .skip:
                 guard let b = block(d.moveID), let day = d.fromDay else { continue }
                 skips.append(OccurrenceDispositionRecord(key: "b:\(b.id.uuidString):\(day)", day: day, title: b.title,
-                                                         status: .skipped, start: b.start))
+                                                         status: d.cancel == true ? .cancelled : .skipped, start: b.span(on: day).start))
             case .set:
                 let catID = d.category.flatMap { name in store.categories.first { $0.name == name.trimmingCharacters(in: .whitespaces) }?.id }
                 if d.isBlock {
@@ -1560,6 +1619,7 @@ struct AIChatView: View {
                     guard var t = task(d.moveID) else { continue }
                     deco(&t.reminder, &t.remindBefore, &t.emoji, &t.color, &t.title, d)
                     applySteps(&t.steps, d)
+                    place(&t, d)
                     if let catID { t.categoryID = catID }
                     ups.append(.task(t))
                 }

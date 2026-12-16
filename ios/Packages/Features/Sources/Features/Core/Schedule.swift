@@ -114,7 +114,10 @@ enum Schedule {
         }
         var out: [Occ] = []
         var issues: [Issue] = []
-        for b in data.blocks where b.days.contains(wi) && b.end > b.start {
+        for template in data.blocks where template.days.contains(wi) && template.end > template.start {
+            // Build 34：这一天单独改过时间的，用改过的
+            var b = template
+            (b.start, b.end) = template.span(on: k)
             if b.kind == .grow {
                 guard let gid = b.goalID, let g = data.goals.first(where: { $0.id == gid }), g.status == .active else { continue }
             }
