@@ -13,6 +13,9 @@ struct WeekCalendar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("plan.hourHeight") private var hourH: Double = 56
     @AppStorage("plan.span") private var span: Int = 7
+    /// 刚按过色块（拖动、改长短）：这一下的滑动不翻页
+    @State private var blockTouchAt = Date.distantPast
+    @State private var swipeDX: CGFloat = 0
     @State private var pinchBase: Double?
     @State private var drag: BlockDrag?
     @State private var ghost: Ghost?
@@ -92,6 +95,16 @@ struct WeekCalendar: View {
             Rectangle().fill(V4.line).frame(height: 0.5)
             grid(list)
         }
+        // Build 35：整个日历左右滑就翻页（拖色块的时候不算）
+        .offset(x: swipeDX)
+        .gesture(HorizontalSwipe(onChanged: { dx in
+            guard drag == nil, Date().timeIntervalSince(blockTouchAt) > 0.4 else { swipeDX = 0; return }
+            swipeDX = dx * 0.35
+        }, onEnded: { dx in
+            let ok = drag == nil && Date().timeIntervalSince(blockTouchAt) > 0.4 && abs(dx) > 60
+            withAnimation(reduceMotion ? Anim.fade : Anim.smooth) { swipeDX = 0 }
+            if ok { page(dx < 0 ? 1 : -1) }
+        }))
     }
 
     private func titleRow(_ list: [(date: Date, items: [Occ])]) -> some View {
@@ -102,8 +115,8 @@ struct WeekCalendar: View {
         let year = Cal.cal.component(.year, from: first)
         let thisYear = Cal.cal.component(.year, from: store.now)
         let title = (year != thisYear ? "\(year)年" : "") + (month == lastMonth ? "\(month)月" : "\(month)–\(lastMonth)月")
-        let nextLabel = span == 7 ? "下一周" : "往后 3 天"
-        let prevLabel = span == 7 ? "上一周" : "往前 3 天"
+        let nextLabel = span == 7 ? "下一周" : "往后 \(span) 天"
+        let prevLabel = span == 7 ? "上一周" : "往前 \(span) 天"
         return HStack(alignment: .center, spacing: 6) {
             Text(title)
                 .font(.system(size: 24, weight: .semibold))
@@ -123,41 +136,32 @@ struct WeekCalendar: View {
             }
             Spacer(minLength: 4)
             spanSwitch
-            Button { page(-1) } label: {
-                Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
-                    .frame(width: 34, height: V4.touchTarget).contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel(prevLabel)
-            Button { page(1) } label: {
-                Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(V4.ink)
-                    .frame(width: 34, height: V4.touchTarget).contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel(nextLabel)
         }
+        .accessibilityAction(named: prevLabel) { page(-1) }
+        .accessibilityAction(named: nextLabel) { page(1) }
         .animation(Anim.smooth, value: showsToday)
     }
 
+    /// Build 35：一个按钮，点一下按 1 天 → 3 天 → 7 天轮着换（像苹果日历）
     private var spanSwitch: some View {
-        HStack(spacing: 0) {
-            ForEach([3, 7], id: \.self) { n in
-                Button { setSpan(n) } label: {
-                    Text("\(n)天").font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(span == n ? V4.ink : V4.t3)
-                        .frame(width: 40, height: 28)
-                        .background(span == n ? V4.card : Color.clear, in: Capsule())
-                        .frame(minHeight: V4.touchTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("显示 \(n) 天")
-                .accessibilityAddTraits(span == n ? .isSelected : [])
-                .accessibilityIdentifier("plan.span.\(n)")
+        Button {
+            setSpan(span == 1 ? 3 : span <= 3 ? 7 : 1)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: span == 1 ? "rectangle" : span <= 3 ? "rectangle.split.3x1" : "calendar")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("\(span)天").font(.system(size: 13.5, weight: .semibold)).monospacedDigit()
+                    .contentTransition(.numericText())
             }
+            .foregroundStyle(V4.ink)
+            .padding(.horizontal, 12).frame(height: 32)
+            .background(V4.soft, in: Capsule())
+            .frame(minHeight: V4.touchTarget)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 3)
-        .background { Capsule().fill(V4.soft).frame(height: 34) }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("显示 \(span) 天，点一下换")
+        .accessibilityIdentifier("plan.span")
     }
 
     private func dayHeader(_ list: [(date: Date, items: [Occ])]) -> some View {
@@ -168,14 +172,6 @@ struct WeekCalendar: View {
         }
         .padding(.leading, gutter)
         .contentShape(Rectangle())
-        // 在日期行左右滑翻页
-        .gesture(
-            DragGesture(minimumDistance: 24)
-                .onEnded { v in
-                    guard abs(v.translation.width) > 60, abs(v.translation.width) > abs(v.translation.height) * 1.5 else { return }
-                    page(v.translation.width < 0 ? 1 : -1)
-                }
-        )
     }
 
     private func dayCell(_ i: Int, _ d: Date, _ items: [Occ]) -> some View {
@@ -469,9 +465,9 @@ struct WeekCalendar: View {
         let life = o.kind == .life
         // Build 34：跳过、取消的这次：划掉、变淡
         let done = store.isDone(o.key) || store.disposition(o.key, day: o.day, start: o.start) != nil
-        let fontSize: CGFloat = span == 3 ? 13 : (w >= 40 ? 11.5 : 10.5)
-        let showTime = h >= (span == 3 ? 36 : 40) && w >= 36
-        let showIcon = !life && w >= 24 && (span == 3 ? h >= 20 : h >= 46)
+        let fontSize: CGFloat = span <= 3 ? 13 : (w >= 40 ? 11.5 : 10.5)
+        let showTime = h >= (span <= 3 ? 36 : 40) && w >= 36
+        let showIcon = !life && w >= 24 && (span <= 3 ? h >= 20 : h >= 46)
         let lineH = fontSize * 1.22
         let usable = h - 6 - (showTime ? 13 : 0) - (showIcon && span == 7 ? 16 : 0)
         let lines = max(1, min(6, Int(usable / lineH)))
@@ -490,7 +486,7 @@ struct WeekCalendar: View {
                         WeekEmoji(emoji: o.emoji, size: 14)
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        if showIcon && span == 3 {
+                        if showIcon && span <= 3 {
                             WeekEmoji(emoji: o.emoji, size: 14).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                         }
                         Text(o.title)
@@ -500,7 +496,7 @@ struct WeekCalendar: View {
                             .minimumScaleFactor(0.9)
                     }
                     if showTime {
-                        Text(Cal.hm(shown.0) + (span == 3 || w >= 52 ? "–" + Cal.hm(shown.1) : ""))
+                        Text(Cal.hm(shown.0) + (span <= 3 || w >= 52 ? "–" + Cal.hm(shown.1) : ""))
                             .font(.system(size: 10.5)).monospacedDigit()
                             .opacity(0.75)
                             .lineLimit(1)
@@ -577,10 +573,11 @@ struct WeekCalendar: View {
             .sequenced(before: DragGesture(minimumDistance: 0))
             .onChanged { value in
                 guard case .second(true, let movement) = value else { return }
+                blockTouchAt = Date()
                 drag = BlockDrag(id: o.id, dx: movement?.translation.width ?? 0, dy: movement?.translation.height ?? 0, resize: false)
             }
             .onEnded { value in
-                defer { drag = nil }
+                defer { drag = nil; blockTouchAt = Date() }
                 guard case .second(true, let movement?) = value else { return }
                 let target = targetColumn(col: col, dx: movement.translation.width, colW: colW)
                 let t = SlotMath.moved(start: o.start, end: o.end, deltaY: movement.translation.height, hourHeight: hh, firstHour: baseMinute / 60)
@@ -590,7 +587,8 @@ struct WeekCalendar: View {
     }
 
     private func resizeHandle(_ o: Occ, col: Int, list: [(date: Date, items: [Occ])], w: CGFloat) -> some View {
-        Capsule().fill(store.palette(for: o).dotColor().opacity(0.55)).frame(width: min(20, w - 8), height: 3.5)
+        // Build 35：不画小色条了，下沿那一截照样能按住拖长短
+        Color.clear.frame(width: min(20, w - 8), height: 3.5)
             .padding(.bottom, 3)
             .frame(width: w, height: 16, alignment: .bottom)
             .contentShape(Rectangle())
@@ -599,10 +597,11 @@ struct WeekCalendar: View {
                     .sequenced(before: DragGesture(minimumDistance: 0))
                     .onChanged { value in
                         guard case .second(true, let movement) = value else { return }
+                        blockTouchAt = Date()
                         drag = BlockDrag(id: o.id, dx: 0, dy: movement?.translation.height ?? 0, resize: true)
                     }
                     .onEnded { value in
-                        defer { drag = nil }
+                        defer { drag = nil; blockTouchAt = Date() }
                         guard case .second(true, let movement?) = value else { return }
                         let t = SlotMath.resized(start: o.start, end: o.end, deltaY: movement.translation.height, hourHeight: hh)
                         guard t.1 != o.end else { return }

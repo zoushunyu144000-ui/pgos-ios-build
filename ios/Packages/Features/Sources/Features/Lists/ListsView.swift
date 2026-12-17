@@ -111,14 +111,15 @@ struct ListsView: View {
 
     /// v6：每周固定行程（上课、上班、礼拜），点进去加、改、删
     private var weeklyCard: some View {
-        let fixed = store.data.blocks.filter { $0.kind == .fixed }
+        // Build 35：固定行程和生活必需（吃饭、起床、睡前）都在这里
+        let fixed = store.data.blocks.filter { $0.kind != .grow }
             .sorted { ($0.days.min() ?? 0, $0.start) < ($1.days.min() ?? 0, $1.start) }
         return Button { router.sheet = .template } label: {
             HStack(spacing: 14) {
                 Glyph(emoji: "🗓", tint: V4.soft, size: 46)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("每周固定").font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
-                    Text(fixed.isEmpty ? "上课、上班这类每周都有的" : fixed.prefix(3).map(\.title).joined(separator: "、") + (fixed.count > 3 ? " 等 \(fixed.count) 个" : ""))
+                    Text(fixed.isEmpty ? "上课、上班、吃饭、起床和睡前流程" : fixed.prefix(3).map(\.title).joined(separator: "、") + (fixed.count > 3 ? " 等 \(fixed.count) 个" : ""))
                         .font(.footnote).foregroundStyle(V4.t2).lineLimit(1)
                 }
                 Spacer(minLength: 2)
@@ -159,54 +160,43 @@ struct ListsView: View {
     private func personalCard(_ list: PersonalList, allowsActivation: @escaping () -> Bool) -> some View {
         let scope = Scope.personal(list.id)
         let tasks = tasks(in: scope, done: false)
-        let open = expanded.contains(list.id)
-        return VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Button {
-                    guard allowsActivation() else { return }
-                    if open { expanded.remove(list.id) } else { expanded.insert(list.id) }
-                    revealed = nil
-                } label: {
-                    HStack(spacing: 12) {
-                        Glyph(emoji: Icons.shown(list.emoji, list.name), tint: V4.brandSoft, size: 40)
+        // Build 35：点一下直接进完整清单；卡片上写最近要截止的那件
+        let nextDue = tasks.filter { $0.deadline != nil }.min { ($0.deadline ?? .distantFuture) < ($1.deadline ?? .distantFuture) }
+        return HStack(spacing: 0) {
+            Button {
+                guard allowsActivation() else { return }
+                enter(scope)
+            } label: {
+                HStack(spacing: 12) {
+                    Glyph(emoji: Icons.shown(list.emoji, list.name), tint: V4.brandSoft, size: 40)
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(list.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if !tasks.isEmpty { Text("\(tasks.count) 件").font(.caption).foregroundStyle(V4.t2) }
-                        Image(systemName: open ? "chevron.up" : "chevron.down")
-                            .font(.caption2).foregroundStyle(V4.t2)
+                        if let t = nextDue, let d = t.deadline {
+                            Text(t.title + " · " + store.deadlineText(d).text)
+                                .font(.footnote).foregroundStyle(store.deadlineText(d).urgent ? V4.warn : V4.t2).lineLimit(1)
+                        }
                     }
-                    .padding(.leading, 16).frame(minHeight: 72)
-                    .contentShape(Rectangle())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(tasks.isEmpty ? "空" : "\(tasks.count) 件").font(.caption).foregroundStyle(tasks.isEmpty ? V4.t3 : V4.t2)
+                        .monospacedDigit()
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(V4.t2)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("listhead.\(list.id.uuidString)")
-                .accessibilityValue(open ? "已展开" : "已收起")
-                Menu {
-                    Button("查看完整清单") { enter(scope) }
-                    Button("编辑清单与图标") { editList = ListEdit(list: list) }
-                    Button("删除清单，事项回收集箱", role: .destructive) {
-                        store.deletePersonalList(list.id)
-                        router.say("清单已删除，事项移入收集箱，可撤销", store: store)
-                    }
-                } label: {
-                    Image(systemName: "ellipsis").font(.subheadline).foregroundStyle(V4.t2)
-                        .frame(width: V4.touchTarget, height: V4.touchTarget)
-                }
-                .accessibilityLabel("清单操作")
+                .padding(.leading, 16).frame(minHeight: 72)
+                .contentShape(Rectangle())
             }
-            Collapsible(open: open) {
-                VStack(spacing: V4.cardSpacing) {
-                    Divider().padding(.horizontal, 6)
-                    taskGroups(tasks, selecting: false)
-                    HStack {
-                        Button("查看全部") { enter(scope) }
-                        Spacer()
-                        Button("添加事项") { addTask(scope) }
-                    }
-                    .font(.footnote.weight(.medium)).frame(minHeight: V4.touchTarget)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("listhead.\(list.id.uuidString)")
+            Menu {
+                Button("编辑清单与图标") { editList = ListEdit(list: list) }
+                Button("删除清单，事项回收集箱", role: .destructive) {
+                    store.deletePersonalList(list.id)
+                    router.say("清单已删除，事项移入收集箱，可撤销", store: store)
                 }
-                .padding(.horizontal, 8).padding(.bottom, 4)
+            } label: {
+                Image(systemName: "ellipsis").font(.subheadline).foregroundStyle(V4.t2)
+                    .frame(width: V4.touchTarget, height: V4.touchTarget)
             }
+            .accessibilityLabel("清单操作")
         }
         .v4Card(20)
     }

@@ -49,7 +49,7 @@ struct OccSheet: View {
                         .font(.footnote).foregroundStyle(V4.warn)
                 }
                 // Build 32：步骤。没拆过的只有一行「拆成几步」，拆了的逐条打勾
-                if occ.kind == .task || occ.kind == .appt {
+                if occ.kind == .task || occ.kind == .appt || (occ.key.hasPrefix("b:") && !store.steps(of: occ).isEmpty) {
                     let steps = store.steps(of: occ)
                     if !steps.isEmpty || done == nil {
                         VStack(alignment: .leading, spacing: 2) {
@@ -415,6 +415,16 @@ struct IssuesSheet: View {
 struct TemplateSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
+
+    /// 起床、睡前流程的起点：时间跟着清醒时间走，步骤可以随便改
+    private var ritualPresets: [TemplateBlock] {
+        let wake = store.data.awakeStart, sleep = store.data.awakeEnd
+        var morning = TemplateBlock(kind: .life, title: "起床流程", emoji: "🌅", days: Array(0...6), start: wake, end: min(wake + 60, 24 * 60))
+        morning.steps = ["整理床铺", "打扫房间", "做咖啡", "洗澡"].map { Step(title: $0) }
+        var night = TemplateBlock(kind: .life, title: "睡前流程", emoji: "🌙", days: Array(0...6), start: max(0, sleep - 60), end: sleep)
+        night.steps = ["洗衣服", "收拾桌面", "洗漱", "看明天的安排"].map { Step(title: $0) }
+        return [morning, night]
+    }
     var body: some View {
         SheetFrame(title: "正常的一周") {
             ScrollView {
@@ -436,6 +446,18 @@ struct TemplateSheet: View {
                                     }
                                     .buttonStyle(.plain)
                                     Divider()
+                                }
+                                // Build 35：起床、睡前流程：一键加一个带步骤的生活必需，再按自己的习惯改
+                                if k == .life {
+                                    ForEach(ritualPresets.filter { p in !store.data.blocks.contains { $0.title == p.title } }, id: \.title) { p in
+                                        Button { router.sheet = .block(p) } label: {
+                                            HStack { Image(systemName: p.emoji == "🌅" ? "sunrise" : "moon.stars"); Text("加\(p.title)"); Spacer() }
+                                                .font(.system(size: 15, weight: .medium)).foregroundStyle(V4.brandInk).frame(height: 48)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityIdentifier(p.emoji == "🌅" ? "template.morning" : "template.night")
+                                        Divider()
+                                    }
                                 }
                                 Button {
                                     if k == .grow, store.activeGoals.isEmpty {

@@ -485,6 +485,37 @@ struct StoreTests {
         #expect(s.disposition(fixed.key, day: fixed.day, start: fixed.start)?.status == .cancelled)
     }
 
+    /// Build 35：新建的每周安排从今天开始，不补到已经过去的日子
+    @Test func 新建固定行程不补到过去() throws {
+        let s = sample()
+        let b = TemplateBlock(kind: .fixed, title: "回归-新课", days: Array(0...6), start: 5 * 60, end: 5 * 60 + 30)
+        s.saveBlock(b)
+        #expect(s.day(now).items.contains { $0.sourceID == b.id })
+        #expect(s.day(Cal.add(now, days: 1)).items.contains { $0.sourceID == b.id })
+        #expect(!s.day(Cal.add(now, days: -1)).items.contains { $0.sourceID == b.id })
+        // 以前就有的安排，改一下也不会从过去消失
+        let old = try #require(s.data.blocks.first { $0.since == nil && $0.days.count > 0 })
+        var edited = old; edited.title += "改"
+        s.saveBlock(edited)
+        #expect(s.data.blocks.first { $0.id == old.id }?.since == nil)
+    }
+
+    /// Build 35：起床、睡前流程的步骤按天打勾，明天重新开始
+    @Test func 流程步骤按天打勾() throws {
+        let s = sample()
+        var b = TemplateBlock(kind: .life, title: "回归-起床流程", days: Array(0...6), start: 5 * 60 + 30, end: 6 * 60)
+        b.steps = [Step(title: "整理床铺"), Step(title: "做咖啡")]
+        s.saveBlock(b)
+        let today = try #require(s.day(now).items.first { $0.sourceID == b.id })
+        let steps = s.steps(of: today)
+        #expect(steps.count == 2 && steps.allSatisfy { !$0.done })
+        #expect(s.toggleStep(steps[0].id, of: today) == false)
+        #expect(s.toggleStep(steps[1].id, of: today) == true)
+        #expect(s.steps(of: today).allSatisfy(\.done))
+        let tomorrow = try #require(s.day(Cal.add(now, days: 1)).items.first { $0.sourceID == b.id })
+        #expect(s.steps(of: tomorrow).allSatisfy { !$0.done })
+    }
+
     /// Build 34：续费、缴费这类每月重复，做完自动出下一期，截止日往后推一个月
     @Test func 每月重复的事做完出下一期() throws {
         let s = sample()

@@ -66,6 +66,8 @@ struct TaskEditor: View {
     @State private var suggestion: (day: String, start: Int, end: Int)?
     /// v6：每周重复 = 存成每周固定行程（上课、上班这类），不再是一件单次的事
     @State private var weekly = false
+    /// Build 35：每周重复的时候，存成固定行程还是生活必需（吃饭、起床、睡前）
+    @State private var weeklyKind: BlockKind = .fixed
     @State private var weekDays: [Int]
     private let isNew: Bool
 
@@ -102,6 +104,12 @@ struct TaskEditor: View {
                     Toggle("每周重复", isOn: $weekly.animation(Anim.smooth))
                         .accessibilityIdentifier("task.weekly")
                     if weekly {
+                        Picker("类型", selection: $weeklyKind) {
+                            Text("固定行程").tag(BlockKind.fixed)
+                            Text("生活必需").tag(BlockKind.life)
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("task.weeklyKind")
                         DayPicker(days: $weekDays)
                         HStack {
                             Button("工作日") { weekDays = [0, 1, 2, 3, 4] }
@@ -116,7 +124,7 @@ struct TaskEditor: View {
                         if end <= start { Text("结束要晚于开始").font(V4Font.meta).foregroundStyle(V4.warn) }
                     }
                 } footer: {
-                    if weekly { Text("每\(AIChatView.weeklyText(weekDays).dropFirst()) \(Cal.hm(start)) 都有。") }
+                    if weekly { Text("每\(AIChatView.weeklyText(weekDays).dropFirst()) \(Cal.hm(start)) 都有，从今天开始。") }
                 }.v4Row()
                 if !weekly {
                 Section {
@@ -216,8 +224,9 @@ struct TaskEditor: View {
                         LabeledContent("完成信息", value: completion.minutes.map { "实际 " + Cal.dur($0) } ?? "实际未记录")
                     }
                 }.v4Row()
-                StepsEditorSection(steps: $t.steps).v4Row()
                 }
+                StepsEditorSection(steps: $t.steps, title: weekly && weeklyKind == .life ? "流程（按顺序一步步做）" : "步骤",
+                                   checkable: !weekly).v4Row()
                 Section("类别") {
                     CategoryChips(selected: t.categoryID, fallback: store.goalCategoryID(store.goal(t.goalID)) ?? store.sameNameCategory(t.title)) { t.categoryID = $0 }
                 }.v4Row()
@@ -262,14 +271,15 @@ struct TaskEditor: View {
         var x = t
         x.title = x.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if weekly {
-            var b = TemplateBlock(kind: .fixed, title: x.title, days: weekDays.sorted(), start: start, end: end)
+            var b = TemplateBlock(kind: weeklyKind, title: x.title, days: weekDays.sorted(), start: start, end: end)
+            b.steps = x.steps.map { $0.map { var s = $0; s.done = false; return s } }
             if !x.emoji.isEmpty && x.emoji != "📝" { b.emoji = x.emoji }
             b.color = x.color
             b.categoryID = x.categoryID
             // 已有的事改成每周固定：换掉原来那件，不留两条
             let old = store.data.tasks.first { $0.id == x.id }
             store.commit("每周固定：" + b.title, upserts: [.block(b)], deletes: old.map { [.task($0)] } ?? [])
-            router.say("已设为每周固定：\(AIChatView.weeklyText(b.days)) \(Cal.hm(start))", store: store)
+            router.say("已设为每周\(weeklyKind == .life ? "生活必需" : "固定")：\(AIChatView.weeklyText(b.days)) \(Cal.hm(start))", store: store)
             dismiss()
             return
         }
@@ -423,6 +433,10 @@ struct BlockEditor: View {
                     DatePicker("结束", selection: minuteBinding($b.end), displayedComponents: .hourAndMinute)
                     if b.end <= b.start { Text("结束要晚于开始（跨夜的睡眠不用加，清醒时间在设置里改）").font(V4Font.meta).foregroundStyle(V4.warn) }
                 }.v4Row()
+                // Build 35：流程（起床、睡前）：按顺序的几步，每天在今天页一步步打勾
+                StepsEditorSection(steps: $b.steps, title: b.kind == .life ? "流程（按顺序一步步做）" : "步骤",
+                                   note: "按顺序写下要做的几步（比如 打扫房间、做咖啡、洗澡）。每天在今天页一步步打勾，第二天重新开始。",
+                                   checkable: false).v4Row()
                 // Build 28：每周固定行程也能直接设闹钟或通知，每周这几天都提醒
                 Section {
                     ReminderPicker(reminder: $b.reminder, before: $b.remindBefore,

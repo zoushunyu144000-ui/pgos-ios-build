@@ -95,8 +95,9 @@ final class TakeoverFlows: XCTestCase {
         let list = app.staticTexts["Photos UI"].firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 4))
         list.tap()
-        XCTAssertTrue(app.buttons["查看全部"].waitForExistence(timeout: 4))
-        attach(app, "精进 · 展开的自定义清单")
+        // Build 35：点自建清单直接进完整清单
+        XCTAssertTrue(app.buttons["lists.multi"].waitForExistence(timeout: 4), app.debugDescription)
+        attach(app, "精进 · 自定义清单")
     }
 
     func testFixedListSwipesRevealDifferentShortcuts() {
@@ -393,9 +394,11 @@ final class TakeoverFlows: XCTestCase {
     /// 第三版：周视图是竖着 7 列，点顶上的日期打开「这一天」半屏（和今天页同一条时间线）。
     func testWeekDayHeaderOpensDaySheet() {
         let app = launch(tab: "plan", weekGrid: true)
-        let next = app.buttons["下一周"]
-        XCTAssertTrue(next.waitForExistence(timeout: 10))
-        next.tap()
+        // Build 35：没有 < > 按钮了，左滑翻到下一周
+        let header = app.descendants(matching: .any).matching(identifier: "plan.day.3").firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 10))
+        header.swipeLeft()
+        XCTAssertFalse(app.buttons["下一周"].exists)
         let monday = app.descendants(matching: .any).matching(identifier: "plan.day.0").firstMatch
         XCTAssertTrue(monday.waitForExistence(timeout: 5), app.debugDescription)
         monday.tap()

@@ -166,7 +166,12 @@ final class AppStore {
                 moreDispositions: [OccurrenceDispositionRecord] = []) -> UUID {
         var recs: [ChangeRecord] = []
         // Build 31：新建的还是默认图标的，按名字配一个
-        let upserts = upserts.map { current($0) == nil ? Icons.fill($0) : $0 }
+        let upserts = upserts.map { e -> Entity in
+            guard current(e) == nil else { return e }
+            // Build 35：新建的每周安排从今天开始，不补到已经过去的日子
+            if case .block(var b) = e, b.since == nil { b.since = Cal.key(now); return Icons.fill(.block(b)) }
+            return Icons.fill(e)
+        }
         for e in upserts { recs.append(ChangeRecord(before: current(e), after: e)); put(e) }
         for e in deletes { if let b = current(e) { recs.append(ChangeRecord(before: b, after: nil)); remove(e) } }
         let previous = disposition.flatMap { self.disposition($0.key, day: $0.day, start: $0.start) }
@@ -1158,7 +1163,11 @@ extension AppStore {
         switch o.kind {
         case .task: data.tasks.first { $0.id == o.sourceID }?.steps ?? []
         case .appt: data.appointments.first { $0.id == o.sourceID }?.steps ?? []
-        default: []
+        default:
+            // Build 35：每周安排的流程，勾按天记
+            guard o.key.hasPrefix("b:"), let b = data.blocks.first(where: { $0.id == o.sourceID }) else { return [] }
+            let done = Set(b.stepsDone?[o.day] ?? [])
+            return (b.steps ?? []).map { var s = $0; s.done = done.contains(s.id); return s }
         }
     }
 
@@ -1181,7 +1190,19 @@ extension AppStore {
         case .appt:
             guard let i = data.appointments.firstIndex(where: { $0.id == o.sourceID }) else { return false }
             flip(&data.appointments[i].steps)
-        default: return false
+        default:
+            guard o.key.hasPrefix("b:"), let i = data.blocks.firstIndex(where: { $0.id == o.sourceID }) else { return false }
+            let ids = (data.blocks[i].steps ?? []).map(\.id)
+            var map = data.blocks[i].stepsDone ?? [:]
+            var done = Set(map[o.day] ?? [])
+            if done.contains(stepID) { done.remove(stepID) } else { done.insert(stepID) }
+            done.formIntersection(ids)
+            all = done.contains(stepID) && done.count == ids.count && !ids.isEmpty
+            map[o.day] = done.isEmpty ? nil : Array(done)
+            // 只留最近 30 天的勾
+            let cutoff = Cal.key(Cal.add(now, days: -30))
+            map = map.filter { $0.key >= cutoff }
+            data.blocks[i].stepsDone = map.isEmpty ? nil : map
         }
         motionTick &+= 1
         save()
@@ -1239,7 +1260,9 @@ extension AppStore {
         case .appt:
             guard let i = data.appointments.firstIndex(where: { $0.id == o.sourceID }) else { return }
             shift(&data.appointments[i].steps)
-        default: return
+        default:
+            guard o.key.hasPrefix("b:"), let i = data.blocks.firstIndex(where: { $0.id == o.sourceID }) else { return }
+            shift(&data.blocks[i].steps)
         }
         motionTick &+= 1
         save()
@@ -1255,7 +1278,9 @@ extension AppStore {
         case .appt:
             guard let i = data.appointments.firstIndex(where: { $0.id == o.sourceID }) else { return }
             data.appointments[i].steps = (data.appointments[i].steps ?? []) + [Step(title: String(name.prefix(40)))]
-        default: return
+        default:
+            guard o.key.hasPrefix("b:"), let i = data.blocks.firstIndex(where: { $0.id == o.sourceID }) else { return }
+            data.blocks[i].steps = (data.blocks[i].steps ?? []) + [Step(title: String(name.prefix(40)))]
         }
         motionTick &+= 1
         save()

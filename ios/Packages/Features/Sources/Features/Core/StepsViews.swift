@@ -122,7 +122,7 @@ struct StepsChecklist: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { toggle(s) }
-            if !s.done && !store.isDone(occ.key) {
+            if !s.done && !store.isDone(occ.key) && (occ.kind == .task || occ.kind == .appt) {
                 Menu {
                     Button { pullOut(s) } label: { Label("单独排进时间线，带闹钟", systemImage: "alarm") }
                 } label: {
@@ -168,6 +168,10 @@ struct StepsChecklist: View {
 /// 编辑面板里的「步骤」一节：点一步改名字，长按上下拖换顺序，最后一行接着加
 struct StepsEditorSection: View {
     @Binding var steps: [Step]?
+    /// Build 35：流程（起床、睡前）用：换标题、换说明，编辑时不打勾
+    var title = "步骤"
+    var note: String? = nil
+    var checkable = true
     @State private var newStep = ""
     @State private var editing: UUID?
     @FocusState private var adding: Bool
@@ -197,9 +201,9 @@ struct StepsEditorSection: View {
                     .accessibilityIdentifier("editor.step.add")
             }
         } header: {
-            Text("步骤")
+            Text(title)
         } footer: {
-            Text(list.isEmpty ? "复杂的事拆开写，按顺序一步步打勾，全部打完就算完成。" : "长按一步上下拖换顺序，点文字改名字。")
+            Text(list.isEmpty ? (note ?? "复杂的事拆开写，按顺序一步步打勾，全部打完就算完成。") : "长按一步上下拖换顺序，点文字改名字。")
         }
     }
 
@@ -214,6 +218,9 @@ struct StepsEditorSection: View {
 
     private func row(_ s: Step) -> some View {
         HStack(spacing: 10) {
+            if !checkable {
+                Circle().fill(V4.t3.opacity(0.5)).frame(width: 6, height: 6).frame(width: 24, height: 40)
+            } else {
             Button {
                 var a = list
                 if let i = a.firstIndex(where: { $0.id == s.id }) { a[i].done.toggle() }
@@ -226,6 +233,7 @@ struct StepsEditorSection: View {
                     .frame(width: 24, height: 40).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            }
             if editing == s.id {
                 TextField("这一步", text: binding(s.id))
                     .focused($renaming, equals: s.id)

@@ -245,7 +245,8 @@ struct DayTimeline: View {
     private static func roundUp(_ m: Int) -> Int { ((m + 14) / 15) * 15 }
 
     @ViewBuilder private func occRow(_ o: Occ, current: Occ?, nowMin: Int, dayKey: String) -> some View {
-        if o.kind == .life {
+        // Build 35：带流程的生活必需（起床、睡前）显示成卡片，能一步步打勾
+        if o.kind == .life && store.steps(of: o).isEmpty {
             RailRow(time: Cal.hm(o.start), dot: .small) {
                 LifeRow(title: o.title, warning: o.conflictWith.map { "被\($0)占了" }) {
                     router.sheet = .issues(dayKey)

@@ -36,6 +36,12 @@ struct TemplateBlock: Codable, Sendable, Identifiable, Hashable {
     var categoryID: UUID? = nil
     /// Build 34：只改某一天的时间（午餐今天晚点吃）。键是 yyyy-MM-dd，值是 [开始, 结束]；不改模板
     var moves: [String: [Int]]? = nil
+    /// Build 35：从哪天开始有（新建的不补到已经过去的日子）。nil = 一直都有（旧数据）
+    var since: String? = nil
+    /// Build 35：流程（起床、睡前这类按顺序一步步做）。done 不用，每天打的勾记在 stepsDone
+    var steps: [Step]? = nil
+    /// 每天打了勾的步骤：键 yyyy-MM-dd
+    var stepsDone: [String: [UUID]]? = nil
 
     /// 这一天实际的时间（改过就用改过的）
     func span(on day: String) -> (start: Int, end: Int) {

@@ -114,7 +114,7 @@ enum Schedule {
         }
         var out: [Occ] = []
         var issues: [Issue] = []
-        for template in data.blocks where template.days.contains(wi) && template.end > template.start {
+        for template in data.blocks where template.days.contains(wi) && template.end > template.start && (template.since ?? "") <= k {
             // Build 34：这一天单独改过时间的，用改过的
             var b = template
             (b.start, b.end) = template.span(on: k)
