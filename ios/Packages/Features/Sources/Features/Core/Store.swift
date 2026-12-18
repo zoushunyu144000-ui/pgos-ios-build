@@ -1161,8 +1161,8 @@ extension AppStore {
     /// 这一段对应的那件事（单次事项或约定）有没有步骤
     func steps(of o: Occ) -> [Step] {
         switch o.kind {
-        case .task: data.tasks.first { $0.id == o.sourceID }?.steps ?? []
-        case .appt: data.appointments.first { $0.id == o.sourceID }?.steps ?? []
+        case .task: return data.tasks.first { $0.id == o.sourceID }?.steps ?? []
+        case .appt: return data.appointments.first { $0.id == o.sourceID }?.steps ?? []
         default:
             // Build 35：每周安排的流程，勾按天记
             guard o.key.hasPrefix("b:"), let b = data.blocks.first(where: { $0.id == o.sourceID }) else { return [] }
