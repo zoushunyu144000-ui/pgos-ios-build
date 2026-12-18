@@ -108,6 +108,7 @@ final class AppStore {
         case .personalLists: return .personalLists(data.personalLists ?? [])
         case .log(let x): return (data.logs ?? []).first { $0.id == x.id }.map { .log($0) }
         case .categories: return .categories(categories)
+        case .habit(let x): return (data.habits ?? []).first { $0.id == x.id }.map { .habit($0) }
         }
     }
 
@@ -129,6 +130,10 @@ final class AppStore {
             up(&a, x)
             data.logs = a
         case .categories(let x): data.categories = x
+        case .habit(let x):
+            var a = data.habits ?? []
+            up(&a, x)
+            data.habits = a
         }
         if e.entityID != "d" && e.entityID != "personal-lists" && e.entityID != "categories" {
             data.deletions?.removeAll { $0.entityID == e.entityID }
@@ -147,6 +152,7 @@ final class AppStore {
         case .personalLists: data.personalLists = nil
         case .log(let x): data.logs?.removeAll { $0.id == x.id }
         case .categories: data.categories = TimeCategory.defaults
+        case .habit(let x): data.habits?.removeAll { $0.id == x.id }
         }
         if e.entityID != "d" && e.entityID != "personal-lists" && e.entityID != "categories" {
             var deletions = data.deletions ?? []
@@ -499,6 +505,107 @@ final class AppStore {
         let c = Completion(key: "m:" + UUID().uuidString, day: Cal.key(now), title: s.weeklyOutcome, minutes: nil, plannedMinutes: 0,
                            goalID: g.id, stageID: s.id, countsForOutcome: true)
         commit("记一次本周成果：\(g.title)", upserts: [.completion(c)])
+    }
+
+    // MARK: Build 36：习惯，目标的本周结果和每天结果
+
+    /// 没归档的习惯
+    var habits: [Habit] { (data.habits ?? []).filter { $0.archived != true } }
+
+    /// 这一天要做的习惯：有时间的按时间排在前面，全天的在后面
+    func habitsDue(on day: String) -> [Habit] {
+        habits.filter { $0.due(on: day) }.sorted { a, b in
+            if (a.start ?? 100_000) != (b.start ?? 100_000) { return (a.start ?? 100_000) < (b.start ?? 100_000) }
+            return a.title < b.title
+        }
+    }
+
+    func habit(_ id: UUID) -> Habit? { (data.habits ?? []).first { $0.id == id } }
+
+    func saveHabit(_ h: Habit) {
+        var h = h
+        h.title = h.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if h.since == nil { h.since = Cal.key(now) }
+        if h.days.isEmpty { h.days = Array(0...6) }
+        h.days = Array(Set(h.days)).sorted()
+        if let a = h.start, let b = h.end, b <= a { h.end = min(24 * 60, a + 30) }
+        commit("习惯：\(h.title)", upserts: [.habit(h)])
+    }
+
+    func deleteHabit(_ h: Habit) {
+        commit("删除习惯：\(h.title)", deletes: [.habit(h)])
+    }
+
+    /// 打勾或取消。和心情一样是轻量记录，直接存盘
+    func toggleHabit(_ id: UUID, day: String) {
+        guard var all = data.habits, let i = all.firstIndex(where: { $0.id == id }) else { return }
+        if let j = all[i].checks.firstIndex(of: day) {
+            all[i].checks.remove(at: j)
+        } else {
+            all[i].checks.append(day)
+            all[i].checks.sort()
+        }
+        data.habits = all
+        save()
+    }
+
+    /// 这一周的周一（目标的本周结果按它存）
+    func weekKey(_ d: Date? = nil) -> String { Cal.key(Cal.monday(of: d ?? now)) }
+
+    func weekResults(_ g: Goal, week: String? = nil) -> [Step] { g.weekResults?[week ?? weekKey()] ?? [] }
+
+    /// 加一个本周结果（一周最多 3 个）
+    func addWeekResult(_ g: Goal, _ title: String) {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, var x = goal(g.id) else { return }
+        var all = x.weekResults ?? [:]
+        let k = weekKey()
+        var items = all[k] ?? []
+        guard items.count < 3 else { return }
+        items.append(Step(title: String(t.prefix(40))))
+        all[k] = items
+        x.weekResults = all
+        commit("本周结果：\(t)", upserts: [.goal(x)])
+    }
+
+    func removeWeekResult(_ g: Goal, _ id: UUID) {
+        guard var x = goal(g.id) else { return }
+        let k = weekKey()
+        var all = x.weekResults ?? [:]
+        all[k]?.removeAll { $0.id == id }
+        if all[k]?.isEmpty == true { all[k] = nil }
+        x.weekResults = all.isEmpty ? nil : all
+        commit("删掉本周结果：\(g.title)", upserts: [.goal(x)])
+    }
+
+    /// 本周结果打勾（轻量，直接存盘）
+    func toggleWeekResult(_ goalID: UUID, _ id: UUID, week: String? = nil) {
+        let k = week ?? weekKey()
+        guard let gi = data.goals.firstIndex(where: { $0.id == goalID }),
+              let si = data.goals[gi].weekResults?[k]?.firstIndex(where: { $0.id == id }) else { return }
+        data.goals[gi].weekResults?[k]?[si].done.toggle()
+        save()
+    }
+
+    func setDailyResult(_ g: Goal, _ on: Bool) {
+        guard var x = goal(g.id) else { return }
+        x.dailyResult = on ? true : nil
+        commit((on ? "每天交一个结果：" : "不再每天交结果：") + g.title, upserts: [.goal(x)])
+    }
+
+    /// 要每天交一个结果的目标
+    var dailyResultGoals: [Goal] { activeGoals.filter { $0.dailyResult == true } }
+
+    func dayResult(_ g: Goal, day: String) -> String? { g.dayResults?[day] }
+
+    /// 记下（或清掉）某天交的结果。轻量，直接存盘
+    func setDayResult(_ goalID: UUID, day: String, _ text: String) {
+        guard let gi = data.goals.firstIndex(where: { $0.id == goalID }) else { return }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var all = data.goals[gi].dayResults ?? [:]
+        all[day] = t.isEmpty ? nil : String(t.prefix(80))
+        data.goals[gi].dayResults = all.isEmpty ? nil : all
+        save()
     }
 
     // MARK: 心情与原因（轻量记录，直接存盘，不进撤销列表）

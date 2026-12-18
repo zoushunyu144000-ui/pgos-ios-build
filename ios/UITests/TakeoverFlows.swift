@@ -143,6 +143,28 @@ final class TakeoverFlows: XCTestCase {
         attach(app, "精进 · 目标拖动排序")
     }
 
+    /// Build 36：在计划 › 目标下面加一个习惯，回今天页点一下打勾
+    func testHabitCheckInFromToday() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-pg.sample", "-pg.now", "2026-12-09T07:12", "-pg.tab", "plan", "-pg.plan", "goals"]
+        app.launch()
+        let add = app.buttons["habits.add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 8))
+        for _ in 0..<6 where !add.isHittable { app.swipeUp() }
+        add.tap()
+        let title = app.textFields["habit.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 4))
+        title.tap()
+        title.typeText("早起")
+        app.buttons["保存"].tap()
+        app.tabBars.firstMatch.buttons["今天"].tap()
+        let dot = app.buttons["habit.dot.早起"]
+        XCTAssertTrue(dot.waitForExistence(timeout: 5), app.debugDescription)
+        dot.tap()
+        XCTAssertTrue(dot.label.contains("今天做到了"), dot.label)
+        attach(app, "精进 · 习惯打卡")
+    }
+
     private func attach(_ app: XCUIApplication, _ title: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = title

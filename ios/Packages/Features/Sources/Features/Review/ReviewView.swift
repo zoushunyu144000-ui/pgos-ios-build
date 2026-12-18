@@ -49,10 +49,13 @@ struct ReviewView: View {
                             .accessibilityLabel("我的下一步：" + reflection.nextStep)
                     }
                     goalChart(completions: completions, planned: scheduled)
+                    // Build 36：目标的周、日结果进度，习惯打卡格子
+                    GoalResultsReview(days: days)
                     // Build 29：按时间类别看实际和计划（取代原来只按计划算的时间分布）
                     TimeSpentSection(from: days[0], days: days.count)
                     if range != .day { dayChart(days: days, completions: completions, planned: scheduled) }
                 }
+                if range != .day { HabitReview(days: days) }
                 // Build 26：周、月都能看到这个月每天的心情
                 if range != .day { moodMonth(range == .month ? days[0] : days[min(3, days.count - 1)]) }
             }

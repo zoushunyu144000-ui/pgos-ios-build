@@ -22,6 +22,8 @@ struct TodayView: View {
                         EmptyStart()
                     } else {
                         VStack(alignment: .leading, spacing: V4.sectionSpacing) {
+                            // Build 36：习惯打卡和今天的结果（未来的日子不显示）
+                            if dayOffset <= 0 { TodayChecks(date: date) }
                             DayTimeline(date: date, primary: true, refresh: ctx.date)
                         }
                     }

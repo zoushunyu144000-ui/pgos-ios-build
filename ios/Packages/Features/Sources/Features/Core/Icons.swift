@@ -136,6 +136,9 @@ extension Icons {
         case .block(var b):
             if defaults.contains(b.emoji), let g = guess(b.title) { b.emoji = g }
             return .block(b)
+        case .habit(var h):
+            if h.emoji == "✅", let g = guess(h.title) { h.emoji = g }
+            return .habit(h)
         default:
             return e
         }

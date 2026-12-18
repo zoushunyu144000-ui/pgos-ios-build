@@ -30,7 +30,10 @@ struct PlanView: View {
             .padding(.horizontal, V4.pad).padding(.top, 8)
             if router.planGoals {
                 ScrollView {
-                    GoalsList()
+                    VStack(alignment: .leading, spacing: V4.sectionSpacing) {
+                        GoalsList()
+                        HabitsSection()
+                    }
                         .padding(.horizontal, V4.pad).padding(.top, 14).padding(.bottom, V4.navigationClearance)
                 }
                 .scrollIndicators(.hidden)

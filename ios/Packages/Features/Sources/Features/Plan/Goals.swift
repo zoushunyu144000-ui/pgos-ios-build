@@ -64,6 +64,8 @@ struct GoalCard: View {
         let nextStep = store.goalLatestNextStep(goal)
         let rank = (store.activeGoals.firstIndex { $0.id == goal.id }).map { $0 + 1 }
         let left = st?.daysLeft(store.now)
+        let results = store.weekResults(goal)
+        let todayResult = store.dayResult(goal, day: Cal.key(store.now))
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Glyph(emoji: goal.emoji, tint: p.tintColor(), size: V4.taskGlyph)
@@ -92,7 +94,7 @@ struct GoalCard: View {
                 StageTrack(stages: goal.stages, palette: p)
             }
             // 下一步：先写下次什么时候做，再写上次记下的下一步
-            if next != nil || nextStep != nil || time.planned > 0 {
+            if next != nil || nextStep != nil || time.planned > 0 || !results.isEmpty || goal.dailyResult == true {
                 VStack(alignment: .leading, spacing: 4) {
                     if let nextStep {
                         Label(nextStep, systemImage: "arrow.turn.down.right").lineLimit(1)
@@ -101,6 +103,10 @@ struct GoalCard: View {
                     HStack(spacing: 10) {
                         if let next { Label("下次 " + store.whenLabel(next), systemImage: "calendar") }
                         if time.planned > 0 { Label("本周 \(Cal.dur(time.done)) / \(Cal.dur(time.planned))", systemImage: "clock") }
+                        if !results.isEmpty { Label("结果 \(results.filter { $0.done }.count)/\(results.count)", systemImage: "checkmark.circle") }
+                        if goal.dailyResult == true {
+                            Label(todayResult == nil ? "今天未交" : "今天已交", systemImage: todayResult == nil ? "circle.dashed" : "checkmark.seal")
+                        }
                     }
                     .foregroundStyle(V4.t2)
                 }
@@ -288,6 +294,9 @@ struct GoalDetail: View {
                             }
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading).v4Card(16)
                         }
+
+                        // Build 36：周 → 日两层结果
+                        GoalResultsCards(goal: g)
 
                         // 3 下一步（Build 31：挪到每周安排前面，最该看的先看到）：下一次做的时间 + 上次写下的下一步
                         let next = g.status == .active ? store.goalNextSession(g) : nil

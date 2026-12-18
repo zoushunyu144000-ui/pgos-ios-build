@@ -116,6 +116,12 @@ struct Goal: Codable, Sendable, Identifiable, Hashable {
     var practiceRules: [String] = []
     /// Build 29：目标属于哪个时间类别；nil = 成长。花在目标上的时间同时算进目标和这个类别
     var categoryID: UUID? = nil
+    /// Build 36：每周要交的 2–3 个结果，按那周周一的日期存
+    var weekResults: [String: [Step]]? = nil
+    /// Build 36：这个目标每天要交一个结果（看有没有产出，不看花了多少时间）
+    var dailyResult: Bool? = nil
+    /// Build 36：每天交的结果，一句话，按日期存
+    var dayResults: [String: String]? = nil
 
     var activeStage: Stage? { stages.first { $0.status == .active } }
     var activeIndex: Int? { stages.firstIndex { $0.status == .active } }
@@ -298,6 +304,44 @@ struct Direction: Codable, Sendable, Hashable {
     var text: String = ""
 }
 
+/// Build 36：习惯。和目标分开：每天（或每周几天）做到没有，打个勾；可以有固定时间，也可以是一整天坚持的
+struct Habit: Codable, Sendable, Identifiable, Hashable {
+    var id = UUID()
+    var title: String
+    var emoji: String = "✅"
+    var color: Int = 2
+    /// 哪几天要做（周一是 0）
+    var days: [Int] = Array(0...6)
+    /// 有固定时间就填，几点到几点；一整天坚持的（比如不喝饮料）留空
+    var start: Int? = nil
+    var end: Int? = nil
+    /// 做到的日子
+    var checks: [String] = []
+    /// 从哪天开始算
+    var since: String? = nil
+    var archived: Bool? = nil
+
+    var isTimed: Bool { start != nil && end != nil }
+    func due(on day: String) -> Bool { days.contains(Cal.weekday(Cal.date(day))) && (since ?? "") <= day }
+    func done(on day: String) -> Bool { checks.contains(day) }
+
+    /// 连续做到几次（只数要做的日子；今天还没做不打断）
+    func streak(today: String) -> Int {
+        var n = 0
+        var d = Cal.date(today)
+        if !done(on: today) { d = Cal.add(d, days: -1) }
+        for _ in 0..<400 {
+            let k = Cal.key(d)
+            if let s = since, k < s { break }
+            if due(on: k) {
+                if done(on: k) { n += 1 } else { break }
+            }
+            d = Cal.add(d, days: -1)
+        }
+        return n
+    }
+}
+
 /// 一条变更：原值 → 新值。撤销 = 把原值写回（原值为空表示新建，撤销即删除）。
 enum Entity: Codable, Sendable, Hashable {
     case block(TemplateBlock)
@@ -312,6 +356,8 @@ enum Entity: Codable, Sendable, Hashable {
     /// Build 29：时间记录（补记、现在在做）和时间类别
     case log(TimeLog)
     case categories([TimeCategory])
+    /// Build 36
+    case habit(Habit)
 
     var entityID: String {
         switch self {
@@ -325,6 +371,7 @@ enum Entity: Codable, Sendable, Hashable {
         case .personalLists: "personal-lists"
         case .log(let x): "l:" + x.id.uuidString
         case .categories: "categories"
+        case .habit(let x): "h:" + x.id.uuidString
         }
     }
 }
@@ -410,6 +457,8 @@ struct AppData: Codable, Sendable {
     // 新建的数据直接带上默认类别，这样重启时不用再迁移一次（旧文件里没有这两项，读出来是 nil，由迁移补上）
     var categories: [TimeCategory]? = TimeCategory.defaults
     var logs: [TimeLog]? = []
+    /// Build 36
+    var habits: [Habit]? = nil
     var doing: NowDoing?
     /// Build 31：从哪天开始用的（回顾里「没记录」只从这天算起）；fresh = 是在全新安装时记下的，精确到分钟
     var startedUsing: Date?

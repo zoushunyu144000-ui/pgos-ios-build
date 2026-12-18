@@ -938,4 +938,51 @@ struct StoreTests {
         #expect(store.steps(of: o).last?.title == "复印护照")
         #expect(store.steps(of: o).last?.done == false)
     }
+
+    /// Build 36：习惯按天打勾；连续天数只数要做的日子，今天还没做不打断
+    @Test func 习惯打卡和连续天数() throws {
+        let s = sample()
+        s.saveHabit(Habit(title: "早起", days: [0, 1, 2, 3, 4]))
+        let h = try #require(s.habits.first { $0.title == "早起" })
+        #expect(h.since == "2026-12-09")
+        #expect(s.habitsDue(on: "2026-12-09").contains { $0.id == h.id })
+        #expect(!s.habitsDue(on: "2026-12-12").contains { $0.id == h.id })
+        s.toggleHabit(h.id, day: "2026-12-09")
+        let once = try #require(s.habit(h.id))
+        #expect(once.done(on: "2026-12-09"))
+        #expect(once.streak(today: "2026-12-09") == 1)
+        var x = once
+        x.since = "2026-12-01"
+        x.checks = ["2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09"]
+        s.saveHabit(x)
+        let five = try #require(s.habit(h.id))
+        #expect(five.streak(today: "2026-12-09") == 5)
+        s.toggleHabit(h.id, day: "2026-12-09")
+        let four = try #require(s.habit(h.id))
+        #expect(four.streak(today: "2026-12-09") == 4)
+        s.deleteHabit(four)
+        #expect(s.habit(h.id) == nil)
+    }
+
+    /// Build 36：目标的本周结果最多 3 个、能打勾；每天的结果一句话，清空就删掉
+    @Test func 目标的本周结果和每天结果() throws {
+        let s = sample()
+        let g = try #require(s.activeGoals.first)
+        for t in ["交初稿", "录一段", "改稿", "第四个"] { s.addWeekResult(g, t) }
+        let g1 = try #require(s.goal(g.id))
+        let items = s.weekResults(g1)
+        #expect(items.map { $0.title } == ["交初稿", "录一段", "改稿"])
+        #expect(g1.weekResults?.keys.first == "2026-12-07")
+        s.toggleWeekResult(g.id, items[0].id)
+        let g2 = try #require(s.goal(g.id))
+        #expect(s.weekResults(g2).first?.done == true)
+        s.setDailyResult(g2, true)
+        #expect(s.dailyResultGoals.contains { $0.id == g.id })
+        s.setDayResult(g.id, day: "2026-12-09", "写完第 3 节")
+        let g3 = try #require(s.goal(g.id))
+        #expect(s.dayResult(g3, day: "2026-12-09") == "写完第 3 节")
+        s.setDayResult(g.id, day: "2026-12-09", "  ")
+        let g4 = try #require(s.goal(g.id))
+        #expect(g4.dayResults == nil)
+    }
 }
