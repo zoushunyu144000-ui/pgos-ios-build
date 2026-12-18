@@ -14,11 +14,15 @@ final class CalendarSync {
     private static let enabledKey = "pg.cal.enabled"
     private static let calendarKey = "pg.cal.id"
     private static let busyKey = "pg.cal.busy"
+    private static let showKey = "pg.cal.show"
     private static let marker = "jingjin://occ/"
 
     private let ek = EKEventStore()
     private var storedEnabled: Bool
     private var storedBusy: Bool
+    private var storedShow: Bool
+    /// 一天读一次，一分钟内不重复读
+    @ObservationIgnored private var outsideCache: [String: (at: Date, events: [OutsideEvent])] = [:]
     /// 写进「精进」日历
     var enabled: Bool {
         get { storedEnabled }
@@ -29,6 +33,11 @@ final class CalendarSync {
         get { storedBusy }
         set { storedBusy = newValue; UserDefaults.standard.set(newValue, forKey: Self.busyKey) }
     }
+    /// Build 35：在今天和周视图里显示其他日历（谷歌、iCloud、Outlook……）的安排，只读
+    var showOthers: Bool {
+        get { storedShow }
+        set { storedShow = newValue; outsideCache = [:]; UserDefaults.standard.set(newValue, forKey: Self.showKey) }
+    }
     private(set) var status: EKAuthorizationStatus
     private(set) var lastSync: Date?
     private(set) var lastError: String?
@@ -37,10 +46,13 @@ final class CalendarSync {
     private init() {
         storedEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
         storedBusy = UserDefaults.standard.bool(forKey: Self.busyKey)
+        storedShow = UserDefaults.standard.bool(forKey: Self.showKey)
         status = EKEventStore.authorizationStatus(for: .event)
     }
 
     var hasAccess: Bool { status == .fullAccess }
+
+    func refreshStatus() { status = EKEventStore.authorizationStatus(for: .event); outsideCache = [:] }
 
     /// 第一次打开时请求完整日历权限（建日历、读别的日历都需要）
     func requestAccess() async -> Bool {
@@ -209,4 +221,35 @@ final class CalendarSync {
             return (s, max(s + 5, e), ev.title ?? "")
         }
     }
+
+    /// Build 35：某一天其他日历里的安排（不含精进自己写进去的），给今天和周视图画成灰色只读块
+    func outside(on date: Date) -> [OutsideEvent] {
+        guard showOthers, hasAccess else { return [] }
+        let start = Cal.cal.startOfDay(for: date)
+        let key = Cal.key(start)
+        if let hit = outsideCache[key], Date().timeIntervalSince(hit.at) < 60 { return hit.events }
+        let mine = usingDefault ? nil : calendar?.calendarIdentifier
+        let cals = ek.calendars(for: .event).filter { $0.calendarIdentifier != mine }
+        guard !cals.isEmpty else { return [] }
+        let events = ek.events(matching: ek.predicateForEvents(withStart: start, end: Cal.add(start, days: 1), calendars: cals))
+        let out = events.filter { $0.url?.absoluteString.hasPrefix(Self.marker) != true }.map { ev in
+            let s = ev.startDate < start ? 0 : Cal.minute(ev.startDate)
+            let e = ev.endDate >= Cal.add(start, days: 1) ? 24 * 60 : Cal.minute(ev.endDate)
+            return OutsideEvent(id: (ev.calendarItemIdentifier) + "@" + key + "@\(s)", title: ev.title ?? "（无标题）",
+                                start: s, end: max(s + 15, e), allDay: ev.isAllDay, calendar: ev.calendar?.title ?? "")
+        }
+        .sorted { $0.start < $1.start }
+        outsideCache[key] = (Date(), out)
+        return out
+    }
+}
+
+/// 其他日历里的一件事（只读）
+struct OutsideEvent: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let start: Int
+    let end: Int
+    let allDay: Bool
+    let calendar: String
 }

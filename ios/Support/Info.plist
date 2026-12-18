@@ -15,6 +15,8 @@
 	</array>
 	<key>NSAlarmKitUsageDescription</key>
 	<string>你标了「闹钟」的事，到点会像闹钟一样响，App 关着也会响。</string>
+	<key>NSCameraUsageDescription</key>
+	<string>拍下课表、行程单或白板，交给 AI 排进日程。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>把日程写进「精进」日历，并把其他日历里的安排当作忙碌时间，排时间时避开。</string>
 </dict>

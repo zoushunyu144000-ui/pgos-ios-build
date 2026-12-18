@@ -395,6 +395,21 @@ struct WeekCalendar: View {
                     V4.todayCol.frame(width: colW, height: y(24 * 60)).offset(x: columnX(i, colW: colW))
                         .allowsHitTesting(false)
                 }
+                // Build 35：其他日历的安排，灰色只读，垫在底下
+                ForEach(CalendarSync.shared.outside(on: day.date).filter { !$0.allDay && $0.end > baseMinute }) { e in
+                    let top = max(e.start, baseMinute)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(e.title).font(.system(size: span >= 7 ? 9 : 11, weight: .medium)).foregroundStyle(V4.t3)
+                            .lineLimit(2).padding(.horizontal, 3).padding(.top, 2)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(width: colW - 2, height: max(12, y(e.end) - y(top) - 2), alignment: .topLeading)
+                    .background(V4.soft.opacity(0.7), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(V4.t3.opacity(0.25), style: StrokeStyle(lineWidth: 0.5, dash: [3, 2])))
+                    .offset(x: columnX(i, colW: colW) + 1, y: y(top) + 1)
+                    .allowsHitTesting(false)
+                    .accessibilityLabel("其他日历：\(e.title)")
+                }
                 let lane = lanes(day.items)
                 ForEach(day.items.filter { $0.end > baseMinute }) { o in
                     placed(o, col: i, list: list, colW: colW, lane: lane[o.id] ?? (0, 1))

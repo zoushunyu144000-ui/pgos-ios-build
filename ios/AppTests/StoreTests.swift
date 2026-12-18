@@ -516,6 +516,37 @@ struct StoreTests {
         #expect(s.steps(of: tomorrow).allSatisfy { !$0.done })
     }
 
+    /// Build 35：导入 .ics：每周重复的变成每周固定，单次的变成约定，过去的跳过
+    @Test func 导入日历文件() {
+        let ics = """
+        BEGIN:VCALENDAR
+        BEGIN:VEVENT
+        SUMMARY:高等数学
+        DTSTART:20260907T080000
+        DTEND:20260907T093000
+        RRULE:FREQ=WEEKLY;BYDAY=MO,WE
+        END:VEVENT
+        BEGIN:VEVENT
+        SUMMARY:面试
+        DTSTART:20261215T140000
+        DURATION:PT1H
+        END:VEVENT
+        BEGIN:VEVENT
+        SUMMARY:去年的会
+        DTSTART:20251201T100000
+        DTEND:20251201T110000
+        END:VEVENT
+        END:VCALENDAR
+        """
+        let r = ICSImport.parse(ics, now: now)
+        #expect(r.weekly.count == 1)
+        #expect(r.weekly.first?.days == [0, 2])
+        #expect(r.weekly.first?.start == 8 * 60 && r.weekly.first?.end == 9 * 60 + 30)
+        #expect(r.once.count == 1)
+        #expect(r.once.first?.title == "面试" && r.once.first?.end == 15 * 60)
+        #expect(r.skipped == 1)
+    }
+
     /// Build 34：续费、缴费这类每月重复，做完自动出下一期，截止日往后推一个月
     @Test func 每月重复的事做完出下一期() throws {
         let s = sample()

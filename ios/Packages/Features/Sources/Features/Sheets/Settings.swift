@@ -3,6 +3,8 @@ import enum DesignSystem.Haptics
 import enum DesignSystem.HapticLevel
 import enum DesignSystem.Sounds
 import SwiftUI
+import AVFoundation
+import UserNotifications
 import UniformTypeIdentifiers
 
 // MARK: 设置（Build 31：按用途分成几组，每组点进去再看细节；第一页只留一眼能看懂的几行）
@@ -67,13 +69,17 @@ struct SettingsSheet: View {
                 } header: { Text("偏好") }.v4Row()
 
                 Section {
+                    NavigationLink { PermissionSettings() } label: {
+                        SettingsLabel(title: "权限", symbol: "lock.shield", tint: 7, value: "")
+                    }
+                    .accessibilityIdentifier("settings.permissions")
                     NavigationLink { DataSettings() } label: {
                         SettingsLabel(title: "数据与备份", symbol: "externaldrive", tint: 8, value: "")
                     }
                     .accessibilityIdentifier("settings.data")
                     LabeledContent("版本", value: (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") + " (" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") + ")")
                 } footer: {
-                    Text("数据只存在这台手机上，每天自动备份。")
+                    Text(CloudFolderBackup.shared.isOn ? "数据存在这台手机上，每天另存一份到你选的云盘文件夹。" : "数据只存在这台手机上，每天自动备份。")
                 }.v4Row()
             }
             .sheet(isPresented: $showAI) { AIConnectSheet() }
@@ -257,6 +263,8 @@ struct CalendarSettings: View {
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
     @State private var calendar = CalendarSync.shared
+    @State private var importing = false
+    @State private var pending: ICSImport.Result?
 
     var body: some View {
         Form {
@@ -314,8 +322,51 @@ struct CalendarSettings: View {
             } footer: {
                 Text("打开后，AI 排时间会绕开你别的日历里的事。")
             }.v4Row()
+            // Build 35：谷歌、iCloud、Outlook、公司日历……只要在 iPhone 日历里能看到，就能显示在精进里
+            Section {
+                Toggle("在今天和周视图里显示", isOn: Binding(get: { calendar.showOthers }, set: { on in
+                    if on {
+                        Task { @MainActor in
+                            var ok = calendar.hasAccess
+                            if !ok { ok = await calendar.requestAccess() }
+                            if ok { calendar.showOthers = true }
+                            else { router.say("没有日历权限，到设置 › 权限 里打开日历", store: store, undoable: false) }
+                        }
+                    } else { calendar.showOthers = false }
+                }))
+                .accessibilityIdentifier("settings.calendarShow")
+                Button { importing = true } label: { Label("导入日历文件（.ics）", systemImage: "square.and.arrow.down") }
+                    .accessibilityIdentifier("settings.icsImport")
+            } header: { Text("其他日历") } footer: {
+                Text("谷歌、Outlook、公司或学校的日历，先在 iPhone 设置 › 日历 › 账户 里登录，就会以灰色显示在这里，只读不改。课表也可以导出成 .ics 文件导入，每周重复的变成每周固定。")
+            }.v4Row()
         }
         .settingsPage("iPhone 日历")
+        .fileImporter(isPresented: $importing, allowedContentTypes: [UTType(filenameExtension: "ics") ?? .data, .calendarEvent]) { r in
+            guard case .success(let url) = r else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+                router.say("这个文件读不出来", store: store, undoable: false); return
+            }
+            let parsed = ICSImport.parse(text, now: store.now)
+            if parsed.isEmpty { router.say("文件里没有能导入的安排", store: store, undoable: false) } else { pending = parsed }
+        }
+        .alert("导入这些安排？", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
+            Button("导入") {
+                if let p = pending {
+                    store.commit("导入日历文件", upserts: p.weekly.map { .block($0) } + p.once.map { .appointment($0) })
+                    router.say("已导入 \(p.weekly.count + p.once.count) 个安排，可撤销", store: store)
+                }
+                pending = nil
+            }
+            Button("取消", role: .cancel) { pending = nil }
+        } message: {
+            if let p = pending {
+                Text([p.weekly.isEmpty ? nil : "每周固定 \(p.weekly.count) 个", p.once.isEmpty ? nil : "单次约定 \(p.once.count) 个",
+                      p.skipped > 0 ? "跳过 \(p.skipped) 个（全天、已过去或不是每周重复）" : nil].compactMap { $0 }.joined(separator: "\n"))
+            }
+        }
     }
 }
 
@@ -378,6 +429,8 @@ struct DataSettings: View {
     @State private var pending: AppData?
     @State private var pendingName = ""
     @State private var showBackups = false
+    @State private var pickingFolder = false
+    @State private var cloud = CloudFolderBackup.shared
 
     var body: some View {
         Form {
@@ -396,13 +449,35 @@ struct DataSettings: View {
                 Button("载入示例数据") { askSample = true }
                 Button("清空全部数据", role: .destructive) { askErase = true }
             }.v4Row()
+            // Build 35：每天另存一份到云盘文件夹
             Section {
-                LabeledContent("云同步", value: "还没接入")
-            } footer: {
-                Text("日程可以先同步到 iPhone 日历。")
+                if let name = cloud.folderName {
+                    LabeledContent("存到", value: name)
+                    if let t = cloud.lastWrite {
+                        LabeledContent("上次", value: t.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    Button { if let d = try? JSONEncoder().encode(store.data) { cloud.write(d, force: true) } } label: {
+                        Label("现在备份一次", systemImage: "arrow.up.doc")
+                    }
+                    .accessibilityIdentifier("settings.cloudNow")
+                    Button { pickingFolder = true } label: { Label("换一个文件夹", systemImage: "folder") }
+                    Button("不再备份到云盘", role: .destructive) { cloud.turnOff() }
+                } else {
+                    Button { pickingFolder = true } label: { Label("选一个云盘文件夹", systemImage: "icloud.and.arrow.up") }
+                        .accessibilityIdentifier("settings.cloudPick")
+                }
+                if let e = cloud.lastError { Text(e).font(V4Font.meta).foregroundStyle(V4.warn) }
+            } header: { Text("备份到云盘") } footer: {
+                Text("在 iCloud 云盘或谷歌云盘里建一个「精进备份」文件夹选它，之后每天自动存一份。删了 App 或换手机，用上面的「从备份文件恢复」选那份文件就行。自动同步要等上架以后。")
             }.v4Row()
         }
         .settingsPage("数据与备份")
+        .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { r in
+            if case .success(let url) = r {
+                cloud.choose(url)
+                if cloud.isOn, let d = try? JSONEncoder().encode(store.data) { cloud.write(d, force: true) }
+            }
+        }
         .confirmationDialog("载入示例会替换现在的全部安排、目标和事项。", isPresented: $askSample, titleVisibility: .visible) {
             Button("替换成示例", role: .destructive) {
                 store.snapshot("载入示例前")
@@ -448,6 +523,108 @@ struct DataSettings: View {
     }
 }
 
+
+// MARK: 权限（Build 35）
+
+/// 精进用到的系统权限放在一页：现在是什么状态，没问过就当场问，关掉了就跳到系统设置
+struct PermissionSettings: View {
+    @State private var reminders = Reminders.shared
+    @State private var calendar = CalendarSync.shared
+    @State private var camera = AVCaptureDevice.authorizationStatus(for: .video)
+    @Environment(\.scenePhase) private var scenePhase
+
+    private enum Access { case allowed, denied, notAsked, limited }
+
+    var body: some View {
+        Form {
+            Section {
+                row("通知", "bell.badge", tint: 3, note: "到点提醒、每晚提醒补记", state: notifyState) {
+                    _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+                }
+                row("闹钟", "alarm", tint: 10, note: "标了闹钟的事到点像闹钟一样响", state: alarmState) {
+                    _ = await reminders.enableAlarms()
+                }
+                row("日历", "calendar", tint: 5, note: "写进 iPhone 日历，读其他日历的安排", state: calendarState) {
+                    _ = await calendar.requestAccess()
+                }
+                row("相机", "camera", tint: 1, note: "拍课表、行程单给 AI 排", state: cameraState) {
+                    _ = await AVCaptureDevice.requestAccess(for: .video)
+                    camera = AVCaptureDevice.authorizationStatus(for: .video)
+                }
+            } footer: {
+                Text("照片和文件每次由你自己挑，不需要整体授权。")
+            }.v4Row()
+            Section {
+                Button { openSystemSettings() } label: {
+                    Label("打开系统设置 › 精进", systemImage: "gearshape")
+                }
+                .accessibilityIdentifier("permissions.openSettings")
+            }.v4Row()
+        }
+        .settingsPage("权限")
+        .task { await refresh() }
+        .onChange(of: scenePhase) { _, p in if p == .active { Task { await refresh() } } }
+    }
+
+    private var notifyState: Access { reminders.notifyAuthorized ? .allowed : reminders.notifyDenied ? .denied : .notAsked }
+    private var alarmState: Access {
+        switch reminders.alarmState {
+        case .authorized: .allowed
+        case .denied: .denied
+        default: .notAsked
+        }
+    }
+    private var calendarState: Access {
+        switch calendar.status {
+        case .fullAccess: .allowed
+        case .writeOnly: .limited
+        case .notDetermined: .notAsked
+        default: .denied
+        }
+    }
+    private var cameraState: Access {
+        switch camera {
+        case .authorized: .allowed
+        case .notDetermined: .notAsked
+        default: .denied
+        }
+    }
+
+    private func refresh() async {
+        await reminders.refreshPermissions()
+        calendar.refreshStatus()
+        camera = AVCaptureDevice.authorizationStatus(for: .video)
+    }
+
+    private func openSystemSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+    }
+
+    private func row(_ title: String, _ symbol: String, tint: Int, note: String, state: Access, ask: @escaping () async -> Void) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.choice(tint).inkColor())
+                .frame(width: 30, height: 30)
+                .background(Palette.choice(tint).blockColor(), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundStyle(V4.ink)
+                Text(note).font(V4Font.meta).foregroundStyle(V4.t2).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            Button {
+                if state == .notAsked { Task { await ask(); await refresh() } } else { openSystemSettings() }
+            } label: {
+                Text(state == .allowed ? "已允许" : state == .limited ? "只能写" : state == .notAsked ? "允许" : "去打开")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(state == .allowed ? V4.t2 : V4.brandInk)
+                    .padding(.horizontal, 12).frame(minHeight: 30)
+                    .background(state == .allowed ? V4.soft : V4.brandSoft, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("permissions.\(title)")
+        }
+        .padding(.vertical, 2)
+    }
+}
 
 // MARK: 桌面小组件（Build 33）
 

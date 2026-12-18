@@ -51,7 +51,7 @@ struct ReviewView: View {
                     goalChart(completions: completions, planned: scheduled)
                     // Build 29：按时间类别看实际和计划（取代原来只按计划算的时间分布）
                     TimeSpentSection(from: days[0], days: days.count)
-                    if range == .week { dayChart(days: days, completions: completions, planned: scheduled) }
+                    if range != .day { dayChart(days: days, completions: completions, planned: scheduled) }
                 }
                 // Build 26：周、月都能看到这个月每天的心情
                 if range != .day { moodMonth(range == .month ? days[0] : days[min(3, days.count - 1)]) }
@@ -85,7 +85,7 @@ struct ReviewView: View {
             HStack(spacing: 8) {
                 Text("回顾").font(V4Font.title).foregroundStyle(V4.ink)
                 Spacer()
-                RoundButton(symbol: "square.and.pencil", label: "写反思") { editReflection = true }
+                RoundButton(symbol: "plus", label: "写反思") { editReflection = true }
                     .accessibilityIdentifier("review.reflect")
             }
             HStack(spacing: 8) {
@@ -337,57 +337,157 @@ struct ReviewView: View {
             let plan = planned.filter { $0.day == k && $0.kind != .life && $0.kind != .fixed }.count
             return DayBar(key: k, label: Cal.dayNames[Cal.weekday(d)], count: list.count, planned: max(plan, list.count), feeling: avg)
         }
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        let doneAll = bars.reduce(0) { $0 + $1.count }, planAll = bars.reduce(0) { $0 + $1.planned }
+        let pct = planAll == 0 ? 0 : Int((Double(doneAll) * 100 / Double(planAll)).rounded())
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
                 CapTitle(text: "每天完成")
                 Spacer()
-                HStack(spacing: 10) {
-                    HStack(spacing: 4) { RoundedRectangle(cornerRadius: 2).fill(V4.soft).frame(width: 10, height: 8); Text("计划") }
-                    HStack(spacing: 4) { RoundedRectangle(cornerRadius: 2).fill(V4.brand).frame(width: 10, height: 8); Text("做完") }
-                }
-                .font(V4Font.meta).foregroundStyle(V4.t2)
+                Text(days.count > 7 ? "本月完成 " : "本周完成 ").font(V4Font.meta).foregroundStyle(V4.t2)
+                + Text("\(pct)%").font(.system(size: 15, weight: .bold)).foregroundStyle(V4.ink)
             }
-            Chart(bars) { d in
-                // 浅色的是计划件数，实色叠在上面的是做完的
-                BarMark(x: .value("日", d.label), y: .value("计划", d.planned), width: .ratio(0.55))
-                    .foregroundStyle(V4.soft)
-                    .cornerRadius(4)
-                BarMark(x: .value("日", d.label), y: .value("完成", d.count), width: .ratio(0.55))
-                    .foregroundStyle(V4.brand.opacity(0.9))
-                    .cornerRadius(4)
-                    .annotation(position: .top, spacing: 3) {
-                        if let f = d.feeling {
-                            Circle().fill(feelingColor(f)).frame(width: 8, height: 8)
+            .accessibilityIdentifier("review.dayPct")
+            if days.count > 7 {
+                DoneHeatMonth(bars: bars.map { (key: $0.key, done: $0.count, planned: $0.planned) }, first: days[0], today: Cal.key(store.now))
+            } else {
+                DoneCups(bars: bars.map { DoneCups.Cup(key: $0.key, label: $0.label, done: $0.count, planned: $0.planned) },
+                         today: Cal.key(store.now))
+                // 心情：每天打过卡的那张脸，和上面的杯子对齐
+                let moods = days.map { store.mood(Cal.key($0)) }
+                if moods.contains(where: { $0 != nil }) {
+                    HStack(spacing: 0) {
+                        ForEach(Array(moods.enumerated()), id: \.offset) { _, m in
+                            Text(m?.face ?? "·").font(.system(size: m == nil ? 13 : 17))
+                                .foregroundStyle(V4.t3)
+                                .frame(maxWidth: .infinity)
                         }
                     }
-            }
-            .chartYAxis(.hidden)
-            .frame(height: 120)
-            // 心情：每天打过卡的那张脸，和上面的柱子对齐
-            let moods = days.map { store.mood(Cal.key($0)) }
-            if moods.contains(where: { $0 != nil }) {
-                HStack(spacing: 0) {
-                    ForEach(Array(moods.enumerated()), id: \.offset) { _, m in
-                        Text(m?.face ?? "·").font(.system(size: m == nil ? 13 : 17))
-                            .foregroundStyle(V4.t3)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .accessibilityIdentifier("review.moods")
-            }
-            HStack(spacing: 12) {
-                ForEach(Feeling.all) { f in
-                    HStack(spacing: 4) {
-                        Circle().fill(feelingColor(Double(f.value))).frame(width: 7, height: 7)
-                        Text(f.label)
-                    }
+                    .accessibilityIdentifier("review.moods")
                 }
             }
-            .font(V4Font.meta).foregroundStyle(V4.t2)
         }
         .padding(14).v4Card(16)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("每天完成：" + bars.map { "周\($0.label) \($0.count)/\($0.planned) 件" }.joined(separator: "，"))
+        .accessibilityLabel("每天完成，共 \(pct)%：" + bars.map { "\($0.label) \($0.count)/\($0.planned) 件" }.joined(separator: "，"))
+        .accessibilityIdentifier("review.daily")
+    }
+}
+
+/// Build 35：一周 7 个小水杯，按完成比例装水；杯顶连一条线，看这几天是变好还是变差
+struct DoneCups: View {
+    struct Cup: Identifiable { var id: String { key }; let key: String; let label: String; let done: Int; let planned: Int }
+    var bars: [Cup]
+    var today: String
+    @State private var filled = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let cupH: CGFloat = 78
+
+    private func ratio(_ c: Cup) -> CGFloat { c.planned == 0 ? 0 : min(1, CGFloat(c.done) / CGFloat(c.planned)) }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            GeometryReader { geo in
+                let w = geo.size.width / CGFloat(max(1, bars.count))
+                let cupW = min(30, w * 0.62)
+                ZStack(alignment: .topLeading) {
+                    HStack(spacing: 0) {
+                        ForEach(bars) { c in
+                            let r = filled || reduceMotion ? ratio(c) : 0
+                            let future = c.key > today
+                            ZStack(alignment: .bottom) {
+                                UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 9, bottomTrailingRadius: 9, topTrailingRadius: 4, style: .continuous)
+                                    .fill(V4.soft)
+                                UnevenRoundedRectangle(topLeadingRadius: r > 0.95 ? 4 : 2, bottomLeadingRadius: 9, bottomTrailingRadius: 9, topTrailingRadius: r > 0.95 ? 4 : 2, style: .continuous)
+                                    .fill(LinearGradient(colors: [V4.brand.opacity(0.55), V4.brand], startPoint: .top, endPoint: .bottom))
+                                    .frame(height: cupH * r)
+                            }
+                            .frame(width: cupW, height: cupH)
+                            .opacity(future ? 0.45 : 1)
+                            .overlay(alignment: .top) {
+                                if c.key == today { Circle().fill(V4.brand).frame(width: 4, height: 4).offset(y: -8) }
+                            }
+                            .frame(width: w)
+                        }
+                    }
+                    .padding(.top, 10)
+                    // 趋势线：只连已经过去（含今天）的日子
+                    let pts: [CGPoint] = bars.enumerated().compactMap { i, c in
+                        guard c.key <= today, c.planned > 0 else { return nil }
+                        let r = filled || reduceMotion ? ratio(c) : 0
+                        return CGPoint(x: w * (CGFloat(i) + 0.5), y: 10 + cupH * (1 - r))
+                    }
+                    if pts.count > 1 {
+                        Path { p in
+                            p.move(to: pts[0])
+                            for i in 1..<pts.count {
+                                let a = pts[i - 1], b = pts[i]
+                                let mid = (a.x + b.x) / 2
+                                p.addCurve(to: b, control1: CGPoint(x: mid, y: a.y), control2: CGPoint(x: mid, y: b.y))
+                            }
+                        }
+                        .stroke(V4.ink.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                        ForEach(Array(pts.enumerated()), id: \.offset) { _, pt in
+                            Circle().fill(V4.card).frame(width: 7, height: 7)
+                                .overlay(Circle().stroke(V4.ink.opacity(0.7), lineWidth: 1.5))
+                                .position(pt)
+                        }
+                    }
+                }
+            }
+            .frame(height: cupH + 12)
+            HStack(spacing: 0) {
+                ForEach(bars) { c in
+                    VStack(spacing: 1) {
+                        Text(c.planned == 0 ? "–" : "\(c.done)/\(c.planned)")
+                            .font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
+                            .foregroundStyle(c.key > today ? V4.t3 : V4.ink)
+                        Text(c.label).font(.system(size: 11)).foregroundStyle(c.key == today ? V4.brandInk : V4.t3)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .onAppear { withAnimation(.spring(duration: 0.9, bounce: 0.25).delay(0.1)) { filled = true } }
+    }
+}
+
+/// Build 35：月视图：日历小格子，完成得越多颜色越深
+struct DoneHeatMonth: View {
+    var bars: [(key: String, done: Int, planned: Int)]
+    var first: Date
+    var today: String
+
+    var body: some View {
+        let lead = Cal.weekday(first)
+        let cols = Array(repeating: GridItem(.flexible(), spacing: 5), count: 7)
+        VStack(spacing: 6) {
+            HStack(spacing: 5) {
+                ForEach(Cal.dayNames, id: \.self) { Text($0).font(.system(size: 10.5)).foregroundStyle(V4.t3).frame(maxWidth: .infinity) }
+            }
+            LazyVGrid(columns: cols, spacing: 5) {
+                ForEach(0..<lead, id: \.self) { i in Color.clear.frame(height: 30).id("lead\(i)") }
+                ForEach(Array(bars.enumerated()), id: \.offset) { i, b in
+                    let r = b.planned == 0 ? 0 : min(1, Double(b.done) / Double(b.planned))
+                    let future = b.key > today
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(b.planned == 0 || future ? V4.soft : V4.brand.opacity(0.15 + 0.85 * r))
+                        .frame(height: 30)
+                        .overlay(
+                            Text("\(i + 1)").font(.system(size: 10.5, weight: b.key == today ? .bold : .regular)).monospacedDigit()
+                                .foregroundStyle(r > 0.6 && !future ? Color.white : V4.t2)
+                        )
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(b.key == today ? V4.brand : .clear, lineWidth: 1.5))
+                }
+            }
+            HStack(spacing: 4) {
+                Text("少").font(.system(size: 10.5)).foregroundStyle(V4.t3)
+                ForEach([0.15, 0.4, 0.65, 1.0], id: \.self) { o in
+                    RoundedRectangle(cornerRadius: 3).fill(V4.brand.opacity(o)).frame(width: 12, height: 12)
+                }
+                Text("多").font(.system(size: 10.5)).foregroundStyle(V4.t3)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
     }
 }
 

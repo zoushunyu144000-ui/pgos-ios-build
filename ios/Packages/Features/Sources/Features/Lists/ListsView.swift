@@ -116,16 +116,16 @@ struct ListsView: View {
             .sorted { ($0.days.min() ?? 0, $0.start) < ($1.days.min() ?? 0, $1.start) }
         return Button { router.sheet = .template } label: {
             HStack(spacing: 14) {
-                Glyph(emoji: "🗓", tint: V4.soft, size: 46)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("每周固定").font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
+                Glyph(emoji: "🗓", tint: V4.soft, size: 40)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("每周固定").font(.system(size: 16, weight: .semibold)).foregroundStyle(V4.ink)
                     Text(fixed.isEmpty ? "上课、上班、吃饭、起床和睡前流程" : fixed.prefix(3).map(\.title).joined(separator: "、") + (fixed.count > 3 ? " 等 \(fixed.count) 个" : ""))
                         .font(.footnote).foregroundStyle(V4.t2).lineLimit(1)
                 }
                 Spacer(minLength: 2)
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(V4.t2)
             }
-            .padding(16).frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
+            .padding(14).frame(maxWidth: .infinity, minHeight: 70, alignment: .leading)
             .v4Card(20).contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
@@ -139,18 +139,18 @@ struct ListsView: View {
             // Build 32：四个入口做成大方块：图标在上，名字和件数在下
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
-                    Glyph(emoji: icons[list] ?? "📌", tint: list == .automate ? V4.brandSoft : V4.soft, size: 46)
+                    Glyph(emoji: icons[list] ?? "📌", tint: list == .automate ? V4.brandSoft : V4.soft, size: 40)
                     Spacer(minLength: 2)
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(V4.t3)
                         .padding(.top, 4)
                 }
-                Spacer(minLength: 14)
-                Text(title(for: list)).font(.system(size: 17, weight: .semibold)).foregroundStyle(V4.ink)
+                Spacer(minLength: 10)
+                Text(title(for: list)).font(.system(size: 16, weight: .semibold)).foregroundStyle(V4.ink)
                 // Build 31：空的清单写「空」，淡一点
                 Text(count == 0 ? "空" : "\(count) 件").font(.footnote).foregroundStyle(count == 0 ? V4.t3 : V4.t2).monospacedDigit()
                     .padding(.top, 2)
             }
-            .padding(16).frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+            .padding(14).frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
             .v4Card(20).contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())

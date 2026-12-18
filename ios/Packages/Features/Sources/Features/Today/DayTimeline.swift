@@ -44,7 +44,10 @@ struct DayTimeline: View {
         let isPast = key < Cal.key(store.now)
         // Build 29：过去了的时间不再显示「空闲」，改成没记录的那几段（点一下补上）和记下的时间
         // Build 30：今天的空闲从现在算起，不会和过去没记录的那段排在同一个时间点
-        let gaps: [(Int, Int)] = isPast ? [] : Schedule.gaps(items, awake: store.awake, min: 30)
+        // Build 35：其他日历（谷歌、iCloud、Outlook……）的安排，灰色只读，空闲里扣掉它们
+        let outside = CalendarSync.shared.outside(on: date)
+        let gaps: [(Int, Int)] = Self.carve(isPast ? [] : Schedule.gaps(items, awake: store.awake, min: 30),
+                                            outside.filter { !$0.allDay }.map { ($0.start, $0.end) }, min: 30)
             .filter { !isToday || $0.1 - nowMin >= 15 }
             .map { isToday ? (max($0.0, nowMin), $0.1) : $0 }
         let book = isPast || isToday ? store.book(date) : DayBook()
@@ -86,10 +89,10 @@ struct DayTimeline: View {
             .padding(.bottom, 6)
         }
 
-        if !items.isEmpty || !gaps.isEmpty || !logs.isEmpty || !book.gaps.isEmpty {
+        if !items.isEmpty || !gaps.isEmpty || !logs.isEmpty || !book.gaps.isEmpty || !outside.isEmpty {
             if !todo.isEmpty && anchor == nil { dayListBlock(todo, gaps: gaps, nowMin: nowMin) }
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(rows(items, gaps, logs: logs, unlogged: book.gaps), id: \.id) { row in
+                ForEach(rows(items, gaps, logs: logs, unlogged: book.gaps, outside: outside), id: \.id) { row in
                     rowView(row, current: current, nowMin: nowMin, key: key)
                     if row.id == anchor { dayListBlock(todo, gaps: gaps, nowMin: nowMin) }
                 }
@@ -164,6 +167,10 @@ struct DayTimeline: View {
                     case .unlogged(let a, let b):
                         RailRow(time: Cal.hm(a), dot: .small) {
                             UnloggedRow(start: a, end: b) { router.sheet = .gap(key, a, b) }.padding(.vertical, 4)
+                        }
+                    case .outside(let e):
+                        RailRow(time: e.allDay ? "全天" : Cal.hm(e.start), dot: .small) {
+                            OutsideRow(event: e).padding(.vertical, 3)
                         }
                     }
     }
@@ -241,6 +248,23 @@ struct DayTimeline: View {
         router.sheet = .task(t)
     }
 
+    /// 从空闲段里扣掉别的日历占的时间，剩下的太短就不要
+    static func carve(_ gaps: [(Int, Int)], _ busy: [(Int, Int)], min: Int) -> [(Int, Int)] {
+        guard !busy.isEmpty else { return gaps }
+        var out: [(Int, Int)] = []
+        for g in gaps {
+            var pieces = [g]
+            for b in busy {
+                pieces = pieces.flatMap { p -> [(Int, Int)] in
+                    guard b.0 < p.1 && b.1 > p.0 else { return [p] }
+                    return [(p.0, b.0), (b.1, p.1)].filter { $0.1 > $0.0 }
+                }
+            }
+            out += pieces.filter { $0.1 - $0.0 >= min }
+        }
+        return out
+    }
+
     /// 空闲里加事：从现在往后取整到 15 分钟
     private static func roundUp(_ m: Int) -> Int { ((m + 14) / 15) * 15 }
 
@@ -249,8 +273,10 @@ struct DayTimeline: View {
         if o.kind == .life && store.steps(of: o).isEmpty {
             RailRow(time: Cal.hm(o.start), dot: .small) {
                 LifeRow(title: o.title, warning: o.conflictWith.map { "被\($0)占了" }) {
-                    router.sheet = .issues(dayKey)
+                    // Build 35：点吃饭这类直接打开，能改这次时间、跳过、编辑
+                    router.sheet = o.conflictWith == nil ? .occ(o) : .issues(dayKey)
                 }
+                .accessibilityIdentifier("today.life")
             }
         } else {
             let done = store.isDone(o.key)
@@ -315,8 +341,10 @@ struct DayTimeline: View {
         case free(Int, Int)
         case log(TimeLog)
         case unlogged(Int, Int)
+        case outside(OutsideEvent)
         var id: String {
             switch self {
+            case .outside(let e): "out" + e.id
             case .occ(let o): o.id
             case .free(let a, _): "free\(a)"
             case .log(let l): "log" + l.id.uuidString
@@ -328,21 +356,22 @@ struct DayTimeline: View {
             case .occ(let o): o.start
             case .free(let a, _), .unlogged(let a, _): a
             case .log(let l): l.start
+            case .outside(let e): e.allDay ? -1 : e.start
             }
         }
         /// 同一时间：没记录的排在空闲前面
         var order: Int {
             switch self {
             case .unlogged: 0
-            case .occ, .log: 1
+            case .occ, .log, .outside: 1
             case .free: 2
             }
         }
     }
 
-    private func rows(_ its: [Occ], _ fr: [(Int, Int)], logs: [TimeLog] = [], unlogged: [(Int, Int)] = []) -> [Row] {
+    private func rows(_ its: [Occ], _ fr: [(Int, Int)], logs: [TimeLog] = [], unlogged: [(Int, Int)] = [], outside: [OutsideEvent] = []) -> [Row] {
         let all: [Row] = its.map { Row.occ($0) } + fr.map { Row.free($0.0, $0.1) }
-            + logs.map { Row.log($0) } + unlogged.map { Row.unlogged($0.0, $0.1) }
+            + logs.map { Row.log($0) } + unlogged.map { Row.unlogged($0.0, $0.1) } + outside.map { Row.outside($0) }
         return all.sorted { $0.start != $1.start ? $0.start < $1.start : $0.order < $1.order }
     }
 

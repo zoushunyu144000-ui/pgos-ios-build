@@ -386,7 +386,27 @@ struct LifeRow: View {
             .font(.system(size: 13)).frame(minHeight: 30).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(warning == nil)
+    }
+}
+
+/// Build 35：其他日历里的一件事，灰色、只读，写着来自哪个日历
+struct OutsideRow: View {
+    var event: OutsideEvent
+    var body: some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 2).fill(V4.t3.opacity(0.5)).frame(width: 3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(event.title).font(.system(size: 14, weight: .medium)).foregroundStyle(V4.t2).lineLimit(1)
+                Text((event.allDay ? "全天" : Cal.hm(event.start) + "–" + Cal.hm(event.end)) + (event.calendar.isEmpty ? "" : " · " + event.calendar))
+                    .font(.system(size: 12)).foregroundStyle(V4.t3).monospacedDigit().lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 8).padding(.horizontal, 10)
+        .background(V4.soft.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("其他日历：\(event.title)")
+        .accessibilityIdentifier("today.outside")
     }
 }
 

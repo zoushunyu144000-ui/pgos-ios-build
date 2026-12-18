@@ -729,12 +729,12 @@ struct TimeSpentSection: View {
     var days: Int
     @Environment(AppStore.self) private var store
     @Environment(Router.self) private var router
+    @State private var picked: String?
 
     var body: some View {
         let r = store.book(from: from, days: days)
         let b = r.book
         let rows = rowsFor(b)
-        let maxM = max(1, rows.map { max($0.actual, $0.planned) }.max() ?? 1)
         let waste = b.actual.filter { store.category($0.key)?.isWaste == true }.values.reduce(0, +)
         // Build 34：占比。有实际记录按实际算，还没有就按计划算
         let useActual = rows.contains { $0.actual > 0 }
@@ -744,55 +744,67 @@ struct TimeSpentSection: View {
             HStack(alignment: .firstTextBaseline) {
                 CapTitle(text: "时间花在哪")
                 Spacer()
-                Text("实际 / 计划").font(V4Font.meta).foregroundStyle(V4.t3)
             }
             if rows.isEmpty {
                 Text("还没有记录。")
                     .font(V4Font.meta).foregroundStyle(V4.t2)
             } else {
-                // 一条整的占比条：一眼看出各类时间各占多少
-                GeometryReader { geo in
-                    HStack(spacing: 2) {
+                // Build 35：左边环形图，右边每类一行小字；点一类，环中间换成它的实际 / 计划
+                let sel = rows.first { $0.name == picked }
+                HStack(alignment: .center, spacing: 16) {
+                    ZStack {
+                        Circle().stroke(V4.soft, lineWidth: 14)
+                        ForEach(Array(arcs(rows, useActual: useActual, total: total).enumerated()), id: \.offset) { _, arc in
+                            Circle().trim(from: arc.from, to: arc.to)
+                                .stroke(arc.color, style: StrokeStyle(lineWidth: picked == nil || picked == arc.name ? 14 : 9, lineCap: .butt))
+                                .rotationEffect(.degrees(-90))
+                                .opacity(picked == nil || picked == arc.name ? 1 : 0.35)
+                        }
+                        VStack(spacing: 1) {
+                            Text(sel.map { hours(useActual ? $0.actual : $0.planned) } ?? hours(total))
+                                .font(.system(size: 17, weight: .bold)).foregroundStyle(V4.ink).monospacedDigit()
+                                .minimumScaleFactor(0.7).lineLimit(1)
+                            Text(sel.map { "计划 " + hours($0.planned) } ?? (useActual ? "共记下" : "共计划"))
+                                .font(.system(size: 10.5)).foregroundStyle(V4.t2).lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                    .frame(width: 112, height: 112)
+                    .animation(Anim.smooth, value: picked)
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 7) {
                         ForEach(rows, id: \.name) { row in
-                            let v = useActual ? row.actual : row.planned
-                            if v > 0 {
-                                Rectangle().fill(row.palette.blockColor())
-                                    .frame(width: max(3, (geo.size.width - CGFloat(rows.count) * 2) * CGFloat(v) / CGFloat(total)))
+                            Button { withAnimation(Anim.smooth) { picked = picked == row.name ? nil : row.name }; Feel.haptic(.select) } label: {
+                                HStack(spacing: 6) {
+                                    Circle().fill(row.palette.dotColor()).frame(width: 7, height: 7)
+                                    Text(row.name).font(.system(size: 13, weight: .medium)).foregroundStyle(row.waste ? V4.warn : V4.ink).lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text(hours(useActual ? row.actual : row.planned)).font(.system(size: 12.5)).foregroundStyle(V4.t2).monospacedDigit()
+                                    Text("\(share(row))%").font(.system(size: 13, weight: .bold)).foregroundStyle(V4.ink).monospacedDigit()
+                                        .frame(minWidth: 34, alignment: .trailing)
+                                        .accessibilityIdentifier("review.share.\(row.name)")
+                                }
+                                .opacity(picked == nil || picked == row.name ? 1 : 0.45)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(row.name) 占 \(share(row))%，实际 \(hours(row.actual))，计划 \(hours(row.planned))")
+                            .accessibilityAddTraits(.isButton)
                         }
                     }
-                    .clipShape(Capsule())
                 }
-                .frame(height: 14)
-                .accessibilityHidden(true)
-                Text(useActual ? "按实际记录的时间算占比" : "还没有实际记录，先按计划算占比")
-                    .font(V4Font.meta).foregroundStyle(V4.t3)
-            }
-            ForEach(rows, id: \.name) { row in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Circle().fill(row.palette.dotColor()).frame(width: 8, height: 8)
-                        Text(row.name).font(.system(size: 14, weight: .medium)).foregroundStyle(row.waste ? V4.warn : V4.ink)
-                        Text("\(share(row))%").font(.system(size: 14, weight: .bold)).foregroundStyle(V4.ink).monospacedDigit()
-                            .accessibilityIdentifier("review.share.\(row.name)")
-                        Spacer()
-                        Text(hours(row.actual)).font(.system(size: 14, weight: .semibold)).foregroundStyle(V4.ink).monospacedDigit()
-                        Text("/ " + hours(row.planned)).font(V4Font.meta).foregroundStyle(V4.t3).monospacedDigit()
-                    }
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(V4.soft)
-                            Capsule().stroke(row.palette.dotColor().opacity(0.6), lineWidth: 1)
-                                .frame(width: geo.size.width * CGFloat(row.planned) / CGFloat(maxM))
-                                .opacity(row.planned > 0 ? 1 : 0)
-                            Capsule().fill(row.palette.blockColor())
-                                .frame(width: max(row.actual > 0 ? 6 : 0, geo.size.width * CGFloat(row.actual) / CGFloat(maxM)))
-                        }
-                    }
-                    .frame(height: 8)
+                if let sel {
+                    let diff = sel.actual - sel.planned
+                    Text(sel.planned == 0 ? "\(sel.name)：没有计划，实际 \(hours(sel.actual))" :
+                            diff == 0 ? "\(sel.name)：和计划一样" :
+                            "\(sel.name)：比计划\(diff > 0 ? "多" : "少") \(hours(abs(diff)))")
+                        .font(V4Font.meta).foregroundStyle(V4.t2)
+                        .transition(.opacity)
+                } else {
+                    Text(useActual ? "按实际记录算占比，点一类看和计划差多少" : "还没有实际记录，先按计划算占比")
+                        .font(V4Font.meta).foregroundStyle(V4.t3)
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(row.name) 占 \(share(row))%，实际 \(hours(row.actual))，计划 \(hours(row.planned))")
             }
             let facts = factLine(b, waste: waste, unlogged: r.unlogged, unconfirmed: r.unconfirmed)
             if !facts.isEmpty {
@@ -814,6 +826,22 @@ struct TimeSpentSection: View {
     }
 
     private struct RowData { var name: String; var palette: Palette; var actual: Int; var planned: Int; var waste: Bool }
+
+    private struct Arc { var name: String; var from: CGFloat; var to: CGFloat; var color: Color }
+
+    /// 每类在环上占的一段，段与段之间留一点缝
+    private func arcs(_ rows: [RowData], useActual: Bool, total: Int) -> [Arc] {
+        var at: CGFloat = 0
+        var out: [Arc] = []
+        let shown = rows.filter { (useActual ? $0.actual : $0.planned) > 0 }
+        let gap: CGFloat = shown.count > 1 ? 0.006 : 0
+        for row in shown {
+            let v = CGFloat(useActual ? row.actual : row.planned) / CGFloat(total)
+            out.append(Arc(name: row.name, from: at + gap / 2, to: max(at + gap / 2 + 0.002, at + v - gap / 2), color: row.palette.dotColor()))
+            at += v
+        }
+        return out
+    }
 
     private func rowsFor(_ b: DayBook) -> [RowData] {
         var out: [RowData] = store.categories.compactMap { c -> RowData? in

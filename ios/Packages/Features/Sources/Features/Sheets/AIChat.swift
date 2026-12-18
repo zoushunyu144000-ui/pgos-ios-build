@@ -152,6 +152,7 @@ struct AIChatView: View {
     @State private var reading = 0
     @State private var showPhotos = false
     @State private var showFiles = false
+    @State private var showCamera = false
     @State private var photoItems: [PhotosPickerItem] = []
     private var ai: AIAccount { .shared }
 
@@ -207,6 +208,17 @@ struct AIChatView: View {
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: AttachmentReader.fileTypes, allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { loadFiles(urls) }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { data in
+                reading += 1
+                Task {
+                    defer { reading -= 1 }
+                    let a = await AttachmentReader.image(data, name: "照片 \(attachments.count + 1)")
+                    attachments.append(a)
+                }
+            }
+            .ignoresSafeArea()
         }
         .sheet(isPresented: $showConnect) { AIConnectSheet() }
         .sheet(isPresented: $showChanges) { RecentChangesSheet() }
@@ -710,6 +722,9 @@ struct AIChatView: View {
                 }
                 HStack(alignment: .bottom, spacing: 2) {
                     Menu {
+                        if CameraPicker.isAvailable {
+                            Button { showCamera = true } label: { Label("拍照", systemImage: "camera") }
+                        }
                         Button { showPhotos = true } label: { Label("照片", systemImage: "photo.on.rectangle") }
                         Button { showFiles = true } label: { Label("文件（PDF、文字）", systemImage: "doc") }
                     } label: {
@@ -717,7 +732,7 @@ struct AIChatView: View {
                             .frame(width: V4.touchTarget, height: V4.touchTarget)
                     }
                     .disabled(!ai.isConnected || busy || attachments.count >= 6)
-                    .accessibilityLabel("添加图片或文件")
+                    .accessibilityLabel("拍照、添加图片或文件")
                     .accessibilityIdentifier("ai.attach")
                     TextField(ai.isConnected ? (attachments.isEmpty ? "想做什么，或者哪里卡住了…" : "说说要怎么排（可不写）") : "连接 AI 后可用",
                               text: $text, axis: .vertical)
