@@ -511,7 +511,7 @@ struct StoreTests {
         #expect(steps.count == 2 && steps.allSatisfy { !$0.done })
         #expect(s.toggleStep(steps[0].id, of: today) == false)
         #expect(s.toggleStep(steps[1].id, of: today) == true)
-        #expect(s.steps(of: today).allSatisfy(\.done))
+        #expect(s.steps(of: today).allSatisfy { $0.done })
         let tomorrow = try #require(s.day(Cal.add(now, days: 1)).items.first { $0.sourceID == b.id })
         #expect(s.steps(of: tomorrow).allSatisfy { !$0.done })
     }
